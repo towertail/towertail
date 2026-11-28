@@ -24,6 +24,10 @@ final class ProcBucketTests: XCTestCase {
         XCTAssertEqual(minute.start, cal.date(from: c))
     }
 
+    func testRawLabelNamesCadence() {
+        XCTAssertEqual(ProcBucket.of(now, now: now).label, "each sample (live 5 s · idle 30 s)")
+    }
+
     func testShiftedKeepsTier() {
         let b = ProcBucket.of(now.addingTimeInterval(-2 * 3_600), now: now)
         let n = b.shifted(-2)
