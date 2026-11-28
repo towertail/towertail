@@ -79,6 +79,10 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Fetch sampler binaries
         run: bash scripts/fetch-samplers.sh windows-amd64
+      # Fill the build cache, so `go run` in the test fixture starts in time.
+      - name: Build the server
+        run: go build ./cmd/towertail-server
+        working-directory: server
       - name: Tier 2 integration tests
         run: pwsh scripts/test.ps1 --remote-integration
         shell: pwsh

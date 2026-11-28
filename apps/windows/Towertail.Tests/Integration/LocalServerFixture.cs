@@ -115,7 +115,7 @@ public sealed class LocalServerFixture : IAsyncLifetime
             {
                 throw new InvalidOperationException(
                     $"towertail-server exited unexpectedly (code {_proc.ExitCode}). " +
-                    $"See {_errLogPath}");
+                    $"See {_errLogPath}{LogTail(_errLogPath)}");
             }
             try
             {
@@ -125,7 +125,23 @@ public sealed class LocalServerFixture : IAsyncLifetime
             catch { /* connection refused while booting is expected */ }
             await Task.Delay(500);
         }
-        throw new TimeoutException($"server /readyz did not return 200 within {timeout}. See {_errLogPath}");
+        throw new TimeoutException($"server /readyz did not return 200 within {timeout}. See {_errLogPath}{LogTail(_errLogPath)}");
+    }
+
+    // LogTail gives the last lines of a server log for an error message.
+    private static string LogTail(string? path, int lines = 20)
+    {
+        try
+        {
+            using var fs = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs);
+            var all = reader.ReadToEnd().Split('\n');
+            return "\n--- last lines ---\n" + string.Join('\n', all.TakeLast(lines));
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     private static int PickFreeLoopbackPort()
