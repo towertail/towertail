@@ -45,9 +45,13 @@ func (s *Server) handleIngest(c echo.Context) error {
 	// but nothing is persisted.
 	if s.ch != nil {
 		if err := s.runtime.Require(c.Request().Context(), "clickhouse"); err != nil {
+			ingestRequests.WithLabelValues("503").Inc()
+			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "clickhouse not ready")
 		}
 		if !s.ch.Ready() {
+			ingestRequests.WithLabelValues("503").Inc()
+			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "clickhouse warming up")
 		}
 	}
@@ -114,14 +118,19 @@ func (s *Server) handleIngest(c echo.Context) error {
 			ingestRequests.WithLabelValues("503").Inc()
 			ingestLines.WithLabelValues("busy").Add(float64(len(bundles)))
 			c.Response().Header().Set("Retry-After", "5")
+			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "ingest busy")
 		}
 	}
+	order := s.intervalFor(t.OrgID, *t.NodeID)
 	for i, bundle := range bundles {
 		if s.hub != nil {
 			s.hub.PublishSample(t.OrgID, *t.NodeID, samples[i], lines[i])
 		}
 		s.evalAlerter(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node, bundle, samples[i])
+	}
+	if s.alerter != nil {
+		s.alerter.SetOrder(t.OrgID, *t.NodeID, order)
 	}
 	ingestRequests.WithLabelValues("202").Inc()
 	ingestLines.WithLabelValues("accepted").Add(float64(len(bundles)))
@@ -132,10 +141,18 @@ func (s *Server) handleIngest(c echo.Context) error {
 		Accepted: len(bundles),
 		Rejected: rejected,
 		Error:    firstErr,
-		Interval: s.intervalFor(t.OrgID, *t.NodeID),
+		Interval: orderKey(order),
 		Update:   s.updateFor(req.Header.Get("User-Agent")),
 		ProcCwd:  &sendFolders,
 	})
+}
+
+// alerterSeen tells the alerter about a request that the server did not
+// evaluate, so an ingest 503 does not look like a stopped host.
+func (s *Server) alerterSeen(ctx context.Context, orgID, nodeID uuid.UUID, n *store.Node) {
+	if s.alerter != nil {
+		s.alerter.Seen(ctx, orgID, nodeID, n)
+	}
 }
 
 // decodeSample parses a single NDJSON line into the IngestBundle the

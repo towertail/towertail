@@ -80,3 +80,34 @@ func TestSustainWindow_ZeroSustain(t *testing.T) {
 		t.Fatalf("points = %d, want 1", len(w.points))
 	}
 }
+
+func TestNodeSeen_Timeout(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		interval, order, prev time.Duration
+		want                  time.Duration
+	}{
+		{"default", 30 * time.Second, 0, 0, 100 * time.Second},
+		{"live", 5 * time.Second, 5 * time.Second, 0, 25 * time.Second},
+		{"idle order", 5 * time.Second, 30 * time.Second, 0, 100 * time.Second},
+		{"idle to live", 5 * time.Second, 5 * time.Second, 30 * time.Second, 100 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &nodeSeen{at: t0, interval: tc.interval, order: tc.order, prevOrder: tc.prev}
+			if got := s.timeout(); got != tc.want {
+				t.Fatalf("timeout = %v, want %v", got, tc.want)
+			}
+			if s.due(t0.Add(tc.want)) || !s.due(t0.Add(tc.want+time.Second)) {
+				t.Fatal("due must switch after the timeout")
+			}
+		})
+	}
+	s := newNodeSeen(t0)
+	s.graceUntil = t0.Add(5 * time.Minute)
+	if s.due(t0.Add(4 * time.Minute)) {
+		t.Fatal("due before graceUntil")
+	}
+	if !s.due(t0.Add(5 * time.Minute)) {
+		t.Fatal("not due after graceUntil")
+	}
+}

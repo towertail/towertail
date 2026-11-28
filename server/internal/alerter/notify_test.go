@@ -1,7 +1,10 @@
 package alerter
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -259,7 +262,7 @@ func TestAlerter_ReachabilitySweep(t *testing.T) {
 		t.Fatalf("before 3 intervals: got %+v", got)
 	}
 
-	clock.advance(10 * time.Second)
+	clock.advance(20 * time.Second)
 	e.Sweep(ctx)
 	e.Sweep(ctx) // a second sweep sends nothing new
 	got := n.wait(1)
@@ -294,7 +297,7 @@ func TestAlerter_SweepSkipsDeletedAndDisabledNodes(t *testing.T) {
 
 	e.Evaluate(ctx, org, deleted, nil, Reading{CPU: 0.10, Mem: 0.10, Disk: 0.10})
 	e.Evaluate(ctx, org, disabled, &off, Reading{CPU: 0.10, Mem: 0.10, Disk: 0.10})
-	clock.advance(time.Minute)
+	clock.advance(2 * time.Minute)
 	e.Sweep(ctx)
 	if got := n.wait(0); len(got) != 0 {
 		t.Fatalf("got %+v", got)
@@ -656,5 +659,196 @@ func TestAlerter_NotifyHostAlertOverrideWins(t *testing.T) {
 	v.feed(Reading{CPU: 0.80, Mem: 0.1, Disk: 0.1}, time.Second, 2)
 	if got := v.n.wait(1); len(got) != 1 || got[0].To != TintWarn {
 		t.Fatalf("warn not sent: %+v", got)
+	}
+}
+
+// reachEnv is an engine with one node for the reachability tests.
+type reachEnv struct {
+	t     *testing.T
+	e     *Engine
+	clock *testClock
+	n     *countingNotifier
+	org   uuid.UUID
+	id    uuid.UUID
+	node  store.Node
+}
+
+func newReachEnv(t *testing.T, st Store, log *slog.Logger) *reachEnv {
+	t.Helper()
+	cfg := newFakeConfig(instantSettings())
+	id := uuid.New()
+	cfg.nodes[id] = notifyNode(id)
+	n := newCountingNotifier()
+	clock := newClock()
+	return &reachEnv{t: t, e: New(log, clock, nil, st, cfg, n), clock: clock, n: n, org: uuid.New(), id: id, node: cfg.nodes[id]}
+}
+
+// sample evaluates a sample with the sample time at, then records the order
+// as the ingest handler does.
+func (r *reachEnv) sample(at time.Time, order time.Duration) {
+	r.t.Helper()
+	r.e.Evaluate(context.Background(), r.org, r.id, &r.node, Reading{At: at, CPU: 0.10, Mem: 0.10, Disk: 0.10})
+	r.e.SetOrder(r.org, r.id, order)
+}
+
+// sweepEvery advances the clock by d in steps of 10 s and sweeps at each step.
+func (r *reachEnv) sweepEvery(d time.Duration) {
+	for ; d > 0; d -= 10 * time.Second {
+		r.clock.advance(min(d, 10*time.Second))
+		r.e.Sweep(context.Background())
+	}
+}
+
+func (r *reachEnv) noAlert() {
+	r.t.Helper()
+	if got := r.n.wait(0); len(got) != 0 {
+		r.t.Fatalf("got %+v", got)
+	}
+}
+
+func TestAlerter_LiveToIdleNoFalseAlarm(t *testing.T) {
+	r := newReachEnv(t, nopStore{}, nil)
+	start := r.clock.Now()
+	for i := 1; i <= 6; i++ {
+		r.clock.advance(5 * time.Second)
+		r.sample(start.Add(time.Duration(i)*5*time.Second), 5*time.Second)
+	}
+	r.e.SetOrder(r.org, r.id, 30*time.Second)
+	r.clock.advance(35 * time.Second)
+	r.e.Sweep(context.Background())
+	r.noAlert()
+
+	for range 3 {
+		r.sweepEvery(20 * time.Second)
+		r.clock.advance(10 * time.Second)
+		r.sample(r.clock.Now(), 30*time.Second)
+		r.e.Sweep(context.Background())
+		r.noAlert()
+	}
+}
+
+func TestAlerter_IdleCadenceAtLimit(t *testing.T) {
+	r := newReachEnv(t, nopStore{}, nil)
+	r.sample(r.clock.Now(), 30*time.Second)
+	for range 20 {
+		r.sweepEvery(30 * time.Second)
+		r.clock.advance(200 * time.Millisecond)
+		r.sample(r.clock.Now(), 30*time.Second)
+		r.e.Sweep(context.Background())
+	}
+	r.noAlert()
+}
+
+func TestAlerter_IdleToLiveKeepsOldOrder(t *testing.T) {
+	r := newReachEnv(t, nopStore{}, nil)
+	for range 4 {
+		r.sample(r.clock.Now(), 30*time.Second)
+		r.clock.advance(30 * time.Second)
+	}
+	r.sample(r.clock.Now(), 30*time.Second)
+	r.e.SetOrder(r.org, r.id, 5*time.Second)
+	r.clock.advance(35 * time.Second)
+	r.e.Sweep(context.Background())
+	r.noAlert()
+}
+
+func TestAlerter_LiveDetectsOutageFast(t *testing.T) {
+	r := newReachEnv(t, nopStore{}, nil)
+	var last time.Time
+	for i := range 6 {
+		if i > 0 {
+			r.clock.advance(5 * time.Second)
+		}
+		last = r.clock.Now()
+		r.sample(last, 5*time.Second)
+	}
+
+	r.clock.advance(24 * time.Second)
+	r.e.Sweep(context.Background())
+	r.noAlert()
+
+	r.clock.advance(2 * time.Second)
+	r.e.Sweep(context.Background())
+	got := r.n.wait(1)
+	if len(got) != 1 || got[0].Metric != "reachability" || got[0].To != TintCritical || !got[0].Since.Equal(last) {
+		t.Fatalf("want one reachability critical alert since %v, got %+v", last, got)
+	}
+}
+
+func TestAlerter_LearnsIntervalFromSampleTime(t *testing.T) {
+	r := newReachEnv(t, nopStore{}, nil)
+	at := r.clock.Now()
+	r.sample(at, 0)
+	r.sample(at.Add(5*time.Second), 0)
+	r.e.stateMu.Lock()
+	defer r.e.stateMu.Unlock()
+	if got := r.e.seen[nodeKey{org: r.org, node: r.id}].interval; got != 5*time.Second {
+		t.Fatalf("interval = %v, want 5s", got)
+	}
+}
+
+func TestAlerter_SeenKeepsReachable(t *testing.T) {
+	r := newReachEnv(t, &recordingStore{}, nil)
+	ctx := context.Background()
+	r.sample(r.clock.Now(), 5*time.Second)
+	for range 12 {
+		r.clock.advance(5 * time.Second)
+		r.e.Seen(ctx, r.org, r.id, &r.node)
+		r.e.Sweep(ctx)
+	}
+	r.noAlert()
+
+	r.clock.advance(2 * time.Minute)
+	r.e.Sweep(ctx)
+	if got := r.n.wait(1); len(got) != 1 || got[0].To != TintCritical {
+		t.Fatalf("want one critical alert, got %+v", got)
+	}
+	r.clock.advance(5 * time.Second)
+	r.e.Seen(ctx, r.org, r.id, &r.node)
+	got := r.n.wait(1)
+	if len(got) != 1 || got[0].To != TintOK || got[0].Value != 125 {
+		t.Fatalf("want one ok alert with 125 s, got %+v", got)
+	}
+}
+
+func TestAlerter_LoadGraceAfterRestart(t *testing.T) {
+	clock := newClock()
+	cfg := newFakeConfig(instantSettings())
+	org, id := uuid.New(), uuid.New()
+	cfg.nodes[id] = notifyNode(id)
+	ts := clock.Now().Add(-40 * time.Second)
+	st := restoreStore{seen: []clickhouse.NodeSeen{{OrgID: org, NodeID: id, TS: ts}}}
+	n := newCountingNotifier()
+	e := New(nil, clock, nil, st, cfg, n)
+	ctx := context.Background()
+	if err := e.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.Sweep(ctx)
+	clock.advance(90 * time.Second)
+	e.Sweep(ctx)
+	if got := n.wait(0); len(got) != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	clock.advance(11 * time.Second)
+	e.Sweep(ctx)
+	got := n.wait(1)
+	if len(got) != 1 || got[0].To != TintCritical || !got[0].Since.Equal(ts) {
+		t.Fatalf("want one critical alert since %v, got %+v", ts, got)
+	}
+}
+
+func TestAlerter_SweepLogsStoppedReporting(t *testing.T) {
+	var buf bytes.Buffer
+	r := newReachEnv(t, nopStore{}, slog.New(slog.NewTextHandler(&buf, nil)))
+	r.sample(r.clock.Now(), 5*time.Second)
+	r.clock.advance(2 * time.Minute)
+	r.e.Sweep(context.Background())
+	if got := r.n.wait(1); len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "alerter: stopped reporting") || !strings.Contains(out, "order=5s") {
+		t.Fatalf("log = %q", out)
 	}
 }

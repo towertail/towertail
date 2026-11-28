@@ -227,6 +227,7 @@ func (e *Engine) Evaluate(ctx context.Context, orgID, nodeID uuid.UUID, node *st
 	if ch, ok := e.markSeen(orgID, nodeID, now); ok {
 		changes = append(changes, ch)
 	}
+	e.learnInterval(nodeKey{org: orgID, node: nodeID}, at)
 	for _, m := range []struct {
 		metric store.ThresholdMetric
 		value  float64
@@ -260,6 +261,35 @@ func (e *Engine) Evaluate(ctx context.Context, orgID, nodeID uuid.UUID, node *st
 
 	for _, ch := range changes {
 		e.emit(ctx, cfg, node, ch)
+	}
+}
+
+// Seen records a request that the server did not evaluate, for example an
+// ingest 503, so the node stays reachable.
+func (e *Engine) Seen(ctx context.Context, orgID, nodeID uuid.UUID, node *store.Node) {
+	e.stateMu.Lock()
+	ch, ok := e.markSeen(orgID, nodeID, e.clock.Now())
+	e.stateMu.Unlock()
+	if ok {
+		e.emit(ctx, e.settings(ctx, orgID), node, ch)
+	}
+}
+
+// SetOrder records the interval of a 202 reply (0 = no interval). It
+// keeps the previous order until the next reply, because the sampler needs
+// one more request to apply a new order.
+func (e *Engine) SetOrder(orgID, nodeID uuid.UUID, order time.Duration) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	s, ok := e.seen[nodeKey{org: orgID, node: nodeID}]
+	if !ok {
+		return
+	}
+	if order != s.order {
+		s.prevOrder = s.order
+		s.order = order
+	} else {
+		s.prevOrder = 0
 	}
 }
 

@@ -125,17 +125,25 @@ func (c *rankCache) drop(orgID uuid.UUID) {
 	c.mu.Unlock()
 }
 
-// intervalFor gives the push interval order for the host, or "". A live
+// intervalFor gives the push interval order for the host, or 0. A live
 // view lease gives the live interval, and no lease gives the idle
 // interval.
-func (s *Server) intervalFor(orgID, nodeID uuid.UUID) string {
+func (s *Server) intervalFor(orgID, nodeID uuid.UUID) time.Duration {
 	if s.leases == nil {
-		return ""
+		return 0
 	}
 	if s.leases.Covered(orgID, nodeID) {
-		return s.cfg.Stream.LiveInterval.String()
+		return s.cfg.Stream.LiveInterval
 	}
-	return s.cfg.Stream.IdleInterval.String()
+	return s.cfg.Stream.IdleInterval
+}
+
+// orderKey is the interval of the ingest reply: "" for no order.
+func orderKey(d time.Duration) string {
+	if d == 0 {
+		return ""
+	}
+	return d.String()
 }
 
 // updateFor gives the configured latest sampler version when the sampler

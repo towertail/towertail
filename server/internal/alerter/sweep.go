@@ -40,16 +40,16 @@ func (e *Engine) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
-// Sweep sets nodes with no sample for 3 intervals to unreachable. It
-// also alerts on nodes that sent no sample since their registration, and
-// reminds of the alerts whose snooze ended.
+// Sweep sets nodes with no request for 3 intervals plus a grace to
+// unreachable. It also alerts on nodes that sent no sample since their
+// registration, and reminds of the alerts whose snooze ended.
 func (e *Engine) Sweep(ctx context.Context) {
 	now := e.clock.Now()
 	e.wakeSnoozed(ctx, now)
 	var stale []nodeKey
 	e.stateMu.Lock()
 	for nk, s := range e.seen {
-		if now.Sub(s.at) <= s.timeout() {
+		if !s.due(now) {
 			continue
 		}
 		if st := e.states[stateKey{org: nk.org, node: nk.node, metric: metricReachability}]; st != nil && st.tint == TintCritical {
@@ -78,7 +78,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 		k := stateKey{org: nk.org, node: nk.node, metric: metricReachability}
 		e.stateMu.Lock()
 		s := e.seen[nk]
-		if s == nil || now.Sub(s.at) <= s.timeout() {
+		if s == nil || !s.due(now) {
 			// A sample came while the node was read.
 			e.stateMu.Unlock()
 			continue
@@ -100,7 +100,10 @@ func (e *Engine) Sweep(ctx context.Context) {
 			cleared = t.drop(now)
 			delete(e.procs, nk)
 		}
+		gap, interval, order, prevOrder := now.Sub(s.at), s.interval, s.order, s.prevOrder
 		e.stateMu.Unlock()
+		e.log.Info("alerter: stopped reporting", "org_id", nk.org, "node_id", nk.node,
+			"gap_s", gap.Seconds(), "interval", interval, "order", order, "prev_order", prevOrder)
 		cfg := e.settings(ctx, nk.org)
 		e.emit(ctx, cfg, &node, c)
 		// The reachability alert covers the processes, so their clear
@@ -149,7 +152,7 @@ func (e *Engine) sweepExpected(ctx context.Context, now time.Time) {
 			continue
 		}
 		delete(e.expected, nk)
-		e.seen[nk] = &nodeSeen{at: at, interval: defaultInterval}
+		e.seen[nk] = newNodeSeen(at)
 		st := e.states[k]
 		if st == nil {
 			st = newMetricState(TintOK, at)

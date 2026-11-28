@@ -16,10 +16,17 @@ const (
 	metricHealth       = "health"
 	// restoreWindow is how far back Load reads the state.
 	restoreWindow = 24 * time.Hour
-	// defaultInterval is the sample interval until a node sends two
-	// samples. A node is unreachable after 3 intervals.
-	defaultInterval = 10 * time.Second
-	maxInterval     = 5 * time.Minute
+	// defaultInterval is the sample interval until the alerter learns one.
+	// It is the default sampler interval and the idle interval.
+	defaultInterval = 30 * time.Second
+	// minInterval is the lowest learned interval. It matches the lowest
+	// order of the sampler.
+	minInterval = time.Second
+	maxInterval = 5 * time.Minute
+	// reachGrace covers one flush tick, the HTTP time and the sweep phase.
+	reachGrace = 10 * time.Second
+	// restartGrace is the wait of the sweep after Load.
+	restartGrace = 3*defaultInterval + reachGrace
 	// neverReportedAfter is the wait for the first sample of a node
 	// that just enrolled.
 	neverReportedAfter = 10 * time.Minute
@@ -176,14 +183,37 @@ func (s *metricState) set(k stateKey, to Tint, value float64, now time.Time) cha
 	return c
 }
 
+// nodeSeen follows the reachability of one node.
 type nodeSeen struct {
-	at       time.Time
+	// at is the server time of the last request.
+	at time.Time
+	// interval is learned from the sample times.
 	interval time.Duration
+	// lastTS is the sample time of the last evaluated sample.
+	lastTS time.Time
+	// order is the interval of the last 202 reply (0 = no order).
+	// prevOrder is the order before the last change.
+	order, prevOrder time.Duration
+	// graceUntil is the time before which the sweep does not alert.
+	graceUntil time.Time
 }
 
-func (s *nodeSeen) timeout() time.Duration { return 3 * s.interval }
+func newNodeSeen(at time.Time) *nodeSeen {
+	return &nodeSeen{at: at, interval: defaultInterval}
+}
 
-// markSeen records a sample of the node and gives the change back to
+// timeout is the silence after which the node is unreachable. The
+// previous order stays, because the sampler needs one request to apply a
+// new order.
+func (s *nodeSeen) timeout() time.Duration {
+	return 3*max(s.interval, s.order, s.prevOrder) + reachGrace
+}
+
+func (s *nodeSeen) due(now time.Time) bool {
+	return now.Sub(s.at) > s.timeout() && !now.Before(s.graceUntil)
+}
+
+// markSeen records a request of the node and gives the change back to
 // reachable, if any. The change carries the down time and its start. It runs under stateMu.
 func (e *Engine) markSeen(org, node uuid.UUID, now time.Time) (change, bool) {
 	nk := nodeKey{org: org, node: node}
@@ -191,11 +221,8 @@ func (e *Engine) markSeen(org, node uuid.UUID, now time.Time) (change, bool) {
 	delete(e.expected, nk)
 	s, ok := e.seen[nk]
 	if !ok {
-		s = &nodeSeen{at: reg, interval: defaultInterval}
+		s = newNodeSeen(reg)
 		e.seen[nk] = s
-	} else if gap := now.Sub(s.at); gap > 0 && gap <= s.timeout() {
-		// A gap longer than the timeout is an outage, not the interval.
-		s.interval = min(max(gap, defaultInterval), maxInterval)
 	}
 	last := s.at
 	s.at = now
@@ -216,6 +243,24 @@ func (e *Engine) markSeen(org, node uuid.UUID, now time.Time) (change, bool) {
 	c := st.set(k, TintOK, down, now)
 	c.since = last
 	return c, true
+}
+
+// learnInterval learns the interval from the sample times, not from the
+// arrival times. It runs under stateMu.
+func (e *Engine) learnInterval(nk nodeKey, at time.Time) {
+	s, ok := e.seen[nk]
+	if !ok {
+		return
+	}
+	if !s.lastTS.IsZero() {
+		// A longer gap is an outage, not the interval.
+		if gap := at.Sub(s.lastTS); gap > 0 && gap <= s.timeout() {
+			s.interval = min(max(gap, minInterval), maxInterval)
+		}
+	}
+	if at.After(s.lastTS) {
+		s.lastTS = at
+	}
 }
 
 // Load restores the last tints and the last sample times from the
@@ -258,10 +303,13 @@ func (e *Engine) Load(ctx context.Context) error {
 		}
 	}
 	e.restoreMarks(marks)
+	grace := e.clock.Now().Add(restartGrace)
 	for _, r := range seen {
 		nk := nodeKey{org: r.OrgID, node: r.NodeID}
 		if _, ok := e.seen[nk]; !ok {
-			e.seen[nk] = &nodeSeen{at: r.TS, interval: defaultInterval}
+			ns := newNodeSeen(r.TS)
+			ns.graceUntil = grace
+			e.seen[nk] = ns
 		}
 		k := stateKey{org: r.OrgID, node: r.NodeID, metric: metricReachability}
 		if _, ok := e.states[k]; !ok {

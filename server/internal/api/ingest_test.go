@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -451,6 +452,67 @@ func TestIngestPassesHealthToAlerter(t *testing.T) {
 	ev := rs.events[0]
 	if ev.Metric != "health" || ev.Tint != "critical" {
 		t.Fatalf("event = %+v", ev)
+	}
+}
+
+// stepClock is an alerter clock that the test moves.
+type stepClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *stepClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func TestIngestOrderSetsReachabilityTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		leases fakeLeases
+		after  []time.Duration
+		events []int
+	}{
+		{"live", true, []time.Duration{26 * time.Second}, []int{1}},
+		{"idle", false, []time.Duration{26 * time.Second, 75 * time.Second}, []int{0, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newIngestEnv(t, config.Config{Stream: streamIntervals}, nil)
+			clock := &stepClock{t: time.Unix(1700000000, 0).UTC()}
+			rs := &registeredStore{}
+			e.srv.alerter = alerter.New(nil, clock, nil, rs, e.st)
+			e.srv.leases = tc.leases
+			_, tok := e.node(nil)
+
+			for _, ts := range []string{"2026-04-23T10:00:00.000Z", "2026-04-23T10:00:05.000Z"} {
+				line := strings.Replace(sampleLine, "2026-04-23T10:00:00.000Z", ts, 1)
+				wantCode(t, e.post(tok, []byte(line+"\n")), http.StatusAccepted)
+				clock.advance(5 * time.Second)
+			}
+			clock.advance(-5 * time.Second)
+			for i, d := range tc.after {
+				clock.advance(d)
+				e.srv.alerter.Sweep(context.Background())
+				rs.mu.Lock()
+				got := 0
+				for _, ev := range rs.events {
+					if ev.Kind == "reachability_changed" {
+						got++
+					}
+				}
+				rs.mu.Unlock()
+				if got != tc.events[i] {
+					t.Fatalf("after +%v: %d reachability events, want %d", d, got, tc.events[i])
+				}
+			}
+		})
 	}
 }
 
