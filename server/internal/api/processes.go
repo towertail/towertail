@@ -15,11 +15,25 @@ import (
 )
 
 const (
-	maxProcessPoints = 300
-	maxProcessLimit  = 50
-	defaultSnapLimit = 20
-	maxProcessSeries = 120
+	maxProcessPoints     = 300
+	defaultOffenderLimit = 40
+	maxOffenderLimit     = 50
+	defaultSnapLimit     = 20
+	maxSnapLimit         = 50
+	maxProcessSeries     = 120
 )
+
+// offenderLimit reads the limit value of the range endpoint. A value above the maximum is clamped.
+func offenderLimit(v string) (int, error) {
+	if v == "" {
+		return defaultOffenderLimit, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, errors.New("bad limit")
+	}
+	return min(n, maxOffenderLimit), nil
+}
 
 // handleProcesses returns the top processes of a node in a range.
 func (s *Server) handleProcesses(c echo.Context) error {
@@ -29,13 +43,9 @@ func (s *Server) handleProcesses(c echo.Context) error {
 	}
 	r := s.parseRange(c, time.Hour)
 	r.NodeID = id
-	limit := 10
-	if v := c.QueryParam("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return echo.NewHTTPError(http.StatusBadRequest, "bad limit")
-		}
-		limit = min(n, maxProcessLimit)
+	limit, err := offenderLimit(c.QueryParam("limit"))
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 	by, err := query.ParseProcOrder(c.QueryParam("by"))
 	if err != nil {
@@ -139,7 +149,7 @@ func (s *Server) handleProcessesAt(c echo.Context) error {
 	limit := defaultSnapLimit
 	if v := c.QueryParam("limit"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxProcessLimit {
+		if err != nil || n < 1 || n > maxSnapLimit {
 			return echo.NewHTTPError(http.StatusBadRequest, "bad limit")
 		}
 		limit = n

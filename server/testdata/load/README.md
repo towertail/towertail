@@ -36,6 +36,8 @@ The generator acts as many hosts. Each host has its own node and sampler token, 
 
    It gives the rows, the compressed and uncompressed size and the bytes for each row of each table, the bytes for each host for each day, the hosts in the detail tables, the insert times from `system.query_log`, and the CPU and memory of ClickHouse.
 
+To compare two sampler top-N values, run the smoke test two times. Set `--payload` to the output of `towertail-sampler --once --top-n 20` and then of `--top-n 40`, both from one Linux host. Compare `bytes_per_row` and `bytes_per_host_per_day` in the report.
+
 ## Smoke test (100 hosts, 2 minutes)
 
 ```bash
