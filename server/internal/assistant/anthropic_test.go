@@ -468,3 +468,58 @@ func names2(tools jv) string {
 	}
 	return strings.Join(out, ",")
 }
+
+func TestAnthropicDSMLRoundTrip(t *testing.T) {
+	srv := newAnthropicServer(t, "testdata/anthropic_dsml_stream.txt")
+	m := WithDSML(NewAnthropicModel(config.AssistantConfig{BaseURL: srv.URL}, "k", srv.Client()), nil)
+	req := baseRequest()
+	req.Tools = []ToolDef{{Name: "alerts", Schema: json.RawMessage(`{"type":"object"}`)}, {Name: "host_metrics", Schema: json.RawMessage(`{"type":"object"}`)}}
+	parts := collect(t, m, req)
+	var asst, results []Part
+	var ids []string
+	for _, p := range parts {
+		switch p.Kind {
+		case PartToolCall:
+			asst = append(asst, p)
+			ids = append(ids, p.Call.ID)
+			results = append(results, Part{Kind: PartToolResult, Result: &ToolResult{CallID: p.Call.ID, Content: json.RawMessage(`{"n":1}`)}})
+		case PartNative, PartText:
+			asst = append(asst, p)
+		case PartStop:
+			if p.Stop != StopToolUse {
+				t.Fatalf("stop %q", p.Stop)
+			}
+		}
+	}
+	if len(ids) != 2 {
+		t.Fatalf("calls %v", ids)
+	}
+	req.Messages = append(req.Messages, Message{Role: "assistant", Parts: asst}, Message{Role: "user", Parts: results})
+	collect(t, m, req)
+	body := srv.last()
+
+	blocks := parse(body).get("messages", 1, "content").arr()
+	if len(blocks) != 2 {
+		t.Fatalf("assistant blocks: %s", parse(body).get("messages", 1).raw())
+	}
+	for i, name := range []string{"alerts", "host_metrics"} {
+		if b := blocks[i]; b.get("type").str() != "tool_use" || b.get("id").str() != ids[i] || b.get("name").str() != name {
+			t.Fatalf("block %d: %s", i, b.raw())
+		}
+	}
+	if !jsonEqual(json.RawMessage(blocks[0].get("input").raw()), alertsInput) {
+		t.Fatalf("input %s", blocks[0].get("input").raw())
+	}
+	res := parse(body).get("messages", 2, "content").arr()
+	if len(res) != 2 {
+		t.Fatalf("results: %s", parse(body).get("messages", 2).raw())
+	}
+	for i, r := range res {
+		if r.get("type").str() != "tool_result" || r.get("tool_use_id").str() != ids[i] {
+			t.Fatalf("result %d: %s", i, r.raw())
+		}
+	}
+	if strings.Contains(body, "DSML") {
+		t.Fatalf("markup in body: %s", body)
+	}
+}

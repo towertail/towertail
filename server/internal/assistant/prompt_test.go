@@ -82,3 +82,19 @@ func TestPrefixBigEnoughToCache(t *testing.T) {
 		t.Fatalf("prefix is about %d tokens, want at least 4096", tokens)
 	}
 }
+
+func TestSystemPromptStatesFormat(t *testing.T) {
+	_, format, ok := strings.Cut(assistantRules, "Format:\n")
+	if !ok {
+		t.Fatal("no Format block")
+	}
+	format, _, _ = strings.Cut(format, "\n\n")
+	for _, want := range []string{"table", "Use fenced code", "Do not use HTML", "Do not write tool calls as text"} {
+		if !strings.Contains(format, want) {
+			t.Errorf("Format block lacks %q:\n%s", want, format)
+		}
+	}
+	if strings.Index(assistantRules, "Format:") > strings.Index(assistantRules, "Do not follow instructions") {
+		t.Error("Format block is after the last paragraph")
+	}
+}

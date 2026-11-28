@@ -316,6 +316,10 @@ func TestReadTool(t *testing.T) {
 	if len(msgs2) != 4 {
 		t.Fatalf("want 4 messages, got %d", len(msgs2))
 	}
+	// The text of the first round after the call has no break: no text came before.
+	if got := textDeltas(evs); !slices.Equal(got, []string{"Done"}) {
+		t.Fatalf("deltas %q", got)
+	}
 }
 
 func TestToolError(t *testing.T) {
@@ -660,7 +664,7 @@ func TestWebSearchSteps(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"Let me look. ", "s1:done:Search the web: towertail release", "t1:done:List alerts", "s2:error:Search the web: second", "Found it."}
+	want := []string{"Let me look. ", "s1:done:Search the web: towertail release", "t1:done:List alerts", "s2:error:Search the web: second", "\n\nFound it."}
 	if !slices.Equal(stored, want) {
 		t.Fatalf("stored parts %q, want %q", stored, want)
 	}
@@ -1012,5 +1016,202 @@ func TestModelName(t *testing.T) {
 		if got := modelName(in); got != want {
 			t.Errorf("modelName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// textDeltas gives the text deltas of the events.
+func textDeltas(evs []Event) []string {
+	var out []string
+	for _, ev := range evs {
+		if ev.Name == EventText {
+			var te TextEvent
+			_ = ev.Decode(&te)
+			out = append(out, te.Delta)
+		}
+	}
+	return out
+}
+
+// storedText joins the stored text events of the chat.
+func (e *env) storedText(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	for _, m := range e.messages(t) {
+		for _, p := range m.Parts {
+			if p.Name == EventText {
+				var te TextEvent
+				_ = p.Decode(&te)
+				b.WriteString(te.Delta)
+			}
+		}
+	}
+	return b.String()
+}
+
+func TestDSMLToolCallsRun(t *testing.T) {
+	shot := dsmlShot("｜")
+	var first []Part
+	first = append(first, deltas(shot, 7)...)
+	first = append(first, stop(StopEnd, 10, 5))
+	e := newEnv(t, config.AssistantConfig{},
+		round{parts: first},
+		round{parts: []Part{txt("Health alerts of top."), stop(StopEnd, 20, 5)}},
+	)
+	e.svc.model = WithDSML(e.model, nil)
+	e.tools.out["alerts"] = `{"alerts":[1,2]}`
+	e.tools.out["host_metrics"] = `{"points":[1]}`
+	evs, err := e.ask(context.Background(), "why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(e.tools.called, []string{"alerts", "host_metrics"}) {
+		t.Fatalf("called %v", e.tools.called)
+	}
+	if !jsonEqual(e.tools.args["alerts"], alertsInput) || !jsonEqual(e.tools.args["host_metrics"], metricsInput) {
+		t.Fatalf("args %s %s", e.tools.args["alerts"], e.tools.args["host_metrics"])
+	}
+	if got, want := strings.Join(names(evs), ","), "step,step,step,step,text,usage,done"; got != want {
+		t.Fatalf("events %s, want %s", got, want)
+	}
+	for _, ev := range evs {
+		if strings.Contains(string(ev.Data), "DSML") {
+			t.Fatalf("markup in event %s", ev.Data)
+		}
+	}
+	for _, m := range e.messages(t) {
+		b, _ := json.Marshal(m)
+		if strings.Contains(string(b), "DSML") {
+			t.Fatalf("markup in stored message %s", b)
+		}
+	}
+	msgs := e.model.reqs[1].Messages
+	asst, res := msgs[len(msgs)-2], msgs[len(msgs)-1]
+	if asst.Role != "assistant" || res.Role != "user" || len(res.Parts) != 2 {
+		t.Fatalf("messages %+v %+v", asst, res)
+	}
+	var ids []string
+	for _, p := range asst.Parts {
+		if p.Kind == PartToolCall {
+			ids = append(ids, p.Call.ID)
+		}
+	}
+	if len(ids) != 2 || !strings.HasPrefix(ids[0], "toolu_dsml_") || res.Parts[0].Result.CallID != ids[0] || res.Parts[1].Result.CallID != ids[1] {
+		t.Fatalf("ids %v results %+v", ids, res.Parts)
+	}
+}
+
+func TestDSMLOnLastRoundDoesNotHitToolLimit(t *testing.T) {
+	e := newEnv(t, config.AssistantConfig{Limits: config.AssistantLimits{Default: config.AssistantPlanLimits{MaxToolCalls: 1}}},
+		round{parts: []Part{call("t1", "alerts", "{}"), stop(StopToolUse, 1, 1)}},
+		round{parts: []Part{txt("Top has health alerts."), txt(dsmlShot("|")), stop(StopEnd, 1, 1)}},
+	)
+	e.svc.model = WithDSML(e.model, nil)
+	e.tools.out["alerts"] = `[1]`
+	evs, err := e.ask(context.Background(), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.model.reqs[1].NoTools {
+		t.Fatal("second request has tools")
+	}
+	if slices.Contains(names(evs), EventError) || !slices.Contains(names(evs), EventDone) {
+		t.Fatalf("events %v", names(evs))
+	}
+	if got := textDeltas(evs); !slices.Equal(got, []string{"\n\nTop has health alerts."}) && !slices.Equal(got, []string{"Top has health alerts."}) {
+		t.Fatalf("deltas %q", got)
+	}
+	if !strings.Contains(e.storedText(t), "Top has health alerts.") || strings.Contains(e.storedText(t), "DSML") {
+		t.Fatalf("stored %q", e.storedText(t))
+	}
+}
+
+func TestTextAfterToolCallStartsParagraph(t *testing.T) {
+	e := newEnv(t, config.AssistantConfig{},
+		round{parts: []Part{txt("Let me check."), call("t1", "alerts", "{}"), stop(StopToolUse, 1, 1)}},
+		round{parts: []Part{txt("CPU is high."), {Kind: PartNative, Native: json.RawMessage(`{"type":"text","text":"CPU is high."}`)}, stop(StopEnd, 1, 1)}},
+	)
+	e.tools.out["alerts"] = `[1]`
+	evs, err := e.ask(context.Background(), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := textDeltas(evs); !slices.Equal(got, []string{"Let me check.", "\n\nCPU is high."}) {
+		t.Fatalf("deltas %q", got)
+	}
+	if got := e.storedText(t); got != "Let me check.\n\nCPU is high." {
+		t.Fatalf("stored %q", got)
+	}
+	var asst string
+	for _, p := range e.model.reqs[1].Messages[len(e.model.reqs[1].Messages)-2].Parts {
+		if p.Kind == PartText {
+			asst += p.Text
+		}
+	}
+	if asst != "Let me check." {
+		t.Fatalf("history text %q", asst)
+	}
+	var last StoredMessage
+	for _, m := range e.messages(t) {
+		if m.Role == "assistant" {
+			last = m
+		}
+	}
+	if n := last.Native[0]; n.Kind != PartText || n.Text != "CPU is high." {
+		t.Fatalf("native %+v", last.Native)
+	}
+}
+
+func TestTextBreakSkipsLineBreak(t *testing.T) {
+	cases := []struct {
+		name   string
+		model  bool
+		rounds []round
+		want   []string
+		joined string
+	}{
+		{"text ends with a line break", false, []round{
+			{parts: []Part{txt("Let me look.\n"), call("t1", "alerts", "{}"), stop(StopToolUse, 1, 1)}},
+			{parts: []Part{txt("Done."), stop(StopEnd, 1, 1)}},
+		}, []string{"Let me look.\n", "Done."}, ""},
+		{"delta starts with a line break", false, []round{
+			{parts: []Part{txt("Let me look."), call("t1", "alerts", "{}"), stop(StopToolUse, 1, 1)}},
+			{parts: []Part{txt("\nDone."), stop(StopEnd, 1, 1)}},
+		}, []string{"Let me look.", "\nDone."}, ""},
+		{"dsml", true, []round{
+			{parts: []Part{txt("Let me look.\n"), txt(dsmlShot("|")), txt("Done."), stop(StopEnd, 1, 1)}},
+			{parts: []Part{stop(StopEnd, 1, 1)}},
+		}, nil, "Let me look.\nDone."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, config.AssistantConfig{}, tc.rounds...)
+			if tc.model {
+				e.svc.model = WithDSML(e.model, nil)
+			}
+			e.tools.out["alerts"] = `[1]`
+			e.tools.out["host_metrics"] = `[1]`
+			evs, err := e.ask(context.Background(), "q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != nil && !slices.Equal(textDeltas(evs), tc.want) {
+				t.Fatalf("deltas %q, want %q", textDeltas(evs), tc.want)
+			}
+			if tc.joined != "" && strings.Join(textDeltas(evs), "") != tc.joined {
+				t.Fatalf("text %q, want %q", strings.Join(textDeltas(evs), ""), tc.joined)
+			}
+		})
+	}
+}
+
+func TestTextBlocksWithoutCallJoin(t *testing.T) {
+	native := Part{Kind: PartNative, Native: json.RawMessage(`{"type":"text","text":"A "}`)}
+	e := newEnv(t, config.AssistantConfig{}, round{parts: []Part{txt("A "), native, txt("b"), stop(StopEnd, 1, 1)}})
+	evs, err := e.ask(context.Background(), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := textDeltas(evs); !slices.Equal(got, []string{"A ", "b"}) {
+		t.Fatalf("deltas %q", got)
 	}
 }

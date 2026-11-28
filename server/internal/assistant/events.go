@@ -61,7 +61,9 @@ type StepEvent struct {
 	Rows   int    `json:"rows,omitempty"`
 }
 
-// TextEvent is a piece of the reply text.
+// TextEvent is a piece of the reply text. The first piece after a tool
+// call or a web search starts with a blank line, unless the text already
+// has a line break at that point.
 type TextEvent struct {
 	Delta string `json:"delta"`
 }

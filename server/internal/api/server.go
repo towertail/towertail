@@ -531,6 +531,7 @@ func newAssistantService(d Deps, s *Server, m *mcp.Server) *assistant.Service {
 		d.Log.Error("assistant: model", "err", err)
 		return nil
 	}
+	model = assistant.WithDSML(model, d.Log)
 	w := newAssistantWriter(s.actions, m, s.query, s.query)
 	return assistant.NewService(d.Config.Assistant, model, m, w, d.AssistantStore, d.AssistantPlans, settingsSource{d.Store}, d.Log)
 }

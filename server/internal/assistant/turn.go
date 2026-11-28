@@ -104,6 +104,9 @@ type turn struct {
 	steps    map[string]int       // index in events of the step of a call
 	searchAt map[string]time.Time // start of each web search
 	pending  strings.Builder
+	gap      bool // a tool call or a web search came after the last text
+	said     bool // the turn sent text
+	endsNL   bool // the last text that the turn sent ends with a line break
 
 	emitErr error
 	usage   Usage
@@ -255,19 +258,20 @@ func (t *turn) stream(ctx context.Context, req Request) (reply, error) {
 		}
 		switch part.Kind {
 		case PartText:
-			t.pending.WriteString(part.Text)
-			t.send(newEvent(EventText, TextEvent{Delta: part.Text}))
+			t.sendText(part.Text)
 			if n := len(r.parts); n > 0 && r.parts[n-1].Kind == PartText {
 				r.parts[n-1].Text += part.Text
 			} else {
 				r.parts = append(r.parts, Part{Kind: PartText, Text: part.Text})
 			}
 		case PartToolCall:
+			t.gap = true
 			r.calls = append(r.calls, *part.Call)
 			r.parts = append(r.parts, part)
 		case PartNative:
 			r.parts = append(r.parts, part)
 		case PartSearch:
+			t.gap = true
 			t.searchStep(*part.Search)
 		case PartStop:
 			r.stop = part.Stop
@@ -277,6 +281,27 @@ func (t *turn) stream(ctx context.Context, req Request) (reply, error) {
 		}
 	}
 	return r, nil
+}
+
+// paragraphBreak separates the text before and after a tool call.
+const paragraphBreak = "\n\n"
+
+// sendText sends a text delta and keeps it for the stored message. The
+// first delta after a tool call or a web search starts a new paragraph,
+// unless the text already has a line break at that point.
+func (t *turn) sendText(delta string) {
+	if t.gap {
+		if t.said && !t.endsNL && !strings.HasPrefix(delta, "\n") {
+			delta = paragraphBreak + delta
+		}
+		t.gap = false
+	}
+	t.pending.WriteString(delta)
+	t.send(newEvent(EventText, TextEvent{Delta: delta}))
+	t.said = true
+	if delta != "" {
+		t.endsNL = delta[len(delta)-1] == '\n'
+	}
 }
 
 func (t *turn) aborted(ctx context.Context) bool { return ctx.Err() != nil || t.emitErr != nil }
@@ -408,6 +433,7 @@ func (t *turn) exec(ctx context.Context, c ToolCall) ToolResult {
 		return fail("Unknown tool " + c.Name + ".")
 	}
 	step := StepEvent{ID: c.ID, Tool: c.Name, Title: spec.Title, Status: "running"}
+	t.flushText()
 	t.steps[c.ID] = len(t.events)
 	t.record(newEvent(EventStep, step))
 	began := time.Now()
