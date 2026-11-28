@@ -54,6 +54,22 @@ final class CloudHistoryCacheTests: XCTestCase {
         server.captured.filter { $0.path.hasPrefix("/v1/nodes/\(node.uuidString)/history") }.count
     }
 
+    func testOffendersAskForDefaultLimit() async throws {
+        server.on("GET", "/v1/nodes/\(node.uuidString)/processes") { [node] _ in
+            .json(200, Data("""
+            {"node_id":"\(node)","from":"2026-04-20T11:00:00Z","to":"2026-04-20T12:00:00Z","processes":[]}
+            """.utf8))
+        }
+        let cache = makeCache(Clock())
+        let to = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try await cache.offenders(node, from: to.addingTimeInterval(-3600), to: to, by: .cpu)
+        let req = try XCTUnwrap(server.captured.last)
+        let items = URLComponents(string: "http://x" + req.path)?.queryItems ?? []
+        XCTAssertEqual(CloudHistoryCache.offenderLimit, 40)
+        XCTAssertEqual(items.first { $0.name == "limit" }?.value, String(CloudHistoryCache.offenderLimit))
+        XCTAssertEqual(items.first { $0.name == "series" }?.value, "60")
+    }
+
     func testHitWithinTTLDoesNotRefetch() async throws {
         let body = nodeBody(node)
         server.on("GET", "/v1/nodes/\(node.uuidString)/history") { _ in .json(200, body) }

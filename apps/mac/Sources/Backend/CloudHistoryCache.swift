@@ -53,11 +53,14 @@ actor CloudHistoryCache {
         }
     }
 
+    /// Rows of the Offenders list for a cloud host. The local list has its own limit.
+    static let offenderLimit = 40
+
     func offenders(_ id: UUID, from: Date, to: Date, by: ProcSort) async throws -> RemoteOffenders {
         let client = client
         let key = "offenders|\(id)|\(by.rawValue)|\(Self.floor(from, .seconds(10)))|\(Self.floor(to, .seconds(10)))"
         return try await cached(key) {
-            try await client.offenders(nodeID: id, from: from, to: to, by: by, limit: 10, series: 60)
+            try await client.offenders(nodeID: id, from: from, to: to, by: by, limit: Self.offenderLimit, series: 60)
         }
     }
 

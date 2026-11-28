@@ -60,9 +60,12 @@ public sealed class FakeHistorySource : IHistorySource
         return new RemoteProcessSnapshot { NodeId = nodeId, Ts = ts };
     }
 
+    public int LastOffenderLimit { get; private set; }
+
     public async Task<RemoteOffenders> OffendersAsync(Guid nodeId, DateTime from, DateTime to, ProcSort by, int limit, int series, CancellationToken ct = default)
     {
         Interlocked.Increment(ref _offenders);
+        LastOffenderLimit = limit;
         await WaitAsync(ct);
         return new RemoteOffenders { NodeId = nodeId, From = from, To = to };
     }

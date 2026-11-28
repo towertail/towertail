@@ -19,6 +19,14 @@ public sealed class CloudHistoryCacheTests
     private ProcBucket Closed(int n) => ProcBucket.Of(T0.AddHours(-3).AddMinutes(-n), T0);
 
     [Fact]
+    public async Task OffendersAskForDefaultLimit()
+    {
+        await _cache.OffendersAsync(_host, T0.AddHours(-1), T0, ProcSort.Cpu);
+
+        _source.LastOffenderLimit.Should().Be(40);
+    }
+
+    [Fact]
     public async Task LruEvictsOldestAt200()
     {
         for (var i = 0; i < CloudHistoryCache.SnapshotCapacity + 1; i++)

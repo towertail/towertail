@@ -50,9 +50,12 @@ public sealed class CloudHistoryCache
         => CachedAsync($"disks|{id}|{Floor(from, TimeSpan.FromSeconds(60))}|{Floor(to, TimeSpan.FromSeconds(60))}",
             () => _source.DiskHistoryAsync(id, from, to), ct);
 
+    /// <summary>Rows of the Offenders list for a cloud host. The local list has its own limit.</summary>
+    public const int OffenderLimit = 40;
+
     public Task<RemoteOffenders> OffendersAsync(Guid id, DateTime from, DateTime to, ProcSort by, CancellationToken ct = default)
         => CachedAsync($"offenders|{id}|{by}|{Floor(from, TimeSpan.FromSeconds(10))}|{Floor(to, TimeSpan.FromSeconds(10))}",
-            () => _source.OffendersAsync(id, from, to, by, 10, 60), ct);
+            () => _source.OffendersAsync(id, from, to, by, OffenderLimit, 60), ct);
 
     public Task<RemoteProcessDetail> ProcessAsync(
         Guid id, string key, DateTime from, DateTime to, TimeSpan step, CancellationToken ct = default)
