@@ -14,7 +14,7 @@ import (
 var ErrBadProcessKey = errors.New("wire: bad process key")
 
 // ProcessKey names a process across samples and rollups: the name and
-// the ClickHouse cityHash64 of the command.
+// the ClickHouse cityHash64 of KeyCmd(cmd).
 type ProcessKey struct {
 	Name    string
 	CmdHash uint64
@@ -22,7 +22,51 @@ type ProcessKey struct {
 
 // NewProcessKey makes the key of a process name and command.
 func NewProcessKey(name, cmd string) ProcessKey {
-	return ProcessKey{Name: name, CmdHash: city.CH64([]byte(cmd))}
+	return ProcessKey{Name: name, CmdHash: CmdHash(cmd)}
+}
+
+// CmdHash is the value of ProcessKey.CmdHash and of the column
+// procs_topn.cmd_hash. It equals the ClickHouse cityHash64 of KeyCmd(cmd).
+func CmdHash(cmd string) uint64 {
+	return city.CH64([]byte(KeyCmd(cmd)))
+}
+
+const postgresPrefix = "postgres: "
+
+// KeyCmd gives the text that the key hashes. A postgres backend title
+// changes with the state and the client port. So the text keeps the
+// fields up to the client address, without the port. Any other cmd is
+// unchanged.
+func KeyCmd(cmd string) string {
+	rest, ok := strings.CutPrefix(cmd, postgresPrefix)
+	if !ok {
+		return cmd
+	}
+	fields := strings.Split(strings.TrimRight(rest, " \x00"), " ")
+	for i, f := range fields {
+		if f == "[local]" {
+			return postgresPrefix + strings.Join(fields[:i+1], " ")
+		}
+		if host, ok := cutPort(f); ok {
+			fields[i] = host
+			return postgresPrefix + strings.Join(fields[:i+1], " ")
+		}
+	}
+	return cmd
+}
+
+// cutPort splits "host(digits)" into the host.
+func cutPort(f string) (string, bool) {
+	host, port, ok := strings.Cut(f, "(")
+	if !ok || host == "" || len(port) < 2 || !strings.HasSuffix(port, ")") {
+		return "", false
+	}
+	for _, r := range port[:len(port)-1] {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	return host, true
 }
 
 // ParseProcessKey reads the text form of a key.

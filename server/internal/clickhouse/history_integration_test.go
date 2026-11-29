@@ -889,14 +889,97 @@ func TestTopProcessesRollupRepo(t *testing.T) {
 func TestProcessKeyMatchesClickHouse(t *testing.T) {
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
-	for _, cmd := range []string{"", "/usr/bin/node server.js", "/opt/café/日本語 --flag", strings.Repeat("x", 1024), strings.Repeat("y", 70)} {
+	for _, cmd := range []string{
+		"", "/usr/bin/node server.js", "/opt/café/日本語 --flag", strings.Repeat("x", 1024), strings.Repeat("y", 70),
+		"postgres: app db 10.0.0.5(55622) idle", "postgres: app db [local] SELECT", "postgres: checkpointer",
+	} {
 		var got uint64
-		if err := client.conn.QueryRow(context.Background(), "SELECT cityHash64(?)", cmd).Scan(&got); err != nil {
+		if err := client.conn.QueryRow(context.Background(), "SELECT cityHash64(?)", wire.KeyCmd(cmd)).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
-		if want := wire.NewProcessKey("x", cmd).CmdHash; got != want {
+		if want := wire.CmdHash(cmd); got != want {
 			t.Errorf("cmd of %d bytes: ClickHouse %d, Go %d", len(cmd), got, want)
 		}
+	}
+}
+
+// Three states of one postgres backend in one closed minute give one
+// cmd_hash in the raw table and in the rollup. The list shows the newest title.
+func TestProcsTopnCmdHash(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	org, node := uuid.New(), uuid.New()
+	minute := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	titles := []string{
+		"postgres: app db 10.0.0.5(55622) idle",
+		"postgres: app db 10.0.0.5(55622) SELECT",
+		"postgres: app db 10.0.0.5(55622) idle in transaction",
+	}
+	var procs []ProcRow
+	for i, title := range titles {
+		procs = append(procs, ProcRow{
+			TS: minute.Add(time.Duration(i) * 10 * time.Second), OrgID: org, NodeID: node,
+			PID: 888183, Name: "postgres", Cmd: title, CPUPct: float32(i), RSS: 1 << 20, StartTS: minute,
+		})
+	}
+	if err := client.insert(ctx, []IngestBundle{{Sample: SampleRow{TS: minute, OrgID: org, NodeID: node, SchemaV: 1, Errors: []string{}}, Procs: procs}}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	want := wire.CmdHash(titles[0])
+
+	var n uint64
+	var hash uint64
+	if err := client.conn.QueryRow(ctx, "SELECT uniqExact(cmd_hash), any(cmd_hash) FROM "+client.table("procs_topn")+" WHERE org_id = ? AND node_id = ?", org, node).Scan(&n, &hash); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || hash != want {
+		t.Errorf("procs_topn: %d hashes, %d; want 1, %d", n, hash, want)
+	}
+
+	top, err := client.TopProcesses(ctx, RangeQuery{OrgID: org, NodeID: node, From: minute.Add(-time.Minute), To: minute.Add(2 * time.Minute)}, ProcByCPU, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top) != 1 || top[0].CmdHash != want || top[0].Cmd != titles[2] {
+		t.Errorf("TopProcesses = %+v, want one row with hash %d and cmd %q", top, want, titles[2])
+	}
+
+	mv := client.table("procs_top_1m_mv")
+	if err := client.conn.Exec(ctx, "SYSTEM REFRESH VIEW "+mv); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if err := client.conn.Exec(ctx, "SYSTEM WAIT VIEW "+mv); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	var cmd string
+	if err := client.conn.QueryRow(ctx, "SELECT uniqExact(cmd_hash), any(cmd_hash), argMax(cmd, refreshed_at) FROM "+client.table("procs_top_1m")+
+		" FINAL WHERE org_id = ? AND node_id = ?", org, node).Scan(&n, &hash, &cmd); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || hash != want || cmd != titles[2] {
+		t.Errorf("procs_top_1m: %d hashes, %d, cmd %q; want 1, %d, %q", n, hash, cmd, want, titles[2])
+	}
+}
+
+// An insert without cmd_hash gets cityHash64(cmd).
+func TestProcsTopnCmdHashDefault(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	org, node := uuid.New(), uuid.New()
+	err := client.conn.Exec(ctx, "INSERT INTO "+client.table("procs_topn")+" (ts, org_id, node_id, pid, name, cmd) VALUES (now64(3), ?, ?, 1, 'p', '/bin/p --flag')", org, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ok uint8
+	if err := client.conn.QueryRow(ctx, "SELECT cmd_hash = cityHash64(cmd) FROM "+client.table("procs_topn")+" WHERE org_id = ? AND node_id = ?", org, node).Scan(&ok); err != nil {
+		t.Fatal(err)
+	}
+	if ok != 1 {
+		t.Error("cmd_hash is not cityHash64(cmd)")
 	}
 }
 

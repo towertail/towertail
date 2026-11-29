@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/config"
+	"github.com/towertail/towertail/server/wire"
 )
 
 // ErrBusy is returned by Enqueue when the queue is full. The caller
@@ -306,7 +307,7 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			pid, ppid, name, cmd, user_name,
 			cpu_pct, rss, threads, state, start_ts,
 			read_bytes, write_bytes,
-			cwd, repo, parent, read_bps, write_bps
+			cwd, repo, parent, read_bps, write_bps, cmd_hash
 		)`)
 		if err != nil {
 			return err
@@ -317,7 +318,7 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 				p.PID, p.PPID, p.Name, p.Cmd, p.UserName,
 				p.CPUPct, p.RSS, p.Threads, p.State, p.StartTS,
 				p.ReadBytes, p.WriteBytes,
-				p.Cwd, p.Repo, p.Parent, p.ReadBps, p.WriteBps,
+				p.Cwd, p.Repo, p.Parent, p.ReadBps, p.WriteBps, wire.CmdHash(p.Cmd),
 			); err != nil {
 				return err
 			}

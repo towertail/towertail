@@ -88,10 +88,10 @@ const (
 // that the rollup kept.
 func (c *Client) TopProcesses(ctx context.Context, q RangeQuery, by ProcOrder, limit int) ([]TopProc, error) {
 	table, ts := procsSource(q.To.Sub(q.From), time.Since(q.From), rawAgeSlack)
-	avg, mx, rss, hash := "cpu_pct", "cpu_pct", "rss", "cityHash64(cmd)"
+	avg, mx, rss := "cpu_pct", "cpu_pct", "rss"
 	io, cwd, parent, final := "avg(coalesce(read_bps, 0) + coalesce(write_bps, 0))", "any(cwd)", "any(parent)", ""
 	if table != "procs_topn" {
-		avg, mx, rss, hash, final = "cpu_pct_avg", "cpu_pct_max", "rss_max", "cmd_hash", " FINAL"
+		avg, mx, rss, final = "cpu_pct_avg", "cpu_pct_max", "rss_max", " FINAL"
 		io, cwd, parent = "avg(io_bps_avg)", "''", "''"
 	}
 	where, args := "org_id = ?", []any{q.OrgID}
@@ -106,9 +106,9 @@ func (c *Client) TopProcesses(ctx context.Context, q RangeQuery, by ProcOrder, l
 	case ProcByIO:
 		order = "p_io DESC, p_avg DESC, p_rss DESC"
 	}
-	stmt := fmt.Sprintf("SELECT node_id, name, any(cmd), repo, %s, %s, %s AS p_hash, avg(%s) AS p_avg, toFloat64(max(%s)), max(%s) AS p_rss, toFloat64(%s) AS p_io FROM %s%s "+
-		"WHERE %s AND %s BETWEEN ? AND ? GROUP BY node_id, name, p_hash, repo ORDER BY %s LIMIT ?",
-		cwd, parent, hash, avg, mx, rss, io, c.table(table), final, where, ts, order)
+	stmt := fmt.Sprintf("SELECT node_id, name, argMax(cmd, %[1]s), repo, %[2]s, %[3]s, cmd_hash AS p_hash, avg(%[4]s) AS p_avg, toFloat64(max(%[5]s)), max(%[6]s) AS p_rss, toFloat64(%[7]s) AS p_io FROM %[8]s%[9]s "+
+		"WHERE %[10]s AND %[1]s BETWEEN ? AND ? GROUP BY node_id, name, p_hash, repo ORDER BY %[11]s LIMIT ?",
+		ts, cwd, parent, avg, mx, rss, io, c.table(table), final, where, order)
 	args = append(args, q.From, q.To, limit)
 	rows, err := c.conn.Query(ctx, stmt, args...)
 	if err != nil {
@@ -201,9 +201,9 @@ func (c *Client) ProcessSeries(ctx context.Context, q ProcSeriesQuery) (map[wire
 
 func (c *Client) processSeriesIn(ctx context.Context, table, ts string, q ProcSeriesQuery, keys []wire.ProcessKey) (map[wire.ProcessKey][]ProcPoint, error) {
 	out := make(map[wire.ProcessKey][]ProcPoint, len(keys))
-	cpu, rss, hash, io, final := "cpu_pct", "rss", "cityHash64(cmd)", "coalesce(read_bps, 0) + coalesce(write_bps, 0)", ""
+	cpu, rss, io, final := "cpu_pct", "rss", "coalesce(read_bps, 0) + coalesce(write_bps, 0)", ""
 	if table != "procs_topn" {
-		cpu, rss, hash, io, final = "cpu_pct_avg", "rss_max", "cmd_hash", "io_bps_avg", " FINAL"
+		cpu, rss, io, final = "cpu_pct_avg", "rss_max", "io_bps_avg", " FINAL"
 	}
 	step := max(int64(q.Step/time.Second), 1)
 	pairs := make([]string, len(keys))
@@ -212,11 +212,11 @@ func (c *Client) processSeriesIn(ctx context.Context, table, ts string, q ProcSe
 		pairs[i] = "(?, ?)"
 		args = append(args, k.Name, k.CmdHash)
 	}
-	stmt := fmt.Sprintf("SELECT name, %s AS p_hash, toInt64(intDiv(toUnixTimestamp(%s), %d) * %d) AS b, "+
+	stmt := fmt.Sprintf("SELECT name, cmd_hash AS p_hash, toInt64(intDiv(toUnixTimestamp(%s), %d) * %d) AS b, "+
 		"toFloat64(avg(%s)), max(%s), toFloat64(avg(%s)) FROM %s%s "+
-		"WHERE org_id = ? AND node_id = ? AND %s BETWEEN ? AND ? AND (name, %s) IN (%s) "+
+		"WHERE org_id = ? AND node_id = ? AND %s BETWEEN ? AND ? AND (name, cmd_hash) IN (%s) "+
 		"GROUP BY name, p_hash, b ORDER BY b",
-		hash, ts, step, step, cpu, rss, io, c.table(table), final, ts, hash, strings.Join(pairs, ", "))
+		ts, step, step, cpu, rss, io, c.table(table), final, ts, strings.Join(pairs, ", "))
 	rows, err := c.conn.Query(ctx, stmt, args...)
 	if err != nil {
 		return nil, err
@@ -277,13 +277,13 @@ func (c *Client) ProcessInfo(ctx context.Context, org, node uuid.UUID, key wire.
 }
 
 func (c *Client) processInfoIn(ctx context.Context, table, ts string, org, node uuid.UUID, key wire.ProcessKey, from, to time.Time) (cmd, repo string, n uint64, err error) {
-	hash, final := "cityHash64(cmd)", ""
+	final := ""
 	if table != "procs_topn" {
-		hash, final = "cmd_hash", " FINAL"
+		final = " FINAL"
 	}
 	err = c.conn.QueryRow(ctx, fmt.Sprintf("SELECT count(), argMax(cmd, %[1]s), argMax(repo, %[1]s) FROM %[2]s%[3]s "+
-		"WHERE org_id = ? AND node_id = ? AND %[1]s BETWEEN ? AND ? AND name = ? AND %[4]s = ?",
-		ts, c.table(table), final, hash), org, node, from, to, key.Name, key.CmdHash).Scan(&n, &cmd, &repo)
+		"WHERE org_id = ? AND node_id = ? AND %[1]s BETWEEN ? AND ? AND name = ? AND cmd_hash = ?",
+		ts, c.table(table), final), org, node, from, to, key.Name, key.CmdHash).Scan(&n, &cmd, &repo)
 	return cmd, repo, n, err
 }
 
@@ -297,7 +297,7 @@ func (c *Client) ProcessFacts(ctx context.Context, org, node uuid.UUID, key wire
 		start time.Time
 	)
 	err := c.conn.QueryRow(ctx, "SELECT ts, pid, ppid, parent, user_name, cwd, repo, state, threads, start_ts FROM "+c.table("procs_topn")+
-		" WHERE org_id = ? AND node_id = ? AND ts <= "+msArg+" AND ts > "+msArg+" AND name = ? AND cityHash64(cmd) = ? ORDER BY ts DESC LIMIT 1",
+		" WHERE org_id = ? AND node_id = ? AND ts <= "+msArg+" AND ts > "+msArg+" AND name = ? AND cmd_hash = ? ORDER BY ts DESC LIMIT 1",
 		org, node, before.UnixMilli(), before.Add(-time.Hour).UnixMilli(), key.Name, key.CmdHash).
 		Scan(&f.SeenAt, &f.PID, &f.PPID, &f.Parent, &f.User, &f.Cwd, &f.Repo, &f.State, &f.Threads, &start)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -360,11 +360,11 @@ func (c *Client) ProcessStarts(ctx context.Context, orgID uuid.UUID, keys []Proc
 	if len(keys) == 0 {
 		return out, nil
 	}
-	cond, kargs := keyFilter(keys, "cityHash64(cmd)")
+	cond, kargs := keyFilter(keys, "cmd_hash")
 	args := append([]any{orgID}, kargs...)
 	args = append(args, at.UnixMilli(), at.Add(-time.Hour).UnixMilli())
-	rows, err := c.conn.Query(ctx, "SELECT node_id, name, cityHash64(cmd) AS h, argMax(pid, ts), argMax(start_ts, ts), max(ts) FROM "+c.table("procs_topn")+
-		" WHERE org_id = ? AND "+cond+" AND ts <= "+msArg+" AND ts > "+msArg+" GROUP BY node_id, name, h", args...)
+	rows, err := c.conn.Query(ctx, "SELECT node_id, name, cmd_hash, argMax(pid, ts), argMax(start_ts, ts), max(ts) FROM "+c.table("procs_topn")+
+		" WHERE org_id = ? AND "+cond+" AND ts <= "+msArg+" AND ts > "+msArg+" GROUP BY node_id, name, cmd_hash", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +516,7 @@ func (c *Client) rawSnapshot(ctx context.Context, q SnapshotQuery) (Snapshot, er
 	case ProcByIO:
 		order = "io DESC, cpu_pct DESC"
 	}
-	rows, err := c.conn.Query(ctx, "SELECT cityHash64(cmd), pid, ppid, name, cmd, user_name, parent, cwd, repo, state, "+
+	rows, err := c.conn.Query(ctx, "SELECT cmd_hash, pid, ppid, name, cmd, user_name, parent, cwd, repo, state, "+
 		"toFloat64(cpu_pct), rss, toFloat64(coalesce(read_bps, 0) + coalesce(write_bps, 0)) AS io, threads, start_ts FROM "+procs+
 		" WHERE org_id = ? AND node_id = ? AND ts = "+msArg+" ORDER BY "+order+", pid LIMIT ?",
 		q.OrgID, q.NodeID, ts.UnixMilli(), q.Limit)
