@@ -189,6 +189,91 @@ func TestProcsTop1m(t *testing.T) {
 	}
 }
 
+// seedIdleProc inserts 30 busy processes (pN at N % CPU) and one idle
+// postgres row each 10 s in the last 3 minutes. It refreshes the 1 min
+// rollup, which keeps only the 10 busiest.
+func seedIdleProc(t *testing.T, client *Client) (org, node uuid.UUID, idle wire.ProcessKey) {
+	t.Helper()
+	ctx := context.Background()
+	org, node = uuid.New(), uuid.New()
+	start := time.Now().UTC().Truncate(time.Minute).Add(-3 * time.Minute)
+	idleCmd := "postgres: app db 10.0.0.5(55622) idle"
+	var procs []ProcRow
+	for ts := start; ts.Before(start.Add(3 * time.Minute)); ts = ts.Add(10 * time.Second) {
+		for n := 1; n <= 30; n++ {
+			procs = append(procs, ProcRow{
+				TS: ts, OrgID: org, NodeID: node, PID: int32(n), Name: fmt.Sprintf("p%d", n),
+				Cmd: fmt.Sprintf("/bin/p%d --flag", n), CPUPct: float32(n), RSS: uint64(n) << 20, StartTS: start,
+			})
+		}
+		procs = append(procs, ProcRow{
+			TS: ts, OrgID: org, NodeID: node, PID: 99, Name: "postgres", Cmd: idleCmd, RSS: 1 << 20, StartTS: start,
+		})
+	}
+	if err := client.insert(ctx, []IngestBundle{{Sample: SampleRow{TS: start, OrgID: org, NodeID: node, SchemaV: 1, Errors: []string{}}, Procs: procs}}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	mv := client.table("procs_top_1m_mv")
+	if err := client.conn.Exec(ctx, "SYSTEM REFRESH VIEW "+mv); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if err := client.conn.Exec(ctx, "SYSTEM WAIT VIEW "+mv); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	return org, node, wire.NewProcessKey("postgres", idleCmd)
+}
+
+// A process that the top-10 rollup dropped is found in the raw rows when
+// the range ends in the last hour.
+func TestProcessInfoRawFallback(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+	org, node, idle := seedIdleProc(t, client)
+
+	now := time.Now()
+	from := now.Add(-6 * time.Hour)
+	cmd, _, err := client.ProcessInfo(ctx, org, node, idle, from, now)
+	if err != nil || cmd != "postgres: app db 10.0.0.5(55622) idle" {
+		t.Fatalf("ProcessInfo idle = %q, %v", cmd, err)
+	}
+	series, err := client.ProcessSeries(ctx, ProcSeriesQuery{
+		RangeQuery: RangeQuery{OrgID: org, NodeID: node, From: from, To: now}, Keys: []wire.ProcessKey{idle}, Step: time.Minute,
+	})
+	if err != nil || len(series[idle]) == 0 {
+		t.Fatalf("ProcessSeries idle = %v, %v", series[idle], err)
+	}
+	if _, _, err := client.ProcessInfo(ctx, org, node, wire.NewProcessKey("nope", "nope"), from, now); !errors.Is(err, ErrNoProcess) {
+		t.Fatalf("ProcessInfo unknown err = %v, want ErrNoProcess", err)
+	}
+	if _, _, err := client.ProcessInfo(ctx, org, node, idle, from, now.Add(-2*time.Hour)); !errors.Is(err, ErrNoProcess) {
+		t.Fatalf("ProcessInfo old range err = %v, want ErrNoProcess", err)
+	}
+}
+
+// A 1 h request is a little more than 1 h old. It must read the raw rows.
+func TestTopProcessesLastHourReadsRaw(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	org, node, _ := seedIdleProc(t, client)
+
+	now := time.Now()
+	top, err := client.TopProcesses(context.Background(), RangeQuery{OrgID: org, NodeID: node, From: now.Add(-time.Hour), To: now}, ProcByCPU, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top) != 31 {
+		t.Fatalf("got %d processes, want 31", len(top))
+	}
+	found := false
+	for _, p := range top {
+		found = found || p.Name == "postgres"
+	}
+	if !found {
+		t.Fatalf("idle postgres missing from %+v", top)
+	}
+}
+
 // procs_top_1h ranks the minutes of the hour.
 func TestProcsTop1h(t *testing.T) {
 	client, cleanup := startClickHouse(t)

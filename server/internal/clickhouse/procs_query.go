@@ -37,9 +37,18 @@ type TopProc struct {
 	IOBpsAvg  float64
 }
 
+const (
+	// rawAgeSlack lets a "last 1 h" range read procs_topn. Its age is
+	// always a little more than 1 h.
+	rawAgeSlack = 5 * time.Minute
+	// rawRetention is the TTL of procs_topn (migration 00002).
+	rawRetention = time.Hour
+)
+
 // procsSource chooses the processes table by the length of the range and
-// by the age of its start. It returns the coarser of the two choices.
-func procsSource(span, age time.Duration) (table, ts string) {
+// by the age of its start. It returns the coarser of the two choices. The
+// slack widens only the 1 h limit of the age.
+func procsSource(span, age, slack time.Duration) (table, ts string) {
 	rank := func(d time.Duration) int {
 		switch {
 		case d <= time.Hour:
@@ -50,7 +59,11 @@ func procsSource(span, age time.Duration) (table, ts string) {
 			return 2
 		}
 	}
-	switch max(rank(span), rank(age)) {
+	ageRank := rank(age)
+	if age <= time.Hour+slack {
+		ageRank = 0
+	}
+	switch max(rank(span), ageRank) {
 	case 0:
 		return "procs_topn", "ts"
 	case 1:
@@ -74,7 +87,7 @@ const (
 // reads all nodes of the org. On a rollup, the order sorts only the rows
 // that the rollup kept.
 func (c *Client) TopProcesses(ctx context.Context, q RangeQuery, by ProcOrder, limit int) ([]TopProc, error) {
-	table, ts := procsSource(q.To.Sub(q.From), time.Since(q.From))
+	table, ts := procsSource(q.To.Sub(q.From), time.Since(q.From), rawAgeSlack)
 	avg, mx, rss, hash := "cpu_pct", "cpu_pct", "rss", "cityHash64(cmd)"
 	io, cwd, parent, final := "avg(coalesce(read_bps, 0) + coalesce(write_bps, 0))", "any(cwd)", "any(parent)", ""
 	if table != "procs_topn" {
@@ -143,7 +156,7 @@ func SeriesStep(span, age time.Duration, n int) time.Duration {
 // FitStep raises a step to the bucket of the table that the span and the
 // age select, and rounds it up to a multiple of that bucket.
 func FitStep(span, age, step time.Duration) time.Duration {
-	table, _ := procsSource(span, age)
+	table, _ := procsSource(span, age, rawAgeSlack)
 	bucket := 10 * time.Second
 	switch table {
 	case "procs_top_1m":
@@ -156,21 +169,46 @@ func FitStep(span, age, step time.Duration) time.Duration {
 
 // ProcessSeries gives the points of each key in the range. The span and
 // the age of the range select the table, as for TopProcesses. A bucket
-// with no row has no point.
+// with no row has no point. When a rollup has no point of a key and the
+// range ends in the last hour, the raw rows give the points of that key.
 func (c *Client) ProcessSeries(ctx context.Context, q ProcSeriesQuery) (map[wire.ProcessKey][]ProcPoint, error) {
-	out := make(map[wire.ProcessKey][]ProcPoint, len(q.Keys))
 	if len(q.Keys) == 0 {
+		return map[wire.ProcessKey][]ProcPoint{}, nil
+	}
+	table, ts := procsSource(q.To.Sub(q.From), time.Since(q.From), rawAgeSlack)
+	out, err := c.processSeriesIn(ctx, table, ts, q, q.Keys)
+	if err != nil || table == "procs_topn" || time.Since(q.To) > rawRetention {
+		return out, err
+	}
+	var missing []wire.ProcessKey
+	for _, k := range q.Keys {
+		if len(out[k]) == 0 {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) == 0 {
 		return out, nil
 	}
-	table, ts := procsSource(q.To.Sub(q.From), time.Since(q.From))
+	raw, err := c.processSeriesIn(ctx, "procs_topn", "ts", q, missing)
+	if err != nil {
+		return nil, err
+	}
+	for k, pts := range raw {
+		out[k] = pts
+	}
+	return out, nil
+}
+
+func (c *Client) processSeriesIn(ctx context.Context, table, ts string, q ProcSeriesQuery, keys []wire.ProcessKey) (map[wire.ProcessKey][]ProcPoint, error) {
+	out := make(map[wire.ProcessKey][]ProcPoint, len(keys))
 	cpu, rss, hash, io, final := "cpu_pct", "rss", "cityHash64(cmd)", "coalesce(read_bps, 0) + coalesce(write_bps, 0)", ""
 	if table != "procs_topn" {
 		cpu, rss, hash, io, final = "cpu_pct_avg", "rss_max", "cmd_hash", "io_bps_avg", " FINAL"
 	}
 	step := max(int64(q.Step/time.Second), 1)
-	pairs := make([]string, len(q.Keys))
+	pairs := make([]string, len(keys))
 	args := []any{q.OrgID, q.NodeID, q.From, q.To}
-	for i, k := range q.Keys {
+	for i, k := range keys {
 		pairs[i] = "(?, ?)"
 		args = append(args, k.Name, k.CmdHash)
 	}
@@ -217,24 +255,36 @@ type ProcFacts struct {
 }
 
 // ProcessInfo gives the command and the last repo of a process in the
-// range. The span and the age of the range select the table.
+// range. The span and the age of the range select the table. When a
+// rollup has no row of the key and the range ends in the last hour, the
+// raw rows answer.
 func (c *Client) ProcessInfo(ctx context.Context, org, node uuid.UUID, key wire.ProcessKey, from, to time.Time) (cmd, repo string, err error) {
-	table, ts := procsSource(to.Sub(from), time.Since(from))
-	hash, final := "cityHash64(cmd)", ""
-	if table != "procs_topn" {
-		hash, final = "cmd_hash", " FINAL"
-	}
-	var n uint64
-	err = c.conn.QueryRow(ctx, fmt.Sprintf("SELECT count(), argMax(cmd, %[1]s), argMax(repo, %[1]s) FROM %[2]s%[3]s "+
-		"WHERE org_id = ? AND node_id = ? AND %[1]s BETWEEN ? AND ? AND name = ? AND %[4]s = ?",
-		ts, c.table(table), final, hash), org, node, from, to, key.Name, key.CmdHash).Scan(&n, &cmd, &repo)
+	table, ts := procsSource(to.Sub(from), time.Since(from), rawAgeSlack)
+	cmd, repo, n, err := c.processInfoIn(ctx, table, ts, org, node, key, from, to)
 	if err != nil {
 		return "", "", err
+	}
+	if n == 0 && table != "procs_topn" && time.Since(to) <= rawRetention {
+		cmd, repo, n, err = c.processInfoIn(ctx, "procs_topn", "ts", org, node, key, from, to)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	if n == 0 {
 		return "", "", ErrNoProcess
 	}
 	return cmd, repo, nil
+}
+
+func (c *Client) processInfoIn(ctx context.Context, table, ts string, org, node uuid.UUID, key wire.ProcessKey, from, to time.Time) (cmd, repo string, n uint64, err error) {
+	hash, final := "cityHash64(cmd)", ""
+	if table != "procs_topn" {
+		hash, final = "cmd_hash", " FINAL"
+	}
+	err = c.conn.QueryRow(ctx, fmt.Sprintf("SELECT count(), argMax(cmd, %[1]s), argMax(repo, %[1]s) FROM %[2]s%[3]s "+
+		"WHERE org_id = ? AND node_id = ? AND %[1]s BETWEEN ? AND ? AND name = ? AND %[4]s = ?",
+		ts, c.table(table), final, hash), org, node, from, to, key.Name, key.CmdHash).Scan(&n, &cmd, &repo)
+	return cmd, repo, n, err
 }
 
 // ProcessFacts gives the facts of the newest raw row of the process at
@@ -435,7 +485,7 @@ const (
 // the time selects the table. An empty bucket gives no processes and no
 // error.
 func (c *Client) ProcessesAt(ctx context.Context, q SnapshotQuery) (Snapshot, error) {
-	table, _ := procsSource(0, time.Since(q.At))
+	table, _ := procsSource(0, time.Since(q.At), 0)
 	switch table {
 	case "procs_topn":
 		return c.rawSnapshot(ctx, q)
