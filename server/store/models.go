@@ -550,6 +550,7 @@ type User struct {
 const (
 	ControlKindKillProcess = schema.ControlKindKillProcess
 	ControlKindDiskScan    = schema.ControlKindDiskScan
+	ControlKindAgentDetail = schema.ControlKindAgentDetail
 )
 
 // ControlMessage is an out-of-band command for a specific node's sampler.

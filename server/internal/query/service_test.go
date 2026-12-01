@@ -56,6 +56,7 @@ type fakeReader struct {
 	byID      map[uuid.UUID]clickhouse.AlertRow
 	events    []clickhouse.EventRow
 	lines     []clickhouse.AlertLine
+	trace     *wire.AgentDetail
 
 	snap         clickhouse.Snapshot
 	gotSnap      clickhouse.SnapshotQuery
@@ -138,6 +139,13 @@ func (f *fakeReader) Incidents(_ context.Context, q clickhouse.IncidentQuery) ([
 
 func (f *fakeReader) AlertsByID(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]clickhouse.AlertRow, error) {
 	return f.byID, nil
+}
+
+func (f *fakeReader) AgentDetailOf(context.Context, uuid.UUID, uuid.UUID) (wire.AgentDetail, time.Time, error) {
+	if f.trace == nil {
+		return wire.AgentDetail{}, time.Time{}, clickhouse.ErrNoAgentDetail
+	}
+	return *f.trace, now, nil
 }
 
 func (f *fakeReader) AlertEvents(context.Context, uuid.UUID, uuid.UUID) ([]clickhouse.EventRow, error) {

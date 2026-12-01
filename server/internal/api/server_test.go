@@ -124,6 +124,7 @@ func TestRouteRoles(t *testing.T) {
 		{"GET", "/v1/nodes/" + id + "/disk-scans", store.RoleViewer},
 		{"GET", "/v1/disk-scans/" + id, store.RoleViewer},
 		{"GET", "/v1/disk-scans/" + id + "/result", store.RoleViewer},
+		{"GET", "/v1/agents/details/" + id, store.RoleViewer},
 		{"POST", "/v1/auth/logout", store.RoleViewer},
 		{"GET", "/v1/stream", store.RoleViewer},
 
@@ -136,6 +137,7 @@ func TestRouteRoles(t *testing.T) {
 		{"PUT", "/v1/mutes", store.RoleMember},
 		{"POST", "/v1/nodes/" + id + "/disk-scans", store.RoleMember},
 		{"POST", "/v1/disk-scans/" + id + "/cancel", store.RoleMember},
+		{"POST", "/v1/nodes/" + id + "/agents/detail", store.RoleMember},
 
 		{"POST", "/v1/nodes", store.RoleAdmin},
 		{"PUT", "/v1/nodes/" + id, store.RoleAdmin},

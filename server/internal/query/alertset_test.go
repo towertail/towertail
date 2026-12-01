@@ -458,3 +458,51 @@ func TestKindOfAgent(t *testing.T) {
 		t.Errorf("kind agent: %v", err)
 	}
 }
+
+type fakeTraces struct {
+	job wire.AgentDetailJob
+	ok  bool
+}
+
+func (f fakeTraces) Trace(uuid.UUID, uuid.UUID) (wire.AgentDetailJob, bool) { return f.job, f.ok }
+
+func TestAlertDetailTrace(t *testing.T) {
+	alert := uuid.New()
+	r := &fakeReader{events: []clickhouse.EventRow{
+		{TS: now, NodeID: hostA, EventID: uuid.New(), AlertID: alert, Kind: "agent_session", Metric: "agent/1/2/cpu", Tint: "warn", Payload: `{"value":1.2}`},
+	}}
+	detail := func(opts ...ServiceOption) wire.AlertDetail {
+		t.Helper()
+		s := newService(r, []store.Node{{ID: hostA}}, 0)
+		for _, o := range opts {
+			o(s)
+		}
+		d, err := s.AlertDetail(context.Background(), uuid.New(), alert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	if d := detail(); d.Trace != nil || d.TraceState != "" {
+		t.Fatalf("no trace: %+v %q", d.Trace, d.TraceState)
+	}
+	queued := fakeTraces{job: wire.AgentDetailJob{State: wire.AgentJobQueued}, ok: true}
+	if d := detail(WithTraces(queued)); d.Trace != nil || d.TraceState != "queued" {
+		t.Fatalf("queued: %+v %q", d.Trace, d.TraceState)
+	}
+	r.trace = &wire.AgentDetail{PID: 42}
+	if d := detail(WithTraces(queued)); d.Trace == nil || d.Trace.PID != 42 || d.TraceState != "done" {
+		t.Fatalf("stored: %+v %q", d.Trace, d.TraceState)
+	}
+	r.trace = &wire.AgentDetail{PID: 42, Error: "process gone"}
+	if d := detail(); d.TraceState != "failed" || d.Trace == nil {
+		t.Fatalf("failed: %+v %q", d.Trace, d.TraceState)
+	}
+
+	r.trace = &wire.AgentDetail{PID: 42}
+	r.events[0].Kind = "threshold_crossed"
+	if d := detail(); d.Trace != nil || d.TraceState != "" {
+		t.Fatalf("other kind must have no trace: %+v %q", d.Trace, d.TraceState)
+	}
+}

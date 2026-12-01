@@ -395,6 +395,10 @@ func (r *pageReader) Incidents(_ context.Context, q clickhouse.IncidentQuery) ([
 	return r.incidents, false, nil
 }
 
+func (r *pageReader) AgentDetailOf(context.Context, uuid.UUID, uuid.UUID) (wire.AgentDetail, time.Time, error) {
+	return wire.AgentDetail{}, time.Time{}, clickhouse.ErrNoAgentDetail
+}
+
 func (r *pageReader) AlertEvents(context.Context, uuid.UUID, uuid.UUID) ([]clickhouse.EventRow, error) {
 	if len(r.events) == 0 {
 		return nil, clickhouse.ErrNoAlert

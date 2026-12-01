@@ -218,6 +218,19 @@ func (h *Hub) PublishDiskScan(orgID uuid.UUID, job wire.DiskScanJob) {
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)
 }
 
+// PublishAgentDetail sends agent_detail_updated to the clients of the org
+// that see the node of the job.
+func (h *Hub) PublishAgentDetail(orgID uuid.UUID, job wire.AgentDetailJob) {
+	nodeID := job.NodeID
+	msg := wire.WSMessage{Type: "agent_detail_updated", NodeID: &nodeID, AgentJob: &job}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		h.log.Error("hub: marshal agent detail", "err", err)
+		return
+	}
+	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+}
+
 // BroadcastOrg sends a pre-serialised frame to every client in the
 // given org. Used by the API layer for node_updated / settings_updated.
 func (h *Hub) BroadcastOrg(orgID uuid.UUID, msg wire.WSMessage) {

@@ -56,6 +56,7 @@ type Server struct {
 	alerter       *alerter.Engine
 	scans         *scan.Manager
 	agents        *agents.Registry
+	details       *agents.DetailManager
 	limits        Limits
 	channels      Channels
 	channelLimits ChannelLimits
@@ -93,6 +94,9 @@ type Deps struct {
 	// Agents keeps the sampler version and the last agent list of each
 	// node. Nil makes a registry with no storage reader.
 	Agents *agents.Registry
+	// Details runs the agent detail jobs. Nil makes a manager with no
+	// trace writer.
+	Details *agents.DetailManager
 	// OrgInfo gives the org name and the plan to the MCP server. Nil gives
 	// the self-hosted facts.
 	OrgInfo mcp.OrgInfo
@@ -138,13 +142,15 @@ func New(d Deps) *Server {
 	// raw-TCP hijack completes, corrupting the client's view of the
 	// stream. Mac clients don't send `Accept-Encoding: gzip` on /v1/stream,
 	// but echo's middleware doesn't check that before wrapping.
-	// Also skip the disk scan result: it is gzip bytes already.
+	// Also skip the disk scan result: it is gzip bytes already. The same holds
+	// for the request body of the agent detail result (the response is empty).
 	e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
 		Skipper: func(c echo.Context) bool {
 			p := c.Request().URL.Path
 			return strings.HasPrefix(p, "/v1/stream") ||
 				(c.Request().Method == http.MethodPost && strings.HasPrefix(p, "/v1/assistant/chats/") && strings.HasSuffix(p, "/messages")) ||
-				(strings.HasPrefix(p, "/v1/disk-scans/") && strings.HasSuffix(p, "/result"))
+				(strings.HasPrefix(p, "/v1/disk-scans/") && strings.HasSuffix(p, "/result")) ||
+				(strings.HasPrefix(p, "/v1/agents/") && strings.HasSuffix(p, "/detail"))
 		},
 	}))
 	origins := d.Config.HTTP.CORSAllowOrigins
@@ -187,6 +193,15 @@ func New(d Deps) *Server {
 	if d.Alerter != nil {
 		peaks = d.Alerter
 	}
+	details := d.Details
+	if details == nil {
+		// A nil *hub.Hub in the interface would not be nil.
+		var notify agents.Notifier
+		if d.Hub != nil {
+			notify = d.Hub
+		}
+		details = agents.NewDetailManager(d.Store, notify, nil, d.Log, nil)
+	}
 	var alerts actions.AlertReader
 	if d.CH != nil {
 		alerts = d.CH
@@ -204,6 +219,7 @@ func New(d Deps) *Server {
 		alerter:       d.Alerter,
 		scans:         d.Scans,
 		agents:        d.Agents,
+		details:       details,
 		limits:        d.Limits,
 		channels:      d.Channels,
 		channelLimits: d.ChannelLimits,
@@ -211,7 +227,7 @@ func New(d Deps) *Server {
 		roles:         d.Roles,
 		ranks:         newRankCache(),
 		netRates:      newNetRates(),
-		query:         query.NewService(reader, d.Store, d.Limits, peaks, query.WithConfig(d.Store), query.WithChannels(d.Store)),
+		query:         query.NewService(reader, d.Store, d.Limits, peaks, query.WithConfig(d.Store), query.WithChannels(d.Store), query.WithTraces(details)),
 		apiKeyRates:   newKeyLimiters(d.Config.HTTP.APIKeyRateLimitRPS, d.Config.HTTP.APIKeyRateLimitBurst),
 	}
 	if s.agents == nil {
@@ -345,6 +361,7 @@ func (s *Server) registerRoutes() {
 	read.GET("/nodes/:id/disk-scans", s.handleListDiskScans)
 	read.GET("/disk-scans/:job", s.handleGetDiskScan)
 	read.GET("/disk-scans/:job/result", s.handleGetDiskScanResult)
+	read.GET("/agents/details/:job", s.handleGetAgentDetail)
 
 	viewer := requireRole(store.RoleViewer)
 	write.POST("/auth/logout", s.handleLogout, viewer)
@@ -368,6 +385,7 @@ func (s *Server) registerRoutes() {
 	write.PUT("/mutes", s.handlePutMute, member)
 	write.POST("/nodes/:id/disk-scans", s.handleRequestDiskScan, member)
 	write.POST("/disk-scans/:job/cancel", s.handleCancelDiskScan, member)
+	write.POST("/nodes/:id/agents/detail", s.handleRequestAgentDetail, member)
 
 	write.POST("/nodes", s.handleCreateNode, admin)
 	write.PUT("/nodes/:id", s.handleUpdateNode, admin)
@@ -422,6 +440,7 @@ func (s *Server) registerRoutes() {
 	samplerGroup.GET("/control/next", s.handleControlNext)
 	samplerGroup.POST("/disk-scans/:job/progress", s.handleDiskScanProgress)
 	samplerGroup.PUT("/disk-scans/:job/result", s.handlePutDiskScanResult)
+	samplerGroup.PUT("/agents/:job/detail", s.handleAgentDetailResult)
 
 	// MCP: the stateless handler gives 405 for GET and DELETE, so only
 	// POST is routed. /mcp/v1 serves the frozen tool set. The OPTIONS

@@ -89,6 +89,12 @@ type Reader interface {
 	FirstSeen(ctx context.Context, orgID uuid.UUID, keys []clickhouse.ProcStartKey, since time.Time) (map[clickhouse.ProcStartKey]time.Time, error)
 	HostFacts(ctx context.Context, orgID, nodeID uuid.UUID, since time.Time) (clickhouse.HostFacts, bool, error)
 	NotifiedCounts(ctx context.Context, q clickhouse.NotifiedQuery) ([]clickhouse.NotifiedRow, error)
+	AgentDetailOf(ctx context.Context, orgID, alertID uuid.UUID) (wire.AgentDetail, time.Time, error)
+}
+
+// Traces gives the trace job of an alert that is still in memory.
+type Traces interface {
+	Trace(orgID, alertID uuid.UUID) (wire.AgentDetailJob, bool)
 }
 
 // Peaks gives the highest value of each open alert of an org, by alert id.
@@ -123,6 +129,7 @@ type Channels interface {
 // Service reads the fleet of an org. A nil Reader gives ErrNoHistory on
 // each read. A nil Limits gives no clamp. A nil Peaks gives no live peak.
 // A nil Config gives the default settings. A nil Channels gives no channel kinds.
+// A nil Traces gives only the stored traces.
 type Service struct {
 	ch       Reader
 	nodes    Nodes
@@ -130,6 +137,7 @@ type Service struct {
 	peaks    Peaks
 	config   Config
 	channels Channels
+	traces   Traces
 	now      func() time.Time
 }
 
@@ -141,6 +149,9 @@ func WithConfig(c Config) ServiceOption { return func(s *Service) { s.config = c
 
 // WithChannels sets the source of the alert channels.
 func WithChannels(c Channels) ServiceOption { return func(s *Service) { s.channels = c } }
+
+// WithTraces sets the source of the trace jobs that have no stored row yet.
+func WithTraces(t Traces) ServiceOption { return func(s *Service) { s.traces = t } }
 
 func NewService(ch Reader, nodes Nodes, limits Limits, peaks Peaks, opts ...ServiceOption) *Service {
 	s := &Service{ch: ch, nodes: nodes, limits: limits, peaks: peaks, now: time.Now}

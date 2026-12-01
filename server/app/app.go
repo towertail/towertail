@@ -40,6 +40,10 @@ const scanSweepInterval = 30 * time.Second
 // with no recent sample.
 const reachabilitySweepInterval = 10 * time.Second
 
+// detailSweepInterval is the time between two checks for agent detail jobs
+// with no result.
+const detailSweepInterval = 5 * time.Second
+
 // agentSweepInterval is the time between two sweeps of the agent registry.
 const agentSweepInterval = 10 * time.Minute
 
@@ -59,6 +63,7 @@ type App struct {
 	calls   *aicalls.Log // nil when ClickHouse is off
 	scans   *scan.Manager
 	agents  *agents.Registry
+	details *agents.DetailManager
 	api     *api.Server
 	// eager are the components that Run starts.
 	eager []string
@@ -170,6 +175,13 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		versions = a.ch
 	}
 	a.agents = agents.NewRegistry(versions, time.Now)
+	// A nil *clickhouse.Client in the interface would not be nil.
+	var traces agents.TraceWriter
+	if a.ch != nil {
+		traces = a.ch
+	}
+	a.details = agents.NewDetailManager(a.store, a.hub, traces, a.log, time.Now)
+	a.alerter.SetDetailRequester(a.details)
 	a.api = api.New(api.Deps{
 		Config:         a.cfg,
 		Log:            a.log,
@@ -182,6 +194,7 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		Alerter:        a.alerter,
 		Scans:          a.scans,
 		Agents:         a.agents,
+		Details:        a.details,
 		OrgInfo:        orgInfo,
 		Limits:         b.limits,
 		ChannelLimits:  gate,
@@ -242,6 +255,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	go a.scans.Run(ctx, scanSweepInterval)
 	go a.alerter.Run(ctx, reachabilitySweepInterval)
+	go a.details.Run(ctx, detailSweepInterval)
 	go a.sweepAgents(ctx)
 	callsCtx, stopCalls := context.WithCancel(ctx)
 	defer stopCalls()

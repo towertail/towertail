@@ -112,6 +112,8 @@ type WSMessage struct {
 	Detail  json.RawMessage `json:"detail,omitempty"`
 	Lease   *LeaseNotice    `json:"lease,omitempty"`
 	Alert   *Alert          `json:"alert,omitempty"`
+	// AgentJob is the job of an agent_detail_updated frame.
+	AgentJob *AgentDetailJob `json:"agentJob,omitempty"`
 }
 
 // ClientMessage is sent client → server: subscribe (legacy mode), view
@@ -617,6 +619,10 @@ type AlertDetail struct {
 	Alert    Alert        `json:"alert"`
 	Limits   *AlertLimits `json:"limits,omitempty"`
 	Timeline []AlertLine  `json:"timeline"`
+	// Trace is the process tree of an agent_session alert. TraceState is
+	// queued, done or failed. It is empty when the alert has no trace.
+	Trace      *AgentDetail `json:"trace,omitempty"`
+	TraceState string       `json:"trace_state,omitempty"`
 }
 
 // DiskScanRequest is the body of POST /v1/nodes/{id}/disk-scans. All
@@ -654,6 +660,28 @@ type DiskScanJob struct {
 // DiskScanJobList is the body of GET /v1/nodes/{id}/disk-scans.
 type DiskScanJobList struct {
 	Jobs []DiskScanJob `json:"jobs"`
+}
+
+// States of an AgentDetailJob.
+const (
+	AgentJobQueued = "queued"
+	AgentJobDone   = "done"
+	AgentJobFailed = "failed"
+)
+
+// AgentDetailJob is a request for the process tree of an AI session
+// (docs/wire.md §3.4). Detail is set when State is done, and also when the
+// sampler sent a failure with the reason in Error.
+type AgentDetailJob struct {
+	ID      uuid.UUID    `json:"id"`
+	NodeID  uuid.UUID    `json:"node_id"`
+	PID     int32        `json:"pid"`
+	StartTS string       `json:"start_ts"`
+	State   string       `json:"state"`
+	Error   string       `json:"error,omitempty"`
+	Created time.Time    `json:"created_at"`
+	Done    *time.Time   `json:"done_at,omitempty"`
+	Detail  *AgentDetail `json:"detail,omitempty"`
 }
 
 // ChannelRoute selects the alerts of a channel. minTint is warn (the

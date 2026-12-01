@@ -38,7 +38,7 @@ Six token kinds, all opaque strings with a `tt_` prefix. Raw tokens are only eve
 | `admin` | `towertail-server token issue --kind=admin` (CLI) | everything in `user` + token management |
 | `api` | `POST /v1/api-keys`, or `towertail-server token issue --kind=api` | The read endpoints of §3 and `/mcp`. The key reads as a `viewer`. It gets 403 on the stream, on the write routes and on `/v1/api-keys`. Each key has a budget of 5 requests each second with a burst of 20 (`http.api_key_rate_limit_rps` and `http.api_key_rate_limit_burst`). A call above the budget gets 429 `rate_limited`. The per-IP limit also applies |
 | `oauth` | The authorization server of the cloud, after a user allows an AI client | `/mcp` and `/mcp/v1` only. Each other bearer route gives 403 "token kind not allowed". The token lasts 1 hour. It has `scopes`, an `audience` and a `grantId` (see "Scopes" below). It needs a user, else 401 `invalid token`. The role is the role of the user in the org. The key budget applies to each grant |
-| `sampler` | `POST /v1/sampler/enroll`, `POST /v1/sampler/join` | `/v1/ingest/*`, `/v1/control/next`, `/v1/disk-scans/{job}/progress`, `/v1/disk-scans/{job}/result` |
+| `sampler` | `POST /v1/sampler/enroll`, `POST /v1/sampler/join` | `/v1/ingest/*`, `/v1/control/next`, `/v1/disk-scans/{job}/progress`, `/v1/disk-scans/{job}/result`, `/v1/agents/{job}/detail` |
 | `join` | `POST /v1/sampler/join-tokens` | `POST /v1/sampler/join` only (in the body). The token starts with `tt_join_`, works for 1 hour and for one call. Any bearer route gives 403 for it |
 
 Sampler tokens are bound to one `node_id`. Ingest/control endpoints reject tokens without a binding.
@@ -154,6 +154,8 @@ Base path `/v1`. Authed unless otherwise marked.
 | GET | `/v1/disk-scans/{job}` | — | `DiskScanJob` | viewer |
 | GET | `/v1/disk-scans/{job}/result` | — | the scan result line, gzip (see §3.1) | viewer |
 | POST | `/v1/disk-scans/{job}/cancel` | — | `DiskScanJob` | member |
+| POST | `/v1/nodes/{id}/agents/detail?pid=&start_ts=` | — | `AgentDetailJob` (202). 400 for a bad `pid` or `start_ts`, 404 for an unknown node, 409 `sampler_too_old` (see §3.4) | member |
+| GET | `/v1/agents/details/{job}` | — | `AgentDetailJob`. 404 for an unknown job or a job of another org | viewer |
 
 **Alerts page.** `GET /v1/alerts` with `state` gives an `AlertPage`: the alerts of a range, one row for each incident, with counts, facets and bins. The parameters are:
 
@@ -181,8 +183,9 @@ Base path `/v1`. Authed unless otherwise marked.
 | GET | `/v1/control/next` | — | `ControlNextResponse` or 204 |
 | POST | `/v1/disk-scans/{job}/progress` | one scan line: `progress`, `error` or `cancelled` | `{ "cancel": bool }` |
 | PUT | `/v1/disk-scans/{job}/result` | the scan `result` line, gzip, 16 MiB at most | 204 |
+| PUT | `/v1/agents/{job}/detail` | `AgentDetail` (no wrapper), 2 MiB at most, gzip allowed | 204 |
 
-A sampler token can use the disk-scan endpoints only for jobs of its own node. Other jobs give 403.
+A sampler token can use the disk-scan and agent-detail endpoints only for jobs of its own node. Other jobs give 403.
 
 The sampler sends `net.rx_bps` and `net.tx_bps` as 0, with the counters `rx_cum` and `tx_cum`. At ingest, the server sets the two rates from the counter delta to the last sample of the node. The first sample after a server start, a gap over 5 minutes and a counter reset give 0. The stored row and the stream frames have the rates.
 
@@ -360,6 +363,28 @@ The server records each AI tool call in the ClickHouse table `ai_calls`. The rou
 
 **Drops.** The server buffers 4096 rows and writes them each 2 s. When the buffer is full, or a write fails, the server drops the rows and counts them in the metric `towertail_ai_calls_dropped_total`.
 
+### 3.4 Agent detail jobs
+
+A member asks for the process tree of one AI session. The server keeps the job in memory and gives the result to the app with the stream.
+
+- `POST /v1/nodes/{id}/agents/detail?pid=&start_ts=` makes a `queued` job and returns it with 202. `pid` is a positive integer. `start_ts` is an RFC 3339 time. A request for the same node, pid and start within 10 s of an earlier request gives the same job. A viewer gets 403 with the text `role member needed`.
+- The sampler of the node must be 1.8.0 or newer. Else the server gives 409 with `{ "error": { "code": "sampler_too_old", "message": "Update the sampler to use this." } }`.
+- The sampler polls control each 15 s, so a job can wait up to 15 s.
+- `PUT /v1/agents/{job}/detail` has the `AgentDetail` as the body, with no wrapper. The server accepts `Content-Encoding: gzip`. The body and the unzipped body are 2 MiB at most, else 413. A bad body gives 400. A job of another node gives 403 and an unknown job gives 404. A second result for a job changes nothing. A body with `error` sets the job state to `failed`, else to `done`. When the node has `hideProcFolders`, the server clears `cwd` and `repo` in `chain`, in `tree` and in `agent`.
+- The job has no result after 45 s: the state is `failed` and `error` is `timeout`. The server removes a finished job 10 min after it ended.
+- The server sends `agent_detail_updated` (§4) on each result and each timeout.
+
+**Control message.** The request puts an `agent_detail` message on the control queue of the node:
+
+```json
+{ "id": "uuid", "kind": "agent_detail",
+  "payload": { "job_id": "uuid", "pid": 4242, "start_ts": "2026-05-01T09:00:00.000Z" } }
+```
+
+**Trace of an alert.** When an `agent_session` alert opens, the server asks for the detail of the session and links the job to the alert. The result goes to the table `agent_details` (a timeout gives a trace with `error: "timeout"`). `GET /v1/alerts/{id}` for such an alert adds `trace` (the `AgentDetail`) and `trace_state` (`queued`, `done` or `failed`). Both are absent for an alert with no trace.
+
+`AgentDetailJob` is `{ id, node_id, pid, start_ts, state, error?, created_at, done_at?, detail? }`. `state` is `queued`, `done` or `failed`. `detail` is the `AgentDetail` that the sampler sent.
+
 ## 4. WebSocket messages
 
 Endpoint: `/v1/stream`. Client presents bearer token in the `Authorization` header on the upgrade request.
@@ -410,6 +435,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 { "type": "node_updated",     "node":   { ... } }
 { "type": "settings_updated", "settings": { ... } }
 { "type": "disk_scan_updated", "nodeId": "uuid", "job": { DiskScanJob } }
+{ "type": "agent_detail_updated", "nodeId": "uuid", "agentJob": { AgentDetailJob } }
 { "type": "pong" }
 { "type": "hello",   "hello":   { "lease": true, "renew_s": 30, "max_ttl_s": 120 } }
 { "type": "summary", "nodeId": "uuid", "summary": { LiveSummary } }
@@ -419,7 +445,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 
 `sample` is for legacy mode. `hello`, `summary`, `detail` and `lease` are for lease mode.
 
-Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated` goes to the clients that see the node. The server sends it on each state change, and for progress at most once each 2 s for each job.
+Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`, `agent_detail_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated` and `agent_detail_updated` go to the clients that see the node. `agent_detail_updated` always reaches a lease client too. The server sends `disk_scan_updated` on each state change, and for progress at most once each 2 s for each job.
 
 **`hello`.** The first frame of a lease connection. `renew_s` is the time between two `view` frames. `max_ttl_s` is the largest `ttl`. A client that asked for lease mode and gets no `hello` knows that the server is old. Then it uses the `sample` frames.
 
@@ -478,7 +504,7 @@ The server's [`wire`](../server/wire/wire.go) package is the source of truth. No
 - `AgentOver` — `{ pid, start_ts, limit, level, since }`: one open limit alert of a session. `since` is the start of the alert (RFC 3339). An open `totalCpu` alert has `pid` 0 and an empty `start_ts`.
 - `Alert` — `{ id, node_id, kind, metric, tint, ts, value, acked_by?, acked_at?, snoozed_until?, proc?, agent? }`. `id` is the alert id: the event id of the change out of `ok`. All events of one incident (until the change back to `ok`) have this id. `acked_by` is the user ID when the token has a user, else the token ID. An alert is open while the last event of its node and metric has a tint other than `ok`. `metric` is `reachability` when no request comes from the node for 3 intervals plus 10 s, or no first sample 10 minutes after it enrolled. The interval is the largest of these values: the interval in the last two ingest replies, and the interval of the sample times (30 s before the second sample). After a server restart, the server waits at least 100 s. The stored event payload has `reason` (`stopped_reporting` or `never_reported`) and `since`. When the node reports again, `value` is the down time in seconds. The server also stores a `registered` event for each new node. It is not an alert and no client gets it. For `kind: long_process`, `metric` is `long_proc/<pid>/<start_unix>`, so each process is its own alert, and `value` is the CPU percent. For `kind: long_process`, `proc` is `{ key, pid, name, cmd, start_ts?, high_since?, cpu_pct, cwd?, repo?, parent? }` from the event payload. `key` is the `ProcessKey` of the name and cmd. `cpu_pct` and `value` are in the top convention (100 is one core). `proc` is absent for the other kinds, and for an event with no process in its payload. For `kind: agent_session`, `agent` is the `AgentAlert` and `value` is in the unit of its limit. The alerts page filter `agent` shows these alerts. `AlertList` is `{ alerts: [Alert], clamped? }`. `clamped` is `true` on `/v1/alerts/recent` when the plan history limit moved the start later. The alerts page and `GET /v1/alerts/{id}` also fill these fields: `start` (the first event of the alert), `end` (the change back to ok, absent while the alert is open), `peak` (the highest value), `severity` (the worst tint), `state` (`open`, `acked`, `snoozed` or `resolved`) and `node_name`. The old lists leave them out. A new alert has the words `warn` and `critical` (the limits of the rule) in its event payload, and the change back to ok has `peak`. A new alert of the same node and metric ends the old open alert at its start. The server does not fill old alerts back. The peak of an open alert comes from the memory of the alerter, so a restart resets it until the next sample.
 - `AlertPage` — `{ alerts: [Alert], total, truncated?, clamped?, counts, facets?, bins?, from, to }`. `total` is the number of alerts that match all filters. `counts` is `{ open, action, resolved, all }`: the counts of the range with the filters other than `state`. `facets` is `{ state?, tint?, kind?, host? }`, each a map of value to count (the key of `host` is the node id). `bins` is `[{ start, end, critical, warn }]`: the number of alerts that started in each bin, by severity.
-- `AlertDetail` — `{ alert: Alert, limits?, timeline: [AlertLine] }`. `limits` is `{ warn, critical }` and is absent when the events have none. `timeline` is oldest first.
+- `AlertDetail` — `{ alert: Alert, limits?, timeline: [AlertLine], trace?, trace_state? }`. `limits` is `{ warn, critical }` and is absent when the events have none. `timeline` is oldest first. `trace` and `trace_state` are for `agent_session` alerts (§3.4).
 - `AlertLine` — `{ ts, kind, tint?, user?, until?, text? }`. `kind` ∈ `opened | changed | notified | escalated | acked | unacked | snoozed | unsnoozed | recovered | closed`. `user` is the user of an action. `until` is for `snoozed`. `text` names the channels of a `notified` line, and the reason of a `closed` line.
 - `Channel` — `{ id, kind, name, enabled, target, hasSecret, route: { minTint?, metrics?, tags? }, createdAt, blocked? }`. An alert channel of the org (§3.2).
 - `ChannelRequest` — `{ kind, name, enabled?, target?, secret?, route }`. On PUT, a missing `enabled`, `target` or `secret` keeps the stored value. `"secret": ""` removes the secret. `ChannelTestResponse` is `{ ok, error? }`.

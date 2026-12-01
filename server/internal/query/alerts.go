@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -388,7 +389,32 @@ func (s *Service) AlertDetail(ctx context.Context, orgID, id uuid.UUID) (wire.Al
 		live = s.peaks.Peaks(orgID)[alert]
 	}
 	detail.Alert = alertFromIncident(inc, names[inc.NodeID], live, s.now().UTC())
+	if first.Kind == "agent_session" {
+		if err := s.addTrace(ctx, orgID, alert, &detail); err != nil {
+			return wire.AlertDetail{}, err
+		}
+	}
 	return detail, nil
+}
+
+// addTrace sets the trace of an agent_session alert: the stored one, else
+// the job in memory.
+func (s *Service) addTrace(ctx context.Context, orgID, alert uuid.UUID, detail *wire.AlertDetail) error {
+	d, _, err := s.ch.AgentDetailOf(ctx, orgID, alert)
+	switch {
+	case err == nil:
+		detail.Trace, detail.TraceState = &d, wire.AgentJobDone
+		if d.Error != "" {
+			detail.TraceState = wire.AgentJobFailed
+		}
+	case !errors.Is(err, clickhouse.ErrNoAgentDetail):
+		return err
+	case s.traces != nil:
+		if job, ok := s.traces.Trace(orgID, alert); ok {
+			detail.Trace, detail.TraceState = job.Detail, job.State
+		}
+	}
+	return nil
 }
 
 // closeText is the text of a change back to ok that no one asked for.

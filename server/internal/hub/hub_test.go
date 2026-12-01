@@ -157,6 +157,44 @@ func TestPublishDiskScanOnlyToClientsThatSeeTheNode(t *testing.T) {
 	}
 }
 
+func TestPublishAgentDetail(t *testing.T) {
+	h := New(slog.Default(), Options{})
+	org, other := uuid.New(), uuid.New()
+	node, node2 := uuid.New(), uuid.New()
+
+	sees := h.Register(org, nil, ClientOptions{})
+	sees.setSubset([]uuid.UUID{node})
+	lease := h.Register(org, nil, ClientOptions{Lease: true})
+	notSub := h.Register(org, nil, ClientOptions{})
+	notSub.setSubset([]uuid.UUID{node2})
+	otherOrg := h.Register(other, nil, ClientOptions{})
+
+	h.PublishAgentDetail(org, wire.AgentDetailJob{ID: uuid.New(), NodeID: node, PID: 42, State: wire.AgentJobDone})
+
+	for name, c := range map[string]*Client{"subscribed": sees, "lease": lease} {
+		select {
+		case data := <-c.send:
+			var msg wire.WSMessage
+			if err := json.Unmarshal(data, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if msg.Type != "agent_detail_updated" || msg.NodeID == nil || *msg.NodeID != node ||
+				msg.AgentJob == nil || msg.AgentJob.State != wire.AgentJobDone || msg.AgentJob.PID != 42 {
+				t.Errorf("%s: bad frame %s", name, data)
+			}
+		default:
+			t.Errorf("%s: no frame", name)
+		}
+	}
+	for name, c := range map[string]*Client{"other node": notSub, "other org": otherOrg} {
+		select {
+		case data := <-c.send:
+			t.Errorf("%s: unexpected frame %s", name, data)
+		default:
+		}
+	}
+}
+
 func TestLegacyClientGetsFullSample(t *testing.T) {
 	e := newEnv(t, true)
 	c, node := e.client(false), uuid.New()
