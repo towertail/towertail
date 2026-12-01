@@ -15,11 +15,12 @@ const (
 	DetailPorts     DetailTab = "ports"
 	DetailDisks     DetailTab = "disks"
 	DetailHealth    DetailTab = "health"
+	DetailAgents    DetailTab = "agents"
 )
 
 func (t DetailTab) Valid() bool {
 	switch t {
-	case DetailProcesses, DetailPorts, DetailDisks, DetailHealth:
+	case DetailProcesses, DetailPorts, DetailDisks, DetailHealth, DetailAgents:
 		return true
 	}
 	return false
@@ -80,6 +81,17 @@ type LiveSummary struct {
 	Procs  int          `json:"procs,omitempty"`
 	Health *HealthBrief `json:"health,omitempty"`
 	Host   *HostFacts   `json:"host,omitempty"`
+	AI     *LiveAI      `json:"ai,omitempty"`
+}
+
+// LiveAI is the short form of the AI sessions of a host. CPU is a percent
+// of the host (0-100). Over is the count of sessions with an open limit.
+type LiveAI struct {
+	CPU    float64 `json:"cpu"`
+	RSS    int64   `json:"rss"`
+	Active int     `json:"active"`
+	Total  int     `json:"total"`
+	Over   int     `json:"over,omitempty"`
 }
 
 // LiveProc is schema.ProcSample with the key of the process.
@@ -114,6 +126,13 @@ func NewLiveProcs(p *Procs) *LiveProcs {
 	return out
 }
 
+// LiveAgents is the agents block of a sample with the open limits of the
+// node. The process rows of the tab are in DetailParts.Procs.
+type LiveAgents struct {
+	AgentList
+	Over []AgentOver `json:"over,omitempty"`
+}
+
 // DetailParts holds the keys of one detail tab. The names are the same
 // as in schema.Sample.
 type DetailParts struct {
@@ -123,6 +142,7 @@ type DetailParts struct {
 	Disks  *[]Disk            `json:"disks,omitempty"`
 	DiskIO *DiskIO            `json:"disk_io,omitempty"`
 	Health *schema.HealthInfo `json:"health,omitempty"`
+	Agents *LiveAgents        `json:"agents,omitempty"`
 }
 
 // StreamHello is the first frame of a lease connection.
@@ -174,7 +194,26 @@ func (s Sample) Summary() LiveSummary {
 	if s.Health != nil {
 		out.Health = s.healthBrief()
 	}
+	if s.Agents != nil {
+		out.AI = s.liveAI()
+	}
 	return out
+}
+
+func (s Sample) liveAI() *LiveAI {
+	a := s.Agents
+	ai := &LiveAI{
+		CPU:    math.Min(a.CPUPct/float64(max(s.CPU.Cores, 1)), 100),
+		RSS:    a.RSS,
+		Active: a.Active,
+		Total:  a.Total,
+	}
+	for _, o := range s.AgentOver {
+		if o.PID > 0 {
+			ai.Over++
+		}
+	}
+	return ai
 }
 
 func (s Sample) healthBrief() *HealthBrief {
@@ -191,6 +230,16 @@ func (s Sample) healthBrief() *HealthBrief {
 		}
 	}
 	return b
+}
+
+// liveAgents copies the agents block. A nil item list becomes empty, so
+// the JSON has [] and not null.
+func (s Sample) liveAgents() *LiveAgents {
+	out := &LiveAgents{AgentList: *s.Agents, Over: s.AgentOver}
+	if out.Items == nil {
+		out.Items = []AgentItem{}
+	}
+	return out
 }
 
 func (s Sample) Facts() HostFacts {
@@ -215,6 +264,11 @@ func (s Sample) Detail(tab DetailTab) (DetailParts, bool) {
 		d.Disks, d.DiskIO, d.Procs = s.Disks, s.DiskIO, procs
 	case DetailHealth:
 		d.Health, d.Procs = s.Health, procs
+	case DetailAgents:
+		if s.Agents == nil {
+			return d, false
+		}
+		d.Agents, d.Procs = s.liveAgents(), procs
 	default:
 		return d, false
 	}

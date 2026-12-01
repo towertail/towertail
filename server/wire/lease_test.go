@@ -157,7 +157,7 @@ func TestSampleDetailTabs(t *testing.T) {
 }
 
 func TestDetailTabValid(t *testing.T) {
-	for _, tab := range []DetailTab{DetailProcesses, DetailPorts, DetailDisks, DetailHealth} {
+	for _, tab := range []DetailTab{DetailProcesses, DetailPorts, DetailDisks, DetailHealth, DetailAgents} {
 		if !tab.Valid() {
 			t.Errorf("%s: not valid", tab)
 		}
@@ -271,5 +271,104 @@ func TestDetailProcessesHaveKey(t *testing.T) {
 	}
 	if want := NewProcessKey("node", "node app.js"); got.Procs.Total != 1 || len(got.Procs.Items) != 1 || got.Procs.Items[0].Key != want || got.Procs.Items[0].PID != 10 {
 		t.Fatalf("frame: %s", b)
+	}
+}
+
+const withAgents = `{"v":1,"ts":"2026-10-17T12:00:00.000Z",
+"host":{"name":"h","os":"linux","arch":"amd64","uptime_s":5,"sampler":"1.8.0"},
+"cpu":{"pct":10,"load_1":0.5,"load_5":0,"load_15":0,"cores":8},
+"mem":{"used":50,"total":200},"swap":{"used":0,"total":0},
+"procs":{"root":true,"top_n":2,"total":3,"visible":3,"items":[
+ {"pid":10,"name":"claude","cpu_pct":1,"rss":5,"agent_pid":10},
+ {"pid":11,"name":"go","cpu_pct":300,"rss":9,"agent_pid":10}]},
+"agents":{"total":2,"active":1,"cpu_pct":200,"rss":2048,"procs":4,
+ "idle":{"count":1,"cpu_pct":0.1,"rss":10},
+ "items":[{"pid":10,"start_ts":"2026-10-17T09:00:00Z","kind":"claude","cpu_pct":200,"rss":2000,"procs":3}]},
+"errors":[]}`
+
+func TestDetailAgentsTab(t *testing.T) {
+	if !DetailAgents.Valid() {
+		t.Fatal("agents tab is not valid")
+	}
+	s := loadSample(t, []byte(withAgents))
+	s.AgentOver = []AgentOver{{PID: 10, StartTS: "2026-10-17T09:00:00Z", Limit: "sessionCpu", Level: TintWarn, Since: "2026-10-17T11:55:00Z"}}
+	d, ok := s.Detail(DetailAgents)
+	if !ok || d.Agents == nil || d.Procs == nil {
+		t.Fatalf("parts = %+v, %v", d, ok)
+	}
+	if len(d.Agents.Items) != 1 || len(d.Agents.Over) != 1 || d.Procs.Items[1].AgentPID != 10 {
+		t.Errorf("agents = %+v, procs = %+v", d.Agents, d.Procs.Items)
+	}
+	b, _ := json.Marshal(d)
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	var agents, procs map[string]json.RawMessage
+	if err := json.Unmarshal(m["agents"], &agents); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(m["procs"], &procs); err != nil {
+		t.Fatal(err)
+	}
+	if string(agents["procs"]) != "4" || agents["over"] == nil || procs["items"] == nil || len(m) != 3 {
+		t.Errorf("json = %s", b)
+	}
+	if !bytes.Contains(b, []byte(`"agent_pid":10`)) {
+		t.Errorf("rows have no agent_pid: %s", b)
+	}
+}
+
+func TestDetailAgentsTabNoItems(t *testing.T) {
+	s := loadSample(t, []byte(withAgents))
+	s.Agents.Items = nil
+	d, _ := s.Detail(DetailAgents)
+	b, _ := json.Marshal(d.Agents)
+	if !bytes.Contains(b, []byte(`"items":[]`)) {
+		t.Errorf("json = %s", b)
+	}
+}
+
+func TestDetailAgentsTabNoAgents(t *testing.T) {
+	if _, ok := linux(t).Detail(DetailAgents); ok {
+		t.Error("agents tab on a sample without agents")
+	}
+}
+
+func TestSummaryAI(t *testing.T) {
+	s := loadSample(t, []byte(withAgents))
+	s.AgentOver = []AgentOver{{PID: 10, Limit: "sessionCpu"}, {PID: 10, Limit: "sessionMem"}, {Limit: "totalCpu"}}
+	ai := s.Summary().AI
+	if ai == nil || ai.CPU != 25 || ai.RSS != 2048 || ai.Active != 1 || ai.Total != 2 || ai.Over != 2 {
+		t.Fatalf("ai = %+v", ai)
+	}
+	b, _ := json.Marshal(linux(t).Summary())
+	if bytes.Contains(b, []byte(`"ai"`)) {
+		t.Errorf("summary without agents has ai: %s", b)
+	}
+	s.AgentOver = nil
+	b, _ = json.Marshal(s.Summary().AI)
+	if bytes.Contains(b, []byte(`"over"`)) {
+		t.Errorf("ai with no limit has over: %s", b)
+	}
+	s.Agents.CPUPct = 2000
+	if got := s.Summary().AI.CPU; got != 100 {
+		t.Errorf("cpu = %v, want 100 (capped)", got)
+	}
+}
+
+func TestSampleAgentOverNotOnWire(t *testing.T) {
+	s := loadSample(t, []byte(withAgents))
+	s.AgentOver = []AgentOver{{PID: 1}}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("AgentOver")) || bytes.Contains(b, []byte("sessionCpu")) {
+		t.Errorf("json has AgentOver: %s", b)
+	}
+	var back Sample
+	if err := json.Unmarshal(b, &back); err != nil || back.AgentOver != nil {
+		t.Errorf("round trip: %v, %v", back.AgentOver, err)
 	}
 }

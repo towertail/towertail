@@ -304,6 +304,10 @@ Migration 00017 adds `agent_session` to the `events.kind` enum. The down step de
 
 `agents.DetailManager` (`internal/agents/detail.go`) keeps the detail jobs in memory (D13). A job fails after 45 s with no result (`app` sweeps each 5 s). The alerter asks for a detail when an `agent_session` alert opens (`Engine.SetDetailRequester`). The result goes to `agent_details` through `clickhouse.Client.WriteAgentDetail`. `query.Service.AlertDetail` reads the trace, or the job in memory when no row exists. Contract: `docs/wire.md` §3.4.
 
+### 2.7d Agents API and live stream
+
+`query.Service.Agents` reads `AgentSessions` (S2), clamps the range with the plan and links each session to its open `agent_session` alert. `GET /v1/nodes/{id}/agents` serves it. The ingest asks `Engine.AgentOver` after `EvaluateAgents` and before `PublishSample`, and puts the rows in `wire.Sample.AgentOver` (not on the wire). `Sample.Detail("agents")` and `Sample.Summary` use it, so the `detail.agents.over` rows and `summary.ai.over` come from one alerter state (D18). The hub holds no alerter state. `FleetHost.agent_cpu` comes from `NodeLatest.AgentCPU` (D17), and `SnapshotProcess.agent_pid` from the raw `procs_topn` rows. Contract: `docs/wire.md` §3 and §4.
+
 ### 2.7 Retention tuning
 
 Retention is a server config knob (`CH_RETENTION_RAW_DAYS` etc.); boot-time `ALTER TABLE … MODIFY TTL` is a standard ClickHouse op.

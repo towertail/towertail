@@ -68,7 +68,7 @@ func (s *Service) ProcessesAt(ctx context.Context, r SnapshotRequest) (wire.Proc
 			PID: p.PID, PPID: p.PPID, Parent: p.Parent, User: p.User,
 			Name: p.Name, Cmd: p.Cmd, Repo: p.Repo, Cwd: p.Cwd,
 			CPUPct: p.CPUPct, CPUPctMax: p.CPUPctMax, RSS: p.RSS, IOBps: p.IOBps,
-			Threads: p.Threads, State: p.State, StartTS: p.StartTS,
+			Threads: p.Threads, State: p.State, StartTS: p.StartTS, AgentPID: p.AgentPID,
 		})
 	}
 	return out, nil

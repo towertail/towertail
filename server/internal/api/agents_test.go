@@ -12,6 +12,8 @@ import (
 	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/internal/agents"
+	"github.com/towertail/towertail/server/internal/clickhouse"
+	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -202,4 +204,65 @@ func mustTime(t *testing.T, s string) time.Time {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// agentsReader gives the sessions of the agents route. The other methods of
+// query.Reader panic.
+type agentsReader struct {
+	query.Reader
+	sessions []clickhouse.AgentSessionStat
+	got      clickhouse.AgentSessionQuery
+}
+
+func (r *agentsReader) AgentSessions(_ context.Context, q clickhouse.AgentSessionQuery) ([]clickhouse.AgentSessionStat, error) {
+	r.got = q
+	return r.sessions, nil
+}
+
+func (r *agentsReader) OpenAlerts(context.Context, uuid.UUID) ([]clickhouse.AlertRow, error) {
+	return nil, nil
+}
+
+func (r *agentsReader) AlertMarks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]clickhouse.AlertMark, error) {
+	return nil, nil
+}
+
+func TestNodeAgentsRange(t *testing.T) {
+	e := newAgentEnv(t)
+	start := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	r := &agentsReader{sessions: []clickhouse.AgentSessionStat{
+		{NodeID: e.node, PID: 7, StartTS: start, Kind: "claude", FirstSeen: start, LastSeen: start, CPUAvg: 90, RSSMax: 5},
+	}}
+	e.srv.query = query.NewService(r, e.st, fixedLimits(1), nil)
+	get := func(q string) *httptest.ResponseRecorder {
+		return e.do(http.MethodGet, "/v1/nodes/"+e.node.String()+"/agents"+q, e.viewer, nil)
+	}
+
+	rec := get("?by=mem&limit=500&series=30&from=now-72h")
+	wantCode(t, rec, http.StatusOK)
+	var got wire.NodeAgents
+	decode(t, rec.Body.Bytes(), &got)
+	if !got.Clamped || len(got.Sessions) != 1 || got.Sessions[0].PID != 7 || got.Sessions[0].CPUAvg != 90 {
+		t.Errorf("body = %+v", got)
+	}
+	if r.got.By != clickhouse.ProcByMem || r.got.Limit != query.MaxAgents || r.got.Series != 30 || r.got.NodeID != e.node {
+		t.Errorf("query = %+v", r.got)
+	}
+
+	rec = get("")
+	wantCode(t, rec, http.StatusOK)
+	if r.got.By != clickhouse.ProcByCPU || r.got.Limit != 50 || r.got.To.Sub(r.got.From) != time.Hour {
+		t.Errorf("default query = %+v", r.got)
+	}
+
+	for _, q := range []string{"?by=x", "?limit=0", "?limit=x", "?series=121", "?series=-1"} {
+		wantCode(t, get(q), http.StatusBadRequest)
+	}
+	wantCode(t, e.do(http.MethodGet, "/v1/nodes/"+uuid.NewString()+"/agents", e.viewer, nil), http.StatusNotFound)
+	wantCode(t, e.do(http.MethodGet, "/v1/nodes/bad/agents", e.viewer, nil), http.StatusBadRequest)
+	wantCode(t, e.do(http.MethodGet, "/v1/nodes/"+e.node.String()+"/agents", "", nil), http.StatusUnauthorized)
+
+	// No ClickHouse reader gives 503.
+	e.srv.query = query.NewService(nil, e.st, nil, nil)
+	wantCode(t, get(""), http.StatusServiceUnavailable)
 }

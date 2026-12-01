@@ -125,10 +125,13 @@ func (s *Server) handleIngest(c echo.Context) error {
 	}
 	order := s.intervalFor(t.OrgID, *t.NodeID)
 	for i, bundle := range bundles {
-		if s.hub != nil {
-			s.hub.PublishSample(t.OrgID, *t.NodeID, samples[i], lines[i])
-		}
 		s.evalAlerter(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node, bundle, samples[i])
+		if s.overs != nil && samples[i].Agents != nil {
+			samples[i].AgentOver = s.overs.AgentOver(t.OrgID, *t.NodeID)
+		}
+		if s.samples != nil {
+			s.samples.PublishSample(t.OrgID, *t.NodeID, samples[i], lines[i])
+		}
 	}
 	if s.alerter != nil {
 		s.alerter.SetOrder(t.OrgID, *t.NodeID, order)

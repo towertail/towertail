@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -173,5 +174,30 @@ func TestProcessHistoryService(t *testing.T) {
 	r.procInfo = nil
 	if _, err := s.ProcessHistory(context.Background(), req); !errors.Is(err, ErrProcessNotFound) {
 		t.Errorf("no process: %v", err)
+	}
+}
+
+func TestProcessesAtAgentPID(t *testing.T) {
+	r := &fakeReader{snap: clickhouse.Snapshot{
+		Tier: "raw", Procs: []clickhouse.SnapshotProc{{PID: 4, Name: "go", AgentPID: 2}},
+	}}
+	s := newService(r, nil, 7)
+	got, err := s.ProcessesAt(context.Background(), SnapshotRequest{At: now.Add(-time.Minute)})
+	if err != nil || len(got.Processes) != 1 || got.Processes[0].AgentPID != 2 {
+		t.Fatalf("raw = %+v, %v", got, err)
+	}
+	b, _ := json.Marshal(got.Processes[0])
+	if !strings.Contains(string(b), `"agent_pid":2`) {
+		t.Errorf("json = %s", b)
+	}
+
+	r.snap = clickhouse.Snapshot{Tier: "1m", Procs: []clickhouse.SnapshotProc{{Name: "go"}}}
+	got, err = s.ProcessesAt(context.Background(), SnapshotRequest{At: now.Add(-3 * time.Hour)})
+	if err != nil || len(got.Processes) != 1 {
+		t.Fatalf("rollup = %+v, %v", got, err)
+	}
+	b, _ = json.Marshal(got.Processes[0])
+	if strings.Contains(string(b), "agent_pid") {
+		t.Errorf("rollup row has agent_pid: %s", b)
 	}
 }

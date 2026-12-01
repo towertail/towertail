@@ -75,7 +75,7 @@ type ChangeReport struct {
 // the processes and the alerts around it. The plan clamps From. It gives
 // store.ErrNotFound for a node that the org does not have.
 func (s *Service) ExplainChange(ctx context.Context, r ChangeRequest) (ChangeReport, error) {
-	if !slices.Contains(clickhouse.MetricNames(), r.Metric) {
+	if !slices.Contains(clickhouse.MetricNames(), r.Metric) && !slices.Contains(clickhouse.AgentMetricNames(), r.Metric) {
 		return ChangeReport{}, clickhouse.ErrUnknownMetric
 	}
 	if _, err := s.node(ctx, r.OrgID, r.NodeID); err != nil {

@@ -442,11 +442,12 @@ type SnapshotQuery struct {
 }
 
 // SnapshotProc is one process of a snapshot. PID, PPID, User, Parent,
-// Cwd, State, Threads and StartTS come from raw samples only. CPUPct is
-// the average on a rollup, and RSS is the maximum.
+// Cwd, State, Threads, StartTS and AgentPID come from raw samples only.
+// CPUPct is the average on a rollup, and RSS is the maximum.
 type SnapshotProc struct {
 	CmdHash      uint64
 	PID, PPID    int32
+	AgentPID     int32
 	Name, Cmd    string
 	User, Parent string
 	Cwd, Repo    string
@@ -517,7 +518,7 @@ func (c *Client) rawSnapshot(ctx context.Context, q SnapshotQuery) (Snapshot, er
 		order = "io DESC, cpu_pct DESC"
 	}
 	rows, err := c.conn.Query(ctx, "SELECT cmd_hash, pid, ppid, name, cmd, user_name, parent, cwd, repo, state, "+
-		"toFloat64(cpu_pct), rss, toFloat64(coalesce(read_bps, 0) + coalesce(write_bps, 0)) AS io, threads, start_ts FROM "+procs+
+		"toFloat64(cpu_pct), rss, toFloat64(coalesce(read_bps, 0) + coalesce(write_bps, 0)) AS io, threads, start_ts, agent_pid FROM "+procs+
 		" WHERE org_id = ? AND node_id = ? AND ts = "+msArg+" ORDER BY "+order+", pid LIMIT ?",
 		q.OrgID, q.NodeID, ts.UnixMilli(), q.Limit)
 	if err != nil {
@@ -530,7 +531,7 @@ func (c *Client) rawSnapshot(ctx context.Context, q SnapshotQuery) (Snapshot, er
 			start time.Time
 		)
 		if err := rows.Scan(&p.CmdHash, &p.PID, &p.PPID, &p.Name, &p.Cmd, &p.User, &p.Parent, &p.Cwd, &p.Repo, &p.State,
-			&p.CPUPct, &p.RSS, &p.IOBps, &p.Threads, &start); err != nil {
+			&p.CPUPct, &p.RSS, &p.IOBps, &p.Threads, &start, &p.AgentPID); err != nil {
 			return out, err
 		}
 		if start.Unix() > 0 {

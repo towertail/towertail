@@ -65,6 +65,8 @@ const (
 // JSON shape on the wire is the same as schema.Sample.
 type Sample struct {
 	schema.Sample
+	// AgentOver is set by the ingest from the alerter. It is not on the wire.
+	AgentOver []AgentOver `json:"-"`
 }
 
 // --- Server-only types ---
@@ -339,6 +341,9 @@ type SnapshotProcess struct {
 	Threads   int32      `json:"threads,omitempty"`
 	State     string     `json:"state,omitempty"`
 	StartTS   *time.Time `json:"start_ts,omitempty"`
+	// AgentPID is the pid of the AI session that owns the process. Only
+	// raw rows (the last hour) have it.
+	AgentPID int32 `json:"agent_pid,omitempty"`
 }
 
 // FleetHost is one host with its latest values. A host with no sample in
@@ -356,6 +361,58 @@ type FleetHost struct {
 	Load1    *float64   `json:"load1,omitempty"`
 	NetRx    *uint64    `json:"net_rx,omitempty"`
 	NetTx    *uint64    `json:"net_tx,omitempty"`
+	// AgentCPU is the CPU of the AI sessions as a percent of the host. It
+	// is absent when the newest sample has no agents block.
+	AgentCPU *float64 `json:"agent_cpu,omitempty"`
+}
+
+// SeriesPoint is one bucket of the series of an AI session.
+type SeriesPoint struct {
+	TS     time.Time `json:"ts"`
+	CPUPct float64   `json:"cpu_pct"`
+	RSS    int64     `json:"rss"`
+}
+
+// AgentSessionStat is one AI session over a range. A session is a pid and
+// a start time. CPU values are percents where 100 is one core and count
+// only the samples that list the session. The context fields are the
+// newest ones. AlertID is the open alert of the session, if any.
+type AgentSessionStat struct {
+	PID       int32         `json:"pid"`
+	StartTS   string        `json:"start_ts"`
+	Kind      string        `json:"kind"`
+	ParentPID int32         `json:"parent_pid,omitempty"`
+	Session   *AgentSession `json:"session,omitempty"`
+	Drivers   []AgentDriver `json:"drivers,omitempty"`
+	Cwd       string        `json:"cwd,omitempty"`
+	Repo      string        `json:"repo,omitempty"`
+	FirstSeen time.Time     `json:"first_seen"`
+	LastSeen  time.Time     `json:"last_seen"`
+	CPUAvg    float64       `json:"cpu_avg"`
+	CPUMax    float64       `json:"cpu_max"`
+	RSSMax    int64         `json:"rss_max"`
+	ProcsMax  int           `json:"procs_max"`
+	TopName   string        `json:"top_name,omitempty"`
+	AlertID   *uuid.UUID    `json:"alert_id,omitempty"`
+	Series    []SeriesPoint `json:"series,omitempty"`
+}
+
+// AgentTotals sums all AI sessions of a node over a range.
+type AgentTotals struct {
+	CPUAvg    float64 `json:"cpu_avg"`
+	CPUMax    float64 `json:"cpu_max"`
+	RSSMax    int64   `json:"rss_max"`
+	ActiveMax int     `json:"active_max"`
+}
+
+// NodeAgents is the body of GET /v1/nodes/{id}/agents. Clamped is true
+// when the plan history limit moved From later.
+type NodeAgents struct {
+	From     time.Time          `json:"from"`
+	To       time.Time          `json:"to"`
+	Clamped  bool               `json:"clamped,omitempty"`
+	Sessions []AgentSessionStat `json:"sessions"`
+	Total    *AgentTotals       `json:"total,omitempty"`
 }
 
 // FleetHosts is the body of GET /v1/fleet/hosts.

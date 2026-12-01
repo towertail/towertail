@@ -627,3 +627,36 @@ func TestLeaseLimitUpdatesCoverage(t *testing.T) {
 		t.Error("y not covered")
 	}
 }
+
+func TestLeaseAgentsTab(t *testing.T) {
+	e := newEnv(t, true)
+	c, a := e.client(true), uuid.New()
+	e.mustView(c, viewDetail(a, wire.DetailAgents))
+	e.publish(a, 1, "s", false)
+	e.wantTypes(c, "summary")
+
+	raw := []byte(`{"v":1,"ts":"2026-11-20T12:00:00.000Z","host":{"name":"h","os":"linux","arch":"amd64","uptime_s":1,"sampler":"1.8.0"},` +
+		`"cpu":{"pct":5,"load_1":1,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":4},"swap":{"used":0,"total":0},` +
+		`"procs":{"root":true,"top_n":1,"total":9,"visible":9,"items":[{"pid":10,"name":"claude","cpu_pct":1,"rss":2,"agent_pid":10}]},` +
+		`"agents":{"total":1,"active":1,"cpu_pct":100,"rss":7,"procs":3,"idle":{"count":0,"cpu_pct":0,"rss":0},"items":[]},"errors":[]}`)
+	var s wire.Sample
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	s.AgentOver = []wire.AgentOver{{PID: 10, StartTS: "2026-11-20T09:00:00Z", Limit: "sessionCpu", Level: wire.TintWarn, Since: "2026-11-20T11:55:00Z"}}
+	e.h.PublishSample(e.org, a, s, raw)
+	got := e.wantTypes(c, "summary", "detail")
+	if got[1].Tab != wire.DetailAgents {
+		t.Fatalf("detail frame: %+v", got[1])
+	}
+	var d wire.DetailParts
+	if err := json.Unmarshal(got[1].Detail, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Agents == nil || d.Agents.Total != 1 || len(d.Agents.Over) != 1 || d.Procs == nil || d.Procs.Items[0].AgentPID != 10 {
+		t.Errorf("detail = %+v", d)
+	}
+	if got[0].Summary == nil || got[0].Summary.AI == nil || got[0].Summary.AI.Over != 1 || got[0].Summary.AI.CPU != 25 {
+		t.Errorf("summary = %+v", got[0].Summary)
+	}
+}

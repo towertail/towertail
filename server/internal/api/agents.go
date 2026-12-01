@@ -16,12 +16,15 @@ import (
 
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/internal/agents"
+	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/wire"
 )
 
 // maxAgentDetailBytes is the limit of the detail body, before and after
 // gunzip.
 const maxAgentDetailBytes = 2 << 20
+
+const defaultAgentsLimit = 50
 
 var errSamplerTooOld = &codedError{
 	Status:  http.StatusConflict,
@@ -135,4 +138,45 @@ func agentJobError(err error) error {
 		return echo.NewHTTPError(http.StatusForbidden, "the job is not for the node of this token")
 	}
 	return err
+}
+
+// handleNodeAgents gives the AI sessions of a node over a range. The
+// default range is the last hour.
+func (s *Server) handleNodeAgents(c echo.Context) error {
+	id, err := parseNodeID(c)
+	if err != nil {
+		return err
+	}
+	limit, err := intParam(c, "limit", defaultAgentsLimit, query.MaxAgents)
+	if err != nil {
+		return err
+	}
+	by := c.QueryParam("by")
+	if by != "" && by != "cpu" && by != "mem" {
+		return echo.NewHTTPError(http.StatusBadRequest, query.ErrBadAgentOrder.Error())
+	}
+	var series int
+	if v := c.QueryParam("series"); v != "" {
+		series, err = strconv.Atoi(v)
+		if err != nil || series < 0 || series > query.MaxAgentSeries {
+			return echo.NewHTTPError(http.StatusBadRequest, "bad series")
+		}
+	}
+	// With no client, the query service answers 503.
+	if s.ch != nil {
+		if err := s.requireCH(c); err != nil {
+			return err
+		}
+	}
+	t, _ := authctx.TokenFrom(c)
+	ctx := c.Request().Context()
+	if _, err := s.store.GetNode(ctx, t.OrgID, id); err != nil {
+		return err
+	}
+	from, to, _ := rangeBounds(c, time.Hour)
+	out, err := s.query.Agents(ctx, query.AgentsRequest{OrgID: t.OrgID, NodeID: id, From: from, To: to, Limit: limit, By: by, Series: series})
+	if err != nil {
+		return fleetQueryError(err)
+	}
+	return c.JSON(http.StatusOK, out)
 }

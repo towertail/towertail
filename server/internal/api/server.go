@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -34,11 +35,23 @@ import (
 	"github.com/towertail/towertail/server/notify"
 	"github.com/towertail/towertail/server/runtime"
 	"github.com/towertail/towertail/server/store"
+	"github.com/towertail/towertail/server/wire"
 )
 
 // LeaseIndex tells if a live view lease covers a host.
 type LeaseIndex interface {
 	Covered(orgID, nodeID uuid.UUID) bool
+}
+
+// agentOvers gives the open session limits of a node. The alerter is the
+// source. The live frames use it, so they show the limits of the sample.
+type agentOvers interface {
+	AgentOver(orgID, nodeID uuid.UUID) []wire.AgentOver
+}
+
+// samplePublisher sends a new sample to the live clients.
+type samplePublisher interface {
+	PublishSample(orgID, nodeID uuid.UUID, s wire.Sample, raw json.RawMessage)
 }
 
 // Server assembles the Echo instance and wires every dependency.
@@ -54,6 +67,8 @@ type Server struct {
 	issuer        *auth.TokenIssuer
 	hub           *hub.Hub
 	alerter       *alerter.Engine
+	overs         agentOvers
+	samples       samplePublisher
 	scans         *scan.Manager
 	agents        *agents.Registry
 	details       *agents.DetailManager
@@ -234,6 +249,12 @@ func New(d Deps) *Server {
 		s.agents = agents.NewRegistry(nil, time.Now)
 	}
 	// A nil pointer in an interface would not be nil.
+	if d.Alerter != nil {
+		s.overs = d.Alerter
+	}
+	if d.Hub != nil {
+		s.samples = d.Hub
+	}
 	var engine actions.Engine
 	if d.Alerter != nil {
 		engine = d.Alerter
@@ -347,6 +368,7 @@ func (s *Server) registerRoutes() {
 	read.GET("/nodes/:id/processes/at", s.handleProcessesAt)
 	read.GET("/nodes/:id/processes/:key", s.handleProcess)
 	read.GET("/nodes/:id/disks", s.handleDisks)
+	read.GET("/nodes/:id/agents", s.handleNodeAgents)
 	read.GET("/history", s.handleFleetHistory)
 	read.GET("/fleet/hosts", s.handleFleetHosts)
 	read.GET("/fleet/processes", s.handleFleetProcesses)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -608,5 +609,44 @@ func TestDecodeSampleAgents(t *testing.T) {
 	}
 	if b.Sample.AgentTotal != nil || b.Sample.AgentCPU != nil || b.Agents != nil || b.AgentCtx != nil {
 		t.Errorf("sample with no agents = %+v", b)
+	}
+}
+
+type fakeOvers []wire.AgentOver
+
+func (f fakeOvers) AgentOver(uuid.UUID, uuid.UUID) []wire.AgentOver { return f }
+
+type samplePublished struct {
+	mu      sync.Mutex
+	samples []wire.Sample
+}
+
+func (p *samplePublished) PublishSample(_ uuid.UUID, _ uuid.UUID, s wire.Sample, _ json.RawMessage) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.samples = append(p.samples, s)
+}
+
+func TestIngestSetsAgentOver(t *testing.T) {
+	e := newIngestEnv(t, config.Config{}, nil)
+	pub := &samplePublished{}
+	e.srv.samples = pub
+	e.srv.overs = fakeOvers{{PID: 10, StartTS: "2026-04-23T09:00:00Z", Limit: "sessionCpu", Level: wire.TintWarn, Since: "2026-04-23T09:55:00Z"}}
+	_, tok := e.node(nil)
+
+	withAgents := strings.Replace(sampleLine, `"errors":[]`,
+		`"agents":{"total":1,"active":1,"cpu_pct":150,"rss":10,"procs":2,"idle":{"count":0,"cpu_pct":0,"rss":0},"items":[]},"errors":[]`, 1)
+	wantCode(t, e.post(tok, []byte(withAgents+"\n"+sampleLine+"\n")), http.StatusAccepted)
+
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	if len(pub.samples) != 2 {
+		t.Fatalf("published %d samples", len(pub.samples))
+	}
+	if o := pub.samples[0].AgentOver; len(o) != 1 || o[0].PID != 10 || o[0].Limit != "sessionCpu" {
+		t.Errorf("over of the sample with agents = %+v", o)
+	}
+	if o := pub.samples[1].AgentOver; o != nil {
+		t.Errorf("over of the sample without agents = %+v", o)
 	}
 }

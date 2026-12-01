@@ -57,6 +57,8 @@ type fakeReader struct {
 	events    []clickhouse.EventRow
 	lines     []clickhouse.AlertLine
 	trace     *wire.AgentDetail
+	sessions  []clickhouse.AgentSessionStat
+	gotAgents clickhouse.AgentSessionQuery
 
 	snap         clickhouse.Snapshot
 	gotSnap      clickhouse.SnapshotQuery
@@ -205,6 +207,11 @@ func (f *fakeReader) NotifiedCounts(_ context.Context, q clickhouse.NotifiedQuer
 	return f.notified, nil
 }
 
+func (f *fakeReader) AgentSessions(_ context.Context, q clickhouse.AgentSessionQuery) ([]clickhouse.AgentSessionStat, error) {
+	f.gotAgents = q
+	return f.sessions, nil
+}
+
 var now = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
 func newService(r Reader, nodes []store.Node, days int) *Service {
@@ -260,7 +267,7 @@ func TestHosts(t *testing.T) {
 	}
 	r := &fakeReader{
 		latest: []clickhouse.NodeLatest{
-			{NodeID: a, TS: now, CPUPct: 90, MemRatio: 0.2, Load1: 1.5, NetRxBps: 10, NetTxBps: 10},
+			{NodeID: a, TS: now, CPUPct: 90, MemRatio: 0.2, Load1: 1.5, NetRxBps: 10, NetTxBps: 10, AgentCPU: ptr(37.5)},
 			{NodeID: b, TS: now, CPUPct: 10, MemRatio: 0.9, NetRxBps: 500, NetTxBps: 5},
 			{NodeID: c, TS: now, CPUPct: 50, MemRatio: 0.5},
 		},
@@ -288,6 +295,9 @@ func TestHosts(t *testing.T) {
 	h := got.Hosts[0]
 	if !h.Online || *h.CPU != 90 || *h.Disk != 0.3 || *h.Load1 != 1.5 || len(h.Tags) != 1 {
 		t.Errorf("host a = %+v", h)
+	}
+	if h.AgentCPU == nil || *h.AgentCPU != 37.5 || got.Hosts[1].AgentCPU != nil {
+		t.Errorf("agent cpu = %v and %v, want 37.5 and nil", h.AgentCPU, got.Hosts[1].AgentCPU)
 	}
 	if h := got.Hosts[2]; h.Disk != nil {
 		t.Errorf("host b has a disk value: %v", *h.Disk)

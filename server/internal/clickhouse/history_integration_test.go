@@ -1029,7 +1029,7 @@ func TestProcessesAtRaw(t *testing.T) {
 				TS: ts, OrgID: org, NodeID: node, PID: int32(100*(i+1) + n), PPID: 1, Name: fmt.Sprintf("p%d", n),
 				Cmd: fmt.Sprintf("/bin/p%d", n), UserName: "root", Parent: "init", Cwd: "/srv", Repo: "/srv",
 				CPUPct: float32(n * (i + 1)), RSS: uint64(n) << 20, Threads: 3, State: "S", StartTS: ts1.Add(-time.Hour),
-				ReadBps: &bps, WriteBps: &bps,
+				ReadBps: &bps, WriteBps: &bps, AgentPID: int32(n),
 			})
 		}
 		bundles = append(bundles, IngestBundle{
@@ -1055,7 +1055,7 @@ func TestProcessesAtRaw(t *testing.T) {
 		t.Fatalf("procs = %+v", snap.Procs)
 	}
 	p := snap.Procs[0]
-	if p.User != "root" || p.Parent != "init" || p.Cwd != "/srv" || p.IOBps != 80 || p.StartTS == nil ||
+	if p.User != "root" || p.Parent != "init" || p.Cwd != "/srv" || p.IOBps != 80 || p.StartTS == nil || p.AgentPID != 4 ||
 		p.CmdHash != wire.NewProcessKey("p4", "/bin/p4").CmdHash {
 		t.Fatalf("proc = %+v", p)
 	}

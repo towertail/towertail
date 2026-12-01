@@ -69,7 +69,7 @@ func (s *Service) HistoryMulti(ctx context.Context, r HistoryMultiRequest) (Hist
 	if s.ch == nil {
 		return HistoryMultiResult{}, ErrNoHistory
 	}
-	names := clickhouse.MetricNames()
+	names := slices.Concat(clickhouse.MetricNames(), clickhouse.AgentMetricNames())
 	for _, m := range r.Metrics {
 		if !slices.Contains(names, m) {
 			return HistoryMultiResult{}, clickhouse.ErrUnknownMetric

@@ -90,6 +90,7 @@ type Reader interface {
 	HostFacts(ctx context.Context, orgID, nodeID uuid.UUID, since time.Time) (clickhouse.HostFacts, bool, error)
 	NotifiedCounts(ctx context.Context, q clickhouse.NotifiedQuery) ([]clickhouse.NotifiedRow, error)
 	AgentDetailOf(ctx context.Context, orgID, alertID uuid.UUID) (wire.AgentDetail, time.Time, error)
+	AgentSessions(ctx context.Context, q clickhouse.AgentSessionQuery) ([]clickhouse.AgentSessionStat, error)
 }
 
 // Traces gives the trace job of an alert that is still in memory.
@@ -279,6 +280,7 @@ func (s *Service) Hosts(ctx context.Context, orgID uuid.UUID, sort HostSort, lim
 			h.LastSeen = ptr(l.TS)
 			h.CPU, h.Mem, h.Load1 = ptr(l.CPUPct), ptr(l.MemRatio), ptr(l.Load1)
 			h.NetRx, h.NetTx = ptr(l.NetRxBps), ptr(l.NetTxBps)
+			h.AgentCPU = l.AgentCPU
 			if d, ok := disks[n.ID]; ok {
 				h.Disk = ptr(d)
 			}
