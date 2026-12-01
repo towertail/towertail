@@ -28,6 +28,26 @@ final class HistoryStoreTests: XCTestCase {
         XCTAssertEqual(loaded.last?.cpu ?? 0, 0.4, accuracy: 0.0001)
     }
 
+    func testAgentSnapshotsRoundTripAndPrune() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = HistoryStore(url: url)
+        let id = UUID(), other = UUID()
+        let list = try XCTUnwrap(AgentFixtures.sample().agents)
+        let now = Date()
+        store.appendAgents(nodeID: id, t: now.addingTimeInterval(-3 * 3600), list: list)
+        store.appendAgents(nodeID: id, t: now.addingTimeInterval(-60), list: list)
+        store.appendAgents(nodeID: other, t: now.addingTimeInterval(-30), list: list)
+        // This write prunes the 3 h row.
+        store.appendAgents(nodeID: id, t: now, list: list)
+
+        let rows = store.loadRecentAgents(nodeID: id)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.first?.list, list, "the block round-trips with dates and optional keys")
+        XCTAssertLessThan(try XCTUnwrap(rows.first).t, try XCTUnwrap(rows.last).t)
+        XCTAssertEqual(store.loadRecentAgents(nodeID: other).count, 1)
+    }
+
     func testSeparateNodesDoNotCollide() async throws {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }

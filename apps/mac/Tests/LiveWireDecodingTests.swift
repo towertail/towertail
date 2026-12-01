@@ -50,6 +50,28 @@ final class LiveWireDecodingTests: XCTestCase {
         XCTAssertNil(d.health)
     }
 
+    func testDetailWithAgents() throws {
+        let d = try decode(LiveDetail.self, """
+        {"ts":"2026-10-17T12:00:00.000Z",
+         "agents":{"total":1,"active":1,"cpu_pct":50,"rss":10,"procs":2,
+           "idle":{"count":0,"cpu_pct":0,"rss":0},
+           "items":[{"pid":10,"start_ts":"2026-10-17T09:00:00.000Z","kind":"claude","cpu_pct":50,"rss":10,"procs":2}],
+           "over":[{"pid":10,"start_ts":"2026-10-17T09:00:00.000Z","limit":"sessionCpu","level":"warn","since":"2026-10-17T11:55:00Z"},
+                   {"pid":0,"limit":"totalCpu","level":"critical","since":"2026-10-17T11:56:00Z"}]},
+         "procs":{"root":false,"top_n":1,"total":1,"visible":1,
+           "items":[{"pid":11,"name":"node","cpu_pct":40,"rss":5,"agent_pid":10}]}}
+        """)
+        let agents = try XCTUnwrap(d.agents)
+        XCTAssertEqual(agents.items.first?.pid, 10)
+        XCTAssertEqual(agents.over?.count, 2)
+        let key = try XCTUnwrap(agents.items.first?.key)
+        XCTAssertEqual(agents.over(for: key)?.limit, "sessionCpu")
+        XCTAssertEqual(agents.over?.last?.pid, 0)
+        XCTAssertNil(agents.over?.last?.startTS)
+        XCTAssertEqual(d.procs?.items.first?.agentPid, 10)
+        XCTAssertEqual(DetailTab(rawValue: "agents"), .agents)
+    }
+
     func testDecodeDetailDiskIOKey() throws {
         let d = try decode(LiveDetail.self, """
         {"ts":"2026-10-17T12:00:00Z","disk_io":{"read_bps":1,"write_bps":2,"read_cum":3,"write_cum":4}}

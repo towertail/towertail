@@ -4,7 +4,7 @@ import Foundation
 
 /// The part of a sample that a `detail` frame carries.
 enum DetailTab: String, Codable, Sendable {
-    case processes, ports, disks, health
+    case processes, ports, disks, health, agents
 }
 
 /// Slow facts of a host. The server sends them in the first summary of a
@@ -66,9 +66,10 @@ struct LiveDetail: Decodable, Sendable {
     var disks: [DiskSample]? = nil
     var diskIO: DiskIOInfo? = nil
     var health: HealthInfo? = nil
+    var agents: AgentList? = nil
 
     enum CodingKeys: String, CodingKey {
-        case ts, procs, ports, disks, health
+        case ts, procs, ports, disks, health, agents
         case diskIO = "disk_io"
     }
 }

@@ -63,9 +63,11 @@ final class ServerStore {
         vm.procsHydrationStarted = true
         Task.detached(priority: .utility) { [weak vm, history] in
             let rows = history.loadRecentProcs(nodeID: id)
+            let agentRows = history.loadRecentAgents(nodeID: id)
             guard let vm else { return }
             await MainActor.run {
                 vm.hydrateProcs(from: rows)
+                vm.hydrateAgents(from: agentRows)
             }
         }
     }
@@ -78,6 +80,9 @@ final class ServerStore {
             history.appendProcs(
                 nodeID: id, t: sample.ts, root: ps.root, items: ps.items
             )
+        }
+        if let history, let agents = sample.agents {
+            history.appendAgents(nodeID: id, t: sample.ts, list: agents)
         }
         if let history, let disks = sample.disks, !disks.isEmpty {
             history.appendDiskCapacity(nodeID: id, t: sample.ts, mounts: disks)

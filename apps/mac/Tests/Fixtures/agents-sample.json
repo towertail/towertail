@@ -1,0 +1,86 @@
+{
+  "v": 1,
+  "ts": "2026-12-01T14:50:00.000Z",
+  "host": { "name": "dev-host", "os": "darwin", "arch": "arm64", "kernel": "24.6.0", "uptime_s": 86400, "sampler": "0.9.0+synthetic" },
+  "cpu": { "pct": 62.5, "load_1": 9.1, "load_5": 7.4, "load_15": 5.2, "cores": 10 },
+  "mem": { "used": 20000000000, "total": 34359738368 },
+  "swap": { "used": 0, "total": 0 },
+  "procs": {
+    "root": false,
+    "top_n": 3,
+    "total": 400,
+    "visible": 400,
+    "items": [
+      { "pid": 69924, "ppid": 69920, "name": "swiftpm-testing-helper", "cpu_pct": 481.0, "rss": 900000000, "start_ts": "2026-12-01T14:45:00.000Z", "agent_pid": 62092 },
+      { "pid": 62092, "ppid": 62090, "name": "claude", "cpu_pct": 1.0, "rss": 400000000, "start_ts": "2026-12-01T14:40:08.000Z", "agent_pid": 62092 },
+      { "pid": 1, "name": "launchd", "cpu_pct": 0.1, "rss": 10000000 }
+    ]
+  },
+  "agents": {
+    "total": 36,
+    "active": 5,
+    "cpu_pct": 500.5,
+    "rss": 2000000000,
+    "procs": 40,
+    "idle": {
+      "count": 31,
+      "cpu_pct": 2.5,
+      "rss": 1500000000,
+      "items": [
+        {
+          "pid": 40001, "start_ts": "2026-12-01T09:00:00.000Z", "kind": "claude", "headless": false,
+          "session": { "id": "00000000-0000-4000-8000-000000000001", "title": "Idle session one", "status": "idle" },
+          "driver": "orca", "cpu_pct": 0.4, "rss": 60000000
+        },
+        {
+          "pid": 40002, "start_ts": "2026-12-01T09:10:00.000Z", "kind": "codex", "headless": true, "parent_pid": 40001,
+          "session": { "id": "00000000-0000-4000-8000-000000000002" },
+          "cpu_pct": 0, "rss": 9000000
+        }
+      ]
+    },
+    "items": [
+      {
+        "pid": 62092, "start_ts": "2026-12-01T14:40:08.000Z", "kind": "claude", "headless": false,
+        "session": { "id": "00000000-0000-4000-8000-000000000010", "title": "Synthetic session alpha", "status": "busy", "version": "2.1.0", "model": "test-model-1" },
+        "drivers": [
+          { "kind": "orca", "pid": 62000, "start_ts": "2026-12-01T08:00:00.000Z", "primary": true, "ctx": { "workspace": "demo-workspace", "terminal": "term-1" } }
+        ],
+        "cwd": "/work/demo", "repo": "/work/demo",
+        "cpu_pct": 482.0, "rss": 1300000000, "procs": 12,
+        "top": { "pid": 69924, "name": "swiftpm-testing-helper", "cpu_pct": 481.0 }
+      },
+      {
+        "pid": 62300, "start_ts": "2026-12-01T14:41:00.000Z", "kind": "claude", "headless": true, "parent_pid": 62092,
+        "session": { "id": "00000000-0000-4000-8000-000000000011", "status": "busy" },
+        "cpu_pct": 2.0, "rss": 100000000, "procs": 2
+      },
+      {
+        "pid": 62500, "start_ts": "2026-12-01T10:00:00.000Z", "kind": "claude", "headless": false,
+        "session": { "id": "00000000-0000-4000-8000-000000000012", "title": "Synthetic session beta", "status": "idle" },
+        "drivers": [
+          { "kind": "orca", "pid": 62000, "primary": true, "ctx": { "workspace": "demo-workspace" } }
+        ],
+        "cpu_pct": 12.0, "rss": 200000000, "procs": 4
+      },
+      {
+        "pid": 71000, "start_ts": "2026-12-01T11:00:00.000Z", "kind": "claude", "headless": false,
+        "session": { "id": "00000000-0000-4000-8000-000000000013", "title": "Synthetic session gamma", "status": "busy" },
+        "drivers": [
+          { "kind": "ssh", "pid": 70990, "start_ts": "2026-12-01T10:59:00.000Z", "ctx": { "client_ip": "203.0.113.7", "user": "deploy" } },
+          { "kind": "tmux", "pid": 70995, "primary": true, "ctx": { "session": "work" } }
+        ],
+        "cpu_pct": 3.0, "rss": 100000000, "procs": 3
+      },
+      {
+        "pid": 72000, "start_ts": "2026-12-01T12:00:00.000Z", "kind": "codex", "headless": true,
+        "session": { "id": "00000000-0000-4000-8000-000000000014", "title": "Synthetic session delta" },
+        "drivers": [
+          { "kind": "trebi", "pid": 71990, "primary": true, "ctx": { "run": "r-1", "workspace": "demo" } }
+        ],
+        "cpu_pct": 1.5, "rss": 50000000, "procs": 1
+      }
+    ]
+  },
+  "errors": []
+}

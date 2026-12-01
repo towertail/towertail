@@ -16,6 +16,8 @@ final class HistoryStore: @unchecked Sendable {
     /// so a restart restores the full DISK-tab history, not just whatever
     /// has been ingested since launch.
     static let diskRetention: TimeInterval = 2 * 60 * 60
+    /// Same 2h window as `AgentSeries`.
+    static let agentRetention: TimeInterval = 2 * 60 * 60
 
     private let url: URL
     private let queue = DispatchQueue(label: "com.towertail.history", qos: .utility)
@@ -23,6 +25,8 @@ final class HistoryStore: @unchecked Sendable {
     private var insertStmt: OpaquePointer?
     private var insertProcsStmt: OpaquePointer?
     private var pruneProcsStmt: OpaquePointer?
+    private var insertAgentsStmt: OpaquePointer?
+    private var pruneAgentsStmt: OpaquePointer?
     private var insertDiskCapStmt: OpaquePointer?
     private var pruneDiskCapStmt: OpaquePointer?
     private var insertDiskIOStmt: OpaquePointer?
@@ -62,6 +66,8 @@ final class HistoryStore: @unchecked Sendable {
             if let insertStmt { sqlite3_finalize(insertStmt) }
             if let insertProcsStmt { sqlite3_finalize(insertProcsStmt) }
             if let pruneProcsStmt { sqlite3_finalize(pruneProcsStmt) }
+            if let insertAgentsStmt { sqlite3_finalize(insertAgentsStmt) }
+            if let pruneAgentsStmt { sqlite3_finalize(pruneAgentsStmt) }
             if let insertDiskCapStmt { sqlite3_finalize(insertDiskCapStmt) }
             if let pruneDiskCapStmt { sqlite3_finalize(pruneDiskCapStmt) }
             if let insertDiskIOStmt { sqlite3_finalize(insertDiskIOStmt) }
@@ -96,6 +102,12 @@ final class HistoryStore: @unchecked Sendable {
             items_json BLOB NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_proc_snapshots_node_ts ON proc_snapshots(node_id, ts);
+        CREATE TABLE IF NOT EXISTS agent_snapshots (
+            node_id TEXT NOT NULL,
+            ts REAL NOT NULL,
+            list_json BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_snapshots_node_ts ON agent_snapshots(node_id, ts);
         CREATE TABLE IF NOT EXISTS disk_capacity (
             node_id TEXT NOT NULL,
             ts REAL NOT NULL,
@@ -136,6 +148,13 @@ final class HistoryStore: @unchecked Sendable {
         // 4 prepare/finalize cycles per second of otherwise-idle work.
         let pruneProcsSQL = "DELETE FROM proc_snapshots WHERE node_id = ? AND ts < ?;"
         sqlite3_prepare_v2(db, pruneProcsSQL, -1, &pruneProcsStmt, nil)
+
+        sqlite3_prepare_v2(
+            db, "INSERT INTO agent_snapshots (node_id, ts, list_json) VALUES (?, ?, ?);", -1, &insertAgentsStmt, nil
+        )
+        sqlite3_prepare_v2(
+            db, "DELETE FROM agent_snapshots WHERE node_id = ? AND ts < ?;", -1, &pruneAgentsStmt, nil
+        )
 
         let insertDiskCapSQL = """
         INSERT INTO disk_capacity (node_id, ts, mount, frac)
@@ -377,6 +396,73 @@ final class HistoryStore: @unchecked Sendable {
                 root: r.root,
                 items: (try? Self.procDecoder.decode([ProcSample].self, from: r.data)) ?? []
             )
+        }
+    }
+
+    /// Persists one `agents` block as JSON. Prunes rows older than `agentRetention`.
+    func appendAgents(nodeID: UUID, t: Date, list: AgentList) {
+        let id = nodeID.uuidString
+        let ts = t.timeIntervalSince1970
+        queue.async { [weak self] in
+            guard let self, let stmt = self.insertAgentsStmt else { return }
+            guard let payload = try? Self.procEncoder.encode(list) else { return }
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+            _ = id.withCString { cstr in
+                sqlite3_bind_text(stmt, 1, cstr, -1, Self.sqliteTransient)
+            }
+            sqlite3_bind_double(stmt, 2, ts)
+            _ = payload.withUnsafeBytes { raw -> Int32 in
+                sqlite3_bind_blob(stmt, 3, raw.baseAddress, Int32(payload.count), Self.sqliteTransient)
+            }
+            sqlite3_step(stmt)
+
+            if let prune = self.pruneAgentsStmt {
+                sqlite3_reset(prune)
+                sqlite3_clear_bindings(prune)
+                _ = id.withCString { cstr in
+                    sqlite3_bind_text(prune, 1, cstr, -1, Self.sqliteTransient)
+                }
+                sqlite3_bind_double(prune, 2, ts - Self.agentRetention)
+                sqlite3_step(prune)
+            }
+        }
+    }
+
+    struct AgentHistoryRow: Sendable {
+        let t: Date
+        let list: AgentList
+    }
+
+    /// Loads the agent snapshots of the last `agentRetention`, oldest first.
+    /// The JSON decodes outside the queue.
+    func loadRecentAgents(nodeID: UUID) -> [AgentHistoryRow] {
+        let raw: [(ts: Double, data: Data)] = queue.sync {
+            guard let db else { return [] }
+            let sql = """
+            SELECT ts, list_json
+            FROM agent_snapshots
+            WHERE node_id = ? AND ts >= ?
+            ORDER BY ts ASC;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+            _ = nodeID.uuidString.withCString { cstr in
+                sqlite3_bind_text(stmt, 1, cstr, -1, Self.sqliteTransient)
+            }
+            sqlite3_bind_double(stmt, 2, Date().timeIntervalSince1970 - Self.agentRetention)
+            var out: [(ts: Double, data: Data)] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let bytes = sqlite3_column_blob(stmt, 1) else { continue }
+                out.append((sqlite3_column_double(stmt, 0), Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 1)))))
+            }
+            return out
+        }
+        return raw.compactMap { r in
+            (try? Self.procDecoder.decode(AgentList.self, from: r.data)).map {
+                AgentHistoryRow(t: Date(timeIntervalSince1970: r.ts), list: $0)
+            }
         }
     }
 

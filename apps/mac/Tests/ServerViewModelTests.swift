@@ -461,4 +461,39 @@ final class ServerViewModelTests: XCTestCase {
         vm.ingest(summary: LiveSummary(ts: Date(), cpu: 10, mem: 0.5, disk: 0.1, rx: 0, tx: 0, load: 1.5))
         XCTAssertEqual(vm.load.latest?.v, 1.5)
     }
+
+    // MARK: - Agents
+
+    func testIngestAppliesAgents() throws {
+        let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
+        XCTAssertFalse(vm.agentsAvailable)
+        let sample = try AgentFixtures.sample()
+        vm.ingest(sample)
+        XCTAssertTrue(vm.agentsAvailable)
+        XCTAssertEqual(vm.agents.latest?.t, sample.ts)
+        XCTAssertEqual(vm.agents.latest?.list, sample.agents)
+        vm.ingest(makeSample(cpuPct: 1, memFrac: 0.1, diskFrac: 0.1, t: sample.ts.addingTimeInterval(2)))
+        XCTAssertEqual(vm.agents.count, 1, "a sample without agents adds no snapshot")
+    }
+
+    func testApplyDetailAppliesAgents() throws {
+        let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
+        let d = try detail("\"agents\":{\"total\":0,\"active\":0,\"cpu_pct\":0,\"rss\":0,\"procs\":0,\"idle\":{\"count\":0,\"cpu_pct\":0,\"rss\":0},\"items\":[]}")
+        vm.apply(detail: d, tab: .agents)
+        XCTAssertTrue(vm.agentsAvailable)
+        XCTAssertEqual(vm.agents.count, 1)
+        XCTAssertEqual(vm.agents.latest?.list.items.count, 0)
+    }
+
+    func testHydrateAgentsFillsSeries() throws {
+        let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
+        let list = try XCTUnwrap(AgentFixtures.sample().agents)
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        vm.hydrateAgents(from: [
+            HistoryStore.AgentHistoryRow(t: t, list: list),
+            HistoryStore.AgentHistoryRow(t: t.addingTimeInterval(2), list: list),
+        ])
+        XCTAssertEqual(vm.agents.count, 2)
+        XCTAssertTrue(vm.agentsAvailable)
+    }
 }

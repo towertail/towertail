@@ -13,12 +13,13 @@ struct Sample: Decodable, Sendable {
     let procs: ProcList?
     let ports: PortList?
     let health: HealthInfo?
+    let agents: AgentList?
     let errors: [String]
 
     enum CodingKeys: String, CodingKey {
         case v, ts, host, cpu, mem, swap, disks
         case diskIO = "disk_io"
-        case net, procs, ports, health, errors
+        case net, procs, ports, health, agents, errors
     }
 
     init(
@@ -34,6 +35,7 @@ struct Sample: Decodable, Sendable {
         procs: ProcList? = nil,
         ports: PortList? = nil,
         health: HealthInfo? = nil,
+        agents: AgentList? = nil,
         errors: [String]
     ) {
         self.v = v
@@ -48,6 +50,7 @@ struct Sample: Decodable, Sendable {
         self.procs = procs
         self.ports = ports
         self.health = health
+        self.agents = agents
         self.errors = errors
     }
 }
@@ -295,6 +298,8 @@ struct ProcSample: Codable, Sendable, Identifiable {
     let writeBps: Int64?
     /// The process key that Cloud sends. Nil for local and SSH hosts.
     let key: String?
+    /// Pid of the AI agent that owns the row.
+    let agentPid: Int32?
 
     var id: Int32 { pid }
 
@@ -308,6 +313,7 @@ struct ProcSample: Codable, Sendable, Identifiable {
         case cwd, repo, parent
         case readBps = "read_bps"
         case writeBps = "write_bps"
+        case agentPid = "agent_pid"
     }
 
     init(
@@ -328,9 +334,11 @@ struct ProcSample: Codable, Sendable, Identifiable {
         parent: String? = nil,
         readBps: Int64? = nil,
         writeBps: Int64? = nil,
-        key: String? = nil
+        key: String? = nil,
+        agentPid: Int32? = nil
     ) {
         self.key = key
+        self.agentPid = agentPid
         self.pid = pid
         self.ppid = ppid
         self.name = name

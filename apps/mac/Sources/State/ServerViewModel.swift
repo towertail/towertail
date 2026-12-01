@@ -92,6 +92,9 @@ final class ServerViewModel: Identifiable {
     var samplerVersion: String = ""
 
     var procs: ProcSeries
+    var agents: AgentSeries
+    /// True when a sample or detail frame had an `agents` block.
+    var agentsAvailable: Bool = false
     /// True when at least one ingested sample included a procs payload —
     /// lets the UI show a clear "process collection disabled" state for
     /// samplers invoked with `--no-proc` rather than a flicker of empty.
@@ -212,6 +215,7 @@ final class ServerViewModel: Identifiable {
         self.disksPerMount = DiskSeries()
         self.diskIO = DiskIOSeries()
         self.procs = ProcSeries()
+        self.agents = AgentSeries()
         self.procCount = MetricSeries()
         self.healthScoreSeries = MetricSeries()
         self.load = MetricSeries()
@@ -299,6 +303,7 @@ final class ServerViewModel: Identifiable {
         }
 
         if let ps = s.procs { applyProcs(ps, at: s.ts) }
+        if let a = s.agents { applyAgents(a, at: s.ts) }
 
         health = HealthStatus(
             info: s.health, disks: s.disks, thresholds: thresholds, longProcs: longProcs, now: s.ts,
@@ -384,6 +389,7 @@ final class ServerViewModel: Identifiable {
     /// Takes the parts of one tab from a `detail` frame.
     func apply(detail d: LiveDetail, tab: DetailTab) {
         if let ps = d.procs { applyProcs(ps, at: d.ts) }
+        if let a = d.agents { applyAgents(a, at: d.ts) }
         if let pl = d.ports {
             ports = pl
             portsAvailable = true
@@ -444,6 +450,11 @@ final class ServerViewModel: Identifiable {
         }
         procsAvailable = true
         procsRoot = ps.root
+    }
+
+    private func applyAgents(_ list: AgentList, at t: Date) {
+        agents.append(AgentSeries.Snapshot(t: t, list: list))
+        agentsAvailable = true
     }
 
     private func rebuildHealth(now: Date) {
@@ -529,6 +540,12 @@ final class ServerViewModel: Identifiable {
             procsAvailable = true
             procsRoot = last.root
         }
+    }
+
+    /// Replays persisted agent snapshots (oldest first) from the prior session.
+    func hydrateAgents(from rows: [HistoryStore.AgentHistoryRow]) {
+        agents.replace(with: rows.map { AgentSeries.Snapshot(t: $0.t, list: $0.list) })
+        if !rows.isEmpty { agentsAvailable = true }
     }
 
     /// Replay persisted history from a prior session. Called on VM creation;

@@ -192,6 +192,54 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertEqual(sample.health?.memPressurePct, 58)
     }
 
+    func testDecodesAgentsBlock() throws {
+        let sample = try AgentFixtures.sample()
+        let agents = try XCTUnwrap(sample.agents)
+        XCTAssertEqual(agents.total, 36)
+        XCTAssertEqual(agents.active, 5)
+        XCTAssertEqual(agents.items.count, 5)
+        let first = agents.items[0]
+        XCTAssertEqual(first.pid, 62092)
+        XCTAssertEqual(first.startTS, SampleCodec.parseRFC3339UTC("2026-12-01T14:40:08.000Z"))
+        XCTAssertEqual(first.session?.title, "Synthetic session alpha")
+        XCTAssertEqual(first.session?.model, "test-model-1")
+        XCTAssertEqual(first.primaryDriver?.kind, "orca")
+        XCTAssertEqual(first.primaryDriver?.label, "demo-workspace")
+        XCTAssertEqual(first.top?.pid, 69924)
+        XCTAssertFalse(first.isSubAgent)
+        XCTAssertTrue(agents.items[1].isSubAgent)
+        XCTAssertNil(agents.items[1].session?.title)
+        XCTAssertEqual(agents.items[1].displayTitle, "claude 62300")
+        XCTAssertEqual(agents.items[3].primaryDriver?.kind, "tmux")
+        XCTAssertEqual(agents.items[3].drivers?.first?.label, "deploy from 203.0.113.7")
+        XCTAssertNil(agents.over)
+        XCTAssertEqual(agents.idle.count, 31)
+        XCTAssertEqual(agents.idle.items?.count, 2)
+        XCTAssertEqual(agents.idle.items?[0].driver, "orca")
+        XCTAssertEqual(agents.idle.items?[1].parentPid, 40001)
+        XCTAssertEqual(sample.procs?.items.first { $0.pid == 69924 }?.agentPid, 62092)
+        XCTAssertNil(sample.procs?.items.first { $0.pid == 1 }?.agentPid)
+    }
+
+    func testSampleWithoutAgentsDecodes() throws {
+        let json = """
+        {"v":1,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"linux","arch":"arm64","kernel":"6.6","uptime_s":1,"sampler":"x"},"cpu":{"pct":10,"load_1":0,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"procs":{"root":false,"top_n":1,"total":1,"visible":1,"items":[{"pid":5,"name":"a","cpu_pct":1,"rss":2}]},"errors":[]}
+        """.data(using: .utf8)!
+        let sample = try SampleCodec.decode(json)
+        XCTAssertNil(sample.agents)
+        XCTAssertNil(sample.procs?.items.first?.agentPid)
+    }
+
+    func testAgentNamesAndFields() {
+        XCTAssertEqual(AgentNames.agent("gemini"), "Gemini CLI")
+        XCTAssertEqual(AgentNames.agent("aider"), "Aider")
+        XCTAssertEqual(AgentNames.driver("github_actions"), "GitHub Actions")
+        XCTAssertEqual(AgentNames.driver("unknownkind"), "Unknownkind")
+        let d = AgentDriver(kind: "ssh", ctx: ["user": "u", "client_ip": "10.0.0.1"])
+        XCTAssertEqual(d.fields.map(\.0), ["Client IP", "User"])
+        XCTAssertEqual(AgentDriver(kind: "tmux").label, "")
+    }
+
     func testRejectsNewerSchemaVersion() {
         let json = """
         {"v":2,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"linux","arch":"arm64","kernel":"6","uptime_s":1,"sampler":"x"},"cpu":{"pct":0,"load_1":0,"load_5":0,"load_15":0,"cores":1},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"errors":[]}
