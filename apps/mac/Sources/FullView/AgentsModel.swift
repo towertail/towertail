@@ -11,12 +11,27 @@ final class AgentsModel {
     private(set) var selected: AgentRowID?
     /// Short text for the toast. It clears after 2 s.
     private(set) var notice: String?
+    /// The host client. Nil when the app cannot read the detail or stop on this host.
+    private(set) var client: (any AgentHostClient)?
+    /// The detail of the followed session. Its rows replace the process rows of the session.
+    private(set) var details: [AgentKey: AgentDetail] = [:]
+    private(set) var detailErrors: [AgentKey: String] = [:]
+    /// The row with the open stop confirm.
+    var confirmStop: AgentRowID?
+    private(set) var stopping = false
+    private(set) var stopResult: AgentStopReport?
 
     @ObservationIgnored private var knownDrivers: Set<AgentRowID> = []
     @ObservationIgnored private var seeded = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var hostID: UUID?
+    @ObservationIgnored private var loadedAt: [AgentKey: Date] = [:]
+
+    /// Seconds between two reads of the detail of the followed session.
+    static let detailRefresh: TimeInterval = 15
 
     /// The tree of the sample nearest to `at`, or of the newest sample. The filter is not applied.
+    /// Past samples have no detail: it is the state of now.
     func tree(vm: ServerViewModel, at: Date?) -> AgentTree {
         let snap = at.flatMap { vm.agents.nearest(to: $0) } ?? vm.agents.latest
         let procs = (at.flatMap { vm.procs.nearest(to: $0) } ?? vm.procs.latest)?.items ?? []
@@ -26,7 +41,7 @@ final class AgentsModel {
         let host = (at.flatMap { vm.cpu.nearest(to: $0) } ?? vm.cpu.latest).map { $0.v * 100 }
         return AgentTree(
             list: list, procs: procs, grouping: grouping, offenders: Self.offenders(in: list),
-            hostCPUPct: host, cores: vm.cpuCores
+            hostCPUPct: host, cores: vm.cpuCores, details: at == nil ? details : [:]
         )
     }
 
@@ -72,6 +87,8 @@ final class AgentsModel {
     /// `reveal` opens all ancestors (path links, "Heaviest" link).
     func select(_ id: AgentRowID?, reveal: Bool = false, in tree: AgentTree? = nil) {
         selected = id
+        if confirmStop != id { confirmStop = nil }
+        if stopResult?.id != id { stopResult = nil }
         guard reveal, let id, let tree else { return }
         for n in tree.path(to: id).dropLast() { expanded.insert(n.id) }
     }
@@ -117,6 +134,89 @@ final class AgentsModel {
         toggle(id)
     }
 
+    // MARK: Host client and detail
+
+    /// Sets the client of a host. A new host drops the detail and the confirm.
+    func attach(_ client: (any AgentHostClient)?, host: UUID) {
+        hostID = host
+        self.client = client
+        details = [:]
+        detailErrors = [:]
+        loadedAt = [:]
+        confirmStop = nil
+        stopResult = nil
+    }
+
+    /// Makes the client the first time, and again after a host swap.
+    func ensureClient(host: UUID, make: () -> (any AgentHostClient)?) {
+        guard hostID != host else { return }
+        attach(make(), host: host)
+    }
+
+    /// The session that owns the row: its detail feeds the process rows.
+    func detailKey(of id: AgentRowID?, in tree: AgentTree) -> AgentKey? {
+        guard let id, let s = tree.session(of: id) else { return nil }
+        return s.item?.key ?? s.idleItem?.key
+    }
+
+    /// Reads the detail of the session, and again every 15 s until the task ends.
+    /// The view runs it as a task for the selected session, so a new selection ends the old read.
+    func follow(_ key: AgentKey) async {
+        guard let client else { return }
+        details = details.filter { $0.key == key }
+        detailErrors = [:]
+        while !Task.isCancelled {
+            let wait = loadedAt[key].map { Self.detailRefresh - Date().timeIntervalSince($0) } ?? 0
+            if wait > 0 {
+                try? await Task.sleep(for: .seconds(wait))
+                continue
+            }
+            do {
+                let d = try await client.detail(of: key)
+                guard !Task.isCancelled else { return }
+                details[key] = d
+                detailErrors[key] = nil
+                loadedAt[key] = Date()
+            } catch {
+                guard !Task.isCancelled else { return }
+                details[key] = nil
+                detailErrors[key] = SamplerInvokeError.shortDescription(for: error)
+                return
+            }
+        }
+    }
+
+    // MARK: Stop
+
+    var canStop: Bool { client != nil }
+
+    /// The process or session of the row. Nil for a row with no start time: the stop needs the start check.
+    func stopTarget(_ id: AgentRowID, in tree: AgentTree) -> TreeStopTarget? {
+        guard let n = tree.node(id), n.kind == .session || n.kind == .process,
+              let pid = n.pid, let start = n.started else { return nil }
+        return TreeStopTarget(pid: pid, start: start, name: n.title, count: 1 + n.descendantCount)
+    }
+
+    func stopPreview(_ target: TreeStopTarget) -> String { client?.stopPreview(target) ?? "" }
+
+    /// Stops the row and all rows under it. A good stop selects the parent row.
+    func stop(_ id: AgentRowID, in tree: AgentTree) async {
+        guard let client, !stopping, let target = stopTarget(id, in: tree) else { return }
+        stopping = true
+        let outcome = await ProcessKiller.stopTree(target, client: client)
+        stopping = false
+        confirmStop = nil
+        let report = AgentStopReport(id: id, name: target.name, outcome: outcome)
+        if case .failure = outcome {
+            stopResult = report
+            return
+        }
+        if let key = detailKey(of: id, in: tree) { details[key] = nil }
+        select(tree.parent(of: id))
+        stopResult = report
+        show(report.text)
+    }
+
     // MARK: Copy
 
     func copyTrace(_ id: AgentRowID, in tree: AgentTree) {
@@ -138,4 +238,22 @@ final class AgentsModel {
             self?.notice = nil
         }
     }
+}
+
+/// The result of a stop, for the panel and the toast.
+struct AgentStopReport: Equatable {
+    let id: AgentRowID
+    let name: String
+    let outcome: TreeStopOutcome
+
+    var text: String {
+        switch outcome {
+        case .stopped(0): return "\(name) had already ended."
+        case .stopped(let n): return "Stopped \(Self.processes(n))."
+        case .sent(let n): return "Stop sent to \(Self.processes(n))."
+        case .failure(let message): return message
+        }
+    }
+
+    static func processes(_ n: Int) -> String { "\(n) \(n == 1 ? "process" : "processes")" }
 }

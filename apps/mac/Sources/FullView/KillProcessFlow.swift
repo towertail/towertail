@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum KillResult: Equatable {
+enum KillAlert: Equatable {
     case success(pid: Int32, name: String)
     case failure(message: String)
 }
@@ -36,6 +36,13 @@ enum ProcessKiller {
         }
     }
 
+    /// Stops the process and all its children through the sampler. The start time guards against a reused pid.
+    @MainActor
+    static func stopTree(_ target: TreeStopTarget, client: any AgentHostClient) async -> TreeStopOutcome {
+        Logger.shared.info("stop tree \(target.name) pid \(target.pid), \(target.count) processes", category: "kill")
+        return await client.stop(target)
+    }
+
     /// Shell preview. It shows the exact command, with the remote prefix.
     static func preview(pid: Int32, node: Node?) -> String {
         guard let node else { return "kill -9 \(pid)" }
@@ -67,6 +74,15 @@ enum ProcessKiller {
     }
 }
 
+/// The process that the tree stop asks about. `count` includes the root.
+struct TreeStopTarget: Equatable, Sendable {
+    let pid: Int32
+    let start: Date
+    let name: String
+    let count: Int
+    let grace: TimeInterval = 5
+}
+
 /// The process that the kill flow asks about.
 struct KillTarget: Equatable, Sendable {
     let pid: Int32
@@ -78,7 +94,7 @@ private struct ProcessKillFlow: ViewModifier {
     let node: Node?
     @Binding var target: KillTarget?
     /// The alert needs an OK, so the user sees stderr.
-    @State private var result: KillResult?
+    @State private var result: KillAlert?
     @State private var inFlight = false
 
     func body(content: Content) -> some View {

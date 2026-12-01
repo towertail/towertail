@@ -16,6 +16,8 @@ protocol SamplerSession: Sendable {
 struct RemoteCommandFailed: LocalizedError, Sendable {
     let exitCode: Int
     let stderr: String
+    /// What the command wrote before it failed. The sampler prints its error line there.
+    var stdout = Data()
 
     var errorDescription: String? {
         stderr.isEmpty ? "The command exited with code \(exitCode)." : stderr
@@ -44,7 +46,14 @@ struct SSHSamplerInvoker: SamplerInvoker {
         timeout: TimeInterval = SSHSamplerInvoker.timeout
     ) {
         self.timeout = timeout
-        self.connect = { node in
+        self.connect = Self.citadelConnect(hostKeyPrompt: hostKeyPrompt, onTrust: onTrust)
+    }
+
+    /// The real connect: one Citadel session for each call.
+    static func citadelConnect(
+        hostKeyPrompt: HostKeyPrompt?, onTrust: (@Sendable (UUID, String) -> Void)?
+    ) -> Connect {
+        { node in
             let nodeId = node.id
             let client = try await SSHConnectionFactory.connect(
                 node: node,
@@ -133,7 +142,7 @@ struct SSHSamplerInvoker: SamplerInvoker {
     }
 
     /// Errors of the command; connect errors pass through unchanged.
-    private static func map(_ error: Error) -> Error {
+    static func map(_ error: Error) -> Error {
         switch error {
         case is SamplerInvokeError: return error
         case let e as DecodingError: return SamplerInvokeError.decodeFailed(underlying: e)
@@ -146,7 +155,7 @@ struct SSHSamplerInvoker: SamplerInvoker {
 
 /// Holds the session between the work task and the deadline. Whoever
 /// takes it closes it, so the client closes exactly one time.
-private actor SessionSlot {
+actor SessionSlot {
     private var session: (any SamplerSession)?
     private(set) var isExpired = false
 
@@ -169,7 +178,7 @@ private actor SessionSlot {
 }
 
 /// Resumes a continuation one time; later results are dropped.
-private final class OneShot<T: Sendable>: @unchecked Sendable {
+final class OneShot<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var cont: CheckedContinuation<T, Error>?
     private var pending: Result<T, Error>?
@@ -215,7 +224,7 @@ struct CitadelSession: SamplerSession {
             }
         } catch let failed as SSHClient.CommandFailed {
             let text = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw RemoteCommandFailed(exitCode: failed.exitCode, stderr: text)
+            throw RemoteCommandFailed(exitCode: failed.exitCode, stderr: text, stdout: out)
         }
         return out
     }

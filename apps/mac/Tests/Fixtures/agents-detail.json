@@ -1,0 +1,15 @@
+{"v":1,"ts":"2026-12-01T14:46:00.000Z","pid":62092,"start_ts":"2026-12-01T14:40:08.000Z",
+ "agent":{"pid":62092,"start_ts":"2026-12-01T14:40:08.000Z","kind":"claude","headless":false,
+  "session":{"id":"00000000-0000-4000-8000-000000000010","title":"Synthetic session alpha","status":"busy","version":"2.1.0","model":"test-model-1"},
+  "drivers":[{"kind":"orca","pid":62000,"start_ts":"2026-12-01T08:00:00.000Z","primary":true,"ctx":{"workspace":"demo-workspace","terminal":"term-1"}}],
+  "cwd":"/work/demo","repo":"/work/demo","cpu_pct":482.0,"rss":1300000000,"procs":4,
+  "top":{"pid":69924,"name":"swiftpm-testing-helper","cpu_pct":481.0}},
+ "chain":[
+  {"pid":1,"ppid":0,"name":"launchd","cpu_pct":0,"rss":10000000},
+  {"pid":62000,"ppid":1,"name":"Orca","cpu_pct":0,"rss":300000000,"start_ts":"2026-12-01T08:00:00.000Z"},
+  {"pid":62090,"ppid":62000,"name":"zsh","cpu_pct":0,"rss":5000000,"start_ts":"2026-12-01T14:40:07.000Z"}],
+ "tree":[
+  {"pid":62092,"ppid":62090,"name":"claude","cpu_pct":1.0,"rss":400000000,"start_ts":"2026-12-01T14:40:08.000Z","agent_pid":62092},
+  {"pid":62098,"ppid":62092,"name":"bash","cmd":"/bin/bash -c swift test","cpu_pct":0.1,"rss":4000000,"start_ts":"2026-12-01T14:44:50.000Z","agent_pid":62092},
+  {"pid":69920,"ppid":62098,"name":"swift-test","cmd":"swift test","cpu_pct":0.2,"rss":90000000,"start_ts":"2026-12-01T14:44:55.000Z","agent_pid":62092},
+  {"pid":69924,"ppid":69920,"name":"swiftpm-testing-helper","cpu_pct":481.0,"rss":900000000,"start_ts":"2026-12-01T14:45:00.000Z","agent_pid":62092}]}

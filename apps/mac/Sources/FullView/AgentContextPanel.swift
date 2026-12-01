@@ -4,6 +4,9 @@ import SwiftUI
 struct AgentContextPanel: View {
     let tree: AgentTree
     @Bindable var model: AgentsModel
+    var hostOS = ""
+    /// False for a past sample: it has no detail and no stop.
+    var live = true
 
     var body: some View {
         ScrollView {
@@ -81,6 +84,7 @@ struct AgentContextPanel: View {
             }
             block("Usage · with all children") {
                 dl(usageFields(n, heaviest: n.heaviest))
+                detailNote(for: n)
             }
             block("Agent") {
                 dl(agentFields(n, info: info, parent: parent))
@@ -91,8 +95,7 @@ struct AgentContextPanel: View {
                 block("Driver") { dl([Field("Kind", AgentNames.driver(d))]) }
             }
             block("Path") { crumbs(n) }
-            Button("Copy trace") { model.copyTrace(n.id, in: tree) }
-                .buttonStyle(PanelButton())
+            actions(n)
         }
     }
 
@@ -149,8 +152,7 @@ struct AgentContextPanel: View {
             }
             block("Usage") { dl(usage) }
             block("Path") { crumbs(n) }
-            Button("Copy trace") { model.copyTrace(n.id, in: tree) }
-                .buttonStyle(PanelButton())
+            actions(n)
         }
     }
 
@@ -163,6 +165,80 @@ struct AgentContextPanel: View {
                 dl([Field("CPU", AgentText.cpu(n.cpu)), Field("Memory", AgentText.memory(n.rss))])
             }
         }
+    }
+
+    // MARK: Stop
+
+    @ViewBuilder
+    private func detailNote(for n: AgentNode) -> some View {
+        if let key = n.item?.key ?? n.idleItem?.key {
+            if let error = model.detailErrors[key] {
+                Text("The full process tree is not available: \(error)")
+                    .font(.system(size: 11.5)).foregroundStyle(WB.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if live, model.canStop, model.details[key] == nil {
+                Text("Reading the full process tree…").font(.system(size: 11.5)).foregroundStyle(WB.muted)
+            }
+        }
+    }
+
+    /// The stop button with its inline confirm, and "Copy trace".
+    @ViewBuilder
+    private func actions(_ n: AgentNode) -> some View {
+        let target = model.stopTarget(n.id, in: tree)
+        VStack(alignment: .leading, spacing: 8) {
+            if live, model.canStop, let target, model.confirmStop == n.id {
+                confirm(n, target)
+            } else {
+                HStack(spacing: 8) {
+                    if live, model.canStop {
+                        Button(stopLabel(n, target)) { model.confirmStop = n.id }
+                            .buttonStyle(PanelButton(danger: true))
+                            .disabled(target == nil || model.stopping)
+                    }
+                    Button("Copy trace") { model.copyTrace(n.id, in: tree) }
+                        .buttonStyle(PanelButton())
+                }
+            }
+            if let r = model.stopResult, r.id == n.id, case .failure = r.outcome {
+                Text(r.text)
+                    .font(.system(size: 12)).foregroundStyle(ThresholdTint.critical.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func stopLabel(_ n: AgentNode, _ target: TreeStopTarget?) -> String {
+        let kids = max(0, (target?.count ?? 1) - 1)
+        let base = n.kind == .session ? "Stop session" : "Stop \(n.title)"
+        return base + (kids > 0 ? " and \(kids) \(kids == 1 ? "child" : "children")" : "")
+    }
+
+    private func confirm(_ n: AgentNode, _ target: TreeStopTarget) -> some View {
+        let what = AgentStopReport.processes(target.count)
+        let grace = Int(target.grace)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(hostOS == "windows"
+                 ? "Stop \(what) with taskkill /T. Force them after \(grace) s."
+                 : "Send SIGTERM to \(what), deepest first. SIGKILL after \(grace) s.")
+                .font(.system(size: 12)).foregroundStyle(WB.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(model.stopPreview(target))
+                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(WB.faint)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Stop \(what)") { Task { await model.stop(n.id, in: tree) } }
+                    .buttonStyle(PanelButton(danger: true, solid: true))
+                    .disabled(model.stopping)
+                Button("Cancel") { model.confirmStop = nil }
+                    .buttonStyle(PanelButton())
+                    .disabled(model.stopping)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(WB.border, lineWidth: 1))
     }
 
     // MARK: Parts
@@ -335,11 +411,22 @@ private struct FlowLayout: Layout {
 }
 
 private struct PanelButton: ButtonStyle {
+    var danger = false
+    /// A filled red button, for the final stop.
+    var solid = false
+    @Environment(\.isEnabled) private var enabled
+
     func makeBody(configuration: Configuration) -> some View {
+        let red = ThresholdTint.critical.color
         configuration.label
             .font(.system(size: 12))
+            .foregroundStyle(solid ? Color.white : (danger ? red : Color.primary))
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(configuration.isPressed ? WB.hover : WB.surface, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(WB.border, lineWidth: 1))
+            .background(
+                solid ? red.opacity(configuration.isPressed ? 0.8 : 1) : (configuration.isPressed ? WB.hover : WB.surface),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(danger ? red : WB.border, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.5)
     }
 }

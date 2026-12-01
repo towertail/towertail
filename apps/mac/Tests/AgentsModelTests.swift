@@ -104,4 +104,96 @@ final class AgentsModelTests: XCTestCase {
         let shown = m.shown(tree)
         XCTAssertEqual(m.rows(in: shown).map(\.node.title), ["tmux", "Synthetic session gamma"])
     }
+
+    // MARK: Detail and stop
+
+    private let host = UUID()
+
+    func testFollowLoadsDetailIntoProcessRows() async throws {
+        let client = FakeAgentHostClient()
+        client.detailResult = .success(try AgentFixtures.detail())
+        let m = model()
+        m.attach(client, host: host)
+        let task = Task { await m.follow(alpha) }
+        for _ in 0..<100 where m.details[alpha] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        XCTAssertNotNil(m.details[alpha])
+        let s = try AgentFixtures.sample()
+        let withDetail = AgentTree(
+            list: try XCTUnwrap(s.agents), procs: try XCTUnwrap(s.procs).items, grouping: .driver, details: m.details
+        )
+        let start = try XCTUnwrap(m.details[alpha]?.tree.first { $0.pid == 62098 }?.startTS)
+        XCTAssertNotNil(withDetail.node(.process(pid: 62098, start: start)))
+    }
+
+    func testFollowFailureKeepsErrorAndNoDetail() async throws {
+        let client = FakeAgentHostClient()
+        client.detailResult = .failure(AgentClientError.failed("process is gone"))
+        let m = model()
+        m.attach(client, host: host)
+        await m.follow(alpha)
+        XCTAssertNil(m.details[alpha])
+        XCTAssertEqual(m.detailErrors[alpha], "process is gone")
+    }
+
+    func testStopSelectsParentAndSetsResult() async throws {
+        let client = FakeAgentHostClient()
+        client.stopResult = .stopped(3)
+        let m = model()
+        m.attach(client, host: host)
+        let id = AgentRowID.session(alpha)
+        m.select(id)
+        m.confirmStop = id
+        await m.stop(id, in: tree)
+        XCTAssertEqual(client.stops.map(\.pid), [alpha.pid])
+        XCTAssertEqual(client.stops.first?.start, alpha.start)
+        XCTAssertEqual(m.selected, tree.parent(of: id))
+        XCTAssertEqual(m.stopResult?.outcome, .stopped(3))
+        XCTAssertEqual(m.stopResult?.text, "Stopped 3 processes.")
+        XCTAssertNil(m.confirmStop)
+        XCTAssertEqual(m.notice, "Stopped 3 processes.")
+    }
+
+    func testStopFailureKeepsSelection() async {
+        let client = FakeAgentHostClient()
+        client.stopResult = .failure("process was reused")
+        let m = model()
+        m.attach(client, host: host)
+        let id = AgentRowID.session(alpha)
+        m.select(id)
+        await m.stop(id, in: tree)
+        XCTAssertEqual(m.selected, id)
+        XCTAssertEqual(m.stopResult?.text, "process was reused")
+    }
+
+    func testStopNeedsStartTimeAndClient() async throws {
+        let m = model()
+        XCTAssertFalse(m.canStop)
+        await m.stop(.session(alpha), in: tree)
+        XCTAssertNil(m.stopResult)
+        let driver = tree.roots[0].id
+        XCTAssertNil(m.stopTarget(driver, in: tree))
+        XCTAssertEqual(m.stopTarget(.session(alpha), in: tree)?.count, 1 + tree.node(.session(alpha))!.descendantCount)
+    }
+
+    func testSelectingOtherRowClosesConfirm() {
+        let m = model()
+        m.select(.session(alpha))
+        m.confirmStop = .session(alpha)
+        m.select(.idle)
+        XCTAssertNil(m.confirmStop)
+    }
+
+    func testNewHostDropsClientState() {
+        let m = model()
+        m.attach(FakeAgentHostClient(), host: host)
+        m.confirmStop = .idle
+        var made = 0
+        m.ensureClient(host: host) { made += 1; return nil }
+        XCTAssertEqual(made, 0)
+        m.ensureClient(host: UUID()) { made += 1; return nil }
+        XCTAssertEqual(made, 1)
+        XCTAssertFalse(m.canStop)
+        XCTAssertNil(m.confirmStop)
+    }
 }

@@ -4,6 +4,8 @@ import SwiftUI
 struct AgentsTab: View {
     let vm: ServerViewModel
     @Bindable var model: FullViewModel
+    let node: Node?
+    let cloud: (any CloudHistoryLoader)?
 
     private var agents: AgentsModel { model.agents }
 
@@ -26,6 +28,16 @@ struct AgentsTab: View {
         .padding(.horizontal, 14).padding(.bottom, 12)
         .overlay(alignment: .bottom) { toast }
         .task(id: tree.roots.map(\.id)) { agents.sync(with: tree) }
+        .task(id: FollowKey(host: vm.id, session: at == nil ? agents.detailKey(of: agents.selected, in: tree) : nil)) {
+            agents.ensureClient(host: vm.id) { makeAgentHostClient(for: node, cloud: cloud) }
+            if let key = agents.detailKey(of: agents.selected, in: tree), at == nil { await agents.follow(key) }
+        }
+    }
+
+    /// Restarts the detail read on a new host or session.
+    private struct FollowKey: Hashable {
+        let host: UUID
+        let session: AgentKey?
     }
 
     private func message(_ text: String) -> some View {
@@ -49,7 +61,7 @@ struct AgentsTab: View {
                     onKey: { key in handle(key, shown) }
                 )
                 Divider().overlay(WB.border)
-                AgentContextPanel(tree: tree, model: agents).frame(width: 340)
+                AgentContextPanel(tree: tree, model: agents, hostOS: vm.hostOS, live: at == nil).frame(width: 340)
             }
         }
         .background(WB.bg, in: RoundedRectangle(cornerRadius: 12))

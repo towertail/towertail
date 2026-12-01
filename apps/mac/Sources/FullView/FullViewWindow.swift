@@ -306,7 +306,7 @@ struct FullViewWindow: View {
         case .processes:
             ProcessesTab(vm: vm, model: model, frame: frame, node: node, onIgnore: ignoreProc, loader: isCloud ? loader : nil)
         case .agents:
-            AgentsTab(vm: vm, model: model)
+            AgentsTab(vm: vm, model: model, node: node, cloud: isCloud ? loader : nil)
         case .health:
             HealthTab(vm: vm, model: model, frame: frame, score: vm.healthScore, node: node, onIgnore: ignoreProc)
         case .disks:

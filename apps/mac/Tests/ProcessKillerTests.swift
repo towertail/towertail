@@ -33,4 +33,15 @@ final class ProcessKillerTests: XCTestCase {
         let outcome = await ProcessKiller.kill(pid: 99999, node: .localMac())
         XCTAssertTrue(failure(outcome)?.hasPrefix("kill exited 1") == true)
     }
+
+    @MainActor
+    func testStopTreeCallsClient() async {
+        let client = FakeAgentHostClient()
+        client.stopResult = .stopped(3)
+        let target = TreeStopTarget(pid: 62092, start: Date(timeIntervalSince1970: 1_800_000_000), name: "claude", count: 4)
+        let outcome = await ProcessKiller.stopTree(target, client: client)
+        XCTAssertEqual(outcome, .stopped(3))
+        XCTAssertEqual(client.stops, [target])
+        XCTAssertEqual(target.grace, 5)
+    }
 }

@@ -84,6 +84,17 @@ final class FullViewModelTests: XCTestCase {
         XCTAssertTrue(m.isLive)
     }
 
+    func testEscapeClearsStopConfirmFirst() {
+        let m = model()
+        m.pin(at: t0)
+        m.openProcess = ProcessRef(key: "k", pid: 1, name: "n", cmd: "")
+        m.agents.confirmStop = .idle
+        XCTAssertTrue(m.handleEscape())
+        XCTAssertNil(m.agents.confirmStop)
+        XCTAssertNotNil(m.openProcess)
+        XCTAssertFalse(m.isLive)
+    }
+
     func testCompareOpensProcessesTab() {
         let m = model()
         let ref = ProcessRef(key: "k", pid: 1, name: "n", cmd: "")
