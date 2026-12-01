@@ -20,10 +20,10 @@ const agentStart = "2026-05-01T09:00:00Z"
 
 type agentEnv struct {
 	*testEnv
-	node, hidden, old    uuid.UUID
-	viewer, member       string
-	sampler, samplerHide string
-	details              *agents.DetailManager
+	node, hidden, old     uuid.UUID
+	viewer, member, admin string
+	sampler, samplerHide  string
+	details               *agents.DetailManager
 }
 
 func newAgentEnv(t *testing.T) *agentEnv {
@@ -34,11 +34,11 @@ func newAgentEnv(t *testing.T) *agentEnv {
 	reg.Observe(e.hidden, "1.8.0+abc", nil)
 	reg.Observe(e.old, "1.7.0+abc", nil)
 	e.details = agents.NewDetailManager(e.st, nil, nil, nil, nil)
-	viewer, member := uuid.New(), uuid.New()
+	viewer, member, admin := uuid.New(), uuid.New(), uuid.New()
 	e.serve(Deps{
 		Agents:  reg,
 		Details: e.details,
-		Roles:   mapRoles{viewer: store.RoleViewer, member: store.RoleMember},
+		Roles:   mapRoles{viewer: store.RoleViewer, member: store.RoleMember, admin: store.RoleAdmin},
 	})
 	for _, n := range []store.Node{
 		{ID: e.node, DisplayName: "a", Kind: "ssh"},
@@ -56,7 +56,7 @@ func newAgentEnv(t *testing.T) *agentEnv {
 		}
 		return raw
 	}
-	e.viewer, e.member = user(viewer), user(member)
+	e.viewer, e.member, e.admin = user(viewer), user(member), user(admin)
 	e.sampler = e.issue(store.ZeroOrg, store.TokenKindSampler, &e.node)
 	e.samplerHide = e.issue(store.ZeroOrg, store.TokenKindSampler, &e.hidden)
 	return e

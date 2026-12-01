@@ -100,7 +100,7 @@ Base path `/v1`. Authed unless otherwise marked.
 | GET | `/v1/nodes/{id}/rules` | — | `NodeRules` | viewer |
 | PUT | `/v1/nodes/{id}/rules` | `HostRules` | `Node` | admin |
 | DELETE | `/v1/nodes/{id}` | — | 204 | admin |
-| POST | `/v1/nodes/{id}/kill-process?pid=…` | — | 202 | admin |
+| POST | `/v1/nodes/{id}/kill-process?pid=…&start_ts=…&tree=1&grace_s=5` | — | 202. `start_ts` is an RFC 3339 time or Unix seconds. `tree` (`1` or `true`) stops the children too. `tree` needs `start_ts`, else 400 `start_ts_required`. `grace_s` is the wait between SIGTERM and SIGKILL: 1 to 60, default 5, else 400. A `tree` stop to a sampler below 1.8.0 gives 409 `sampler_too_old` (an old sampler would send SIGKILL to the root at once). The sampler does the subtree walk, the start time check, SIGTERM and SIGKILL. The server gets no result here: the UI says "sent". | admin |
 | GET | `/v1/nodes/{id}/history?metric=cpu&from=…&to=…&step=1m` | — | `NodeHistoryResponse` | viewer |
 | GET | `/v1/nodes/{id}/history?metrics=cpu,mem&from=…&to=…&step=1m` | — | `NodeHistoryMultiResponse`. `metrics` is a list of 16 names at most. It replaces `metric`. | viewer |
 | GET | `/v1/history?nodes=<ids>&metrics=<names>&from=…&to=…&step=1m` | — | `FleetHistoryResponse`. `nodes` is a list of 200 IDs at most. `metrics` is a list of 8 names at most (the node route takes 16). The default range is 30 min. A range longer than 24 h gives 400. | viewer |
