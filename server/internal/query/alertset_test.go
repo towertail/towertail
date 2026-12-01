@@ -440,3 +440,21 @@ func TestAlertDetailTimeline(t *testing.T) {
 		t.Fatalf("unknown alert: %v", err)
 	}
 }
+
+func TestKindOfAgent(t *testing.T) {
+	for _, a := range []wire.Alert{
+		{Kind: "agent_session", Metric: "agent_session/812/1799000000/sessionCpu"},
+		{Kind: "agent_session", Metric: "agent_total"},
+	} {
+		if got := kindOf(a); got != "agent" {
+			t.Errorf("kindOf(%s) = %q", a.Metric, got)
+		}
+	}
+	if !slices.Contains(AlertKinds, "agent") {
+		t.Error("agent is not a valid alert kind")
+	}
+	q := AlertQuery{Kinds: []string{"agent"}, State: "open", Limit: 10, From: time.Unix(0, 0), To: time.Unix(3600, 0)}
+	if _, err := q.Validate(); err != nil {
+		t.Errorf("kind agent: %v", err)
+	}
+}

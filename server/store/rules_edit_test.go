@@ -155,3 +155,54 @@ func TestNormalizeClientAI(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesForAgents(t *testing.T) {
+	org := DefaultServerSettings().Rules()
+	if e := org.For(HostRules{}); e.Agents != org.Agents || e.Sources.Agents != SourceOrg {
+		t.Errorf("org: %+v %s", e.Agents, e.Sources.Agents)
+	}
+	host := DefaultAgentRule()
+	host.SessionCPU.Value = 300
+	e := org.For(HostRules{Agents: &host})
+	if e.Agents != host || e.Sources.Agents != SourceHost {
+		t.Errorf("host: %+v %s", e.Agents, e.Sources.Agents)
+	}
+	var s ServerSettings
+	s.SetRules(org)
+	var n Node
+	n.SetRules(HostRules{Agents: &host})
+	if s.Agents != org.Agents || n.CustomAgents == nil || *n.CustomAgents != host || n.Rules().Agents != n.CustomAgents {
+		t.Error("SetRules or Rules lost the agents block")
+	}
+}
+
+func TestRulesDiffAgents(t *testing.T) {
+	from := DefaultServerSettings().Rules()
+	to := from
+	to.Agents.SessionMem.Value = 0.4
+	got := from.Diff(to)
+	if len(got) != 1 || got[0].Path != "agents.sessionMem.value" || string(got[0].After) != "0.4" {
+		t.Fatalf("org diff = %+v", got)
+	}
+	host := DefaultAgentRule()
+	h := HostRules{Agents: &host}
+	c := h.clone()
+	c.Agents.SessionCPU.Value = 500
+	if host.SessionCPU.Value != 100 {
+		t.Error("clone shares the agents block")
+	}
+	if len(HostRules{}.Diff(h)) == 0 {
+		t.Error("a host agents block is not in the diff")
+	}
+	id := uuid.New()
+	st := DefaultServerSettings()
+	n := Node{CustomAgents: &host}
+	ch := RulesChange{Org: &to, Hosts: map[uuid.UUID]HostRules{id: {}}}
+	b := ch.apply(&st, map[uuid.UUID]*Node{id: &n})
+	if b.Org == nil || b.Org.Agents != DefaultAgentRule() || b.Hosts[id].Agents == nil || *b.Hosts[id].Agents != host {
+		t.Errorf("backup lost the old agents blocks: %+v", b)
+	}
+	if st.Agents.SessionMem.Value != 0.4 || n.CustomAgents != nil {
+		t.Errorf("apply: %+v %+v", st.Agents, n.CustomAgents)
+	}
+}

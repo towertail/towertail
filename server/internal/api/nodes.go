@@ -115,12 +115,13 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 		ThresholdOverrides json.RawMessage `json:"thresholdOverrides"`
 		AlertOverrides     json.RawMessage `json:"alertOverrides"`
 		RulesOrigin        json.RawMessage `json:"rulesOrigin"`
+		CustomAgents       json.RawMessage `json:"customAgents"`
 	}
 	_ = json.Unmarshal(body, &opt)
 	// The decode of the body sets the overrides from customThresholds only
 	// when the body has no thresholdOverrides key.
 	legacy := n.ThresholdOverrides
-	if opt.ThresholdOverrides == nil || opt.AlertOverrides == nil || opt.RulesOrigin == nil || opt.AllowDiskScan == nil || opt.HideProcFolders == nil || opt.IgnoredProcs == nil || opt.MachineID == nil || opt.MutedSignals == nil {
+	if opt.ThresholdOverrides == nil || opt.AlertOverrides == nil || opt.RulesOrigin == nil || opt.CustomAgents == nil || opt.AllowDiskScan == nil || opt.HideProcFolders == nil || opt.IgnoredProcs == nil || opt.MachineID == nil || opt.MutedSignals == nil {
 		if old, err := s.store.GetNode(c.Request().Context(), t.OrgID, id); err == nil {
 			if opt.AllowDiskScan == nil {
 				n.AllowDiskScan = old.AllowDiskScan
@@ -153,6 +154,9 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 			}
 			if opt.RulesOrigin == nil {
 				n.RulesOrigin = old.RulesOrigin
+			}
+			if opt.CustomAgents == nil {
+				n.CustomAgents = old.CustomAgents
 			}
 		}
 	}

@@ -112,6 +112,52 @@ func TestMigration00016UpDown(t *testing.T) {
 	}
 }
 
+func TestMigration00017UpDown(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+	db := ch.OpenDB(client.options())
+	defer db.Close()
+	core, err := fs.Sub(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := renderMigrations(core, client.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectClickHouse, db, rendered,
+		goose.WithTableName(client.table(coreVersionTable)), goose.WithDisableGlobalRegistry(true), goose.WithIsolateDDL(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, node := uuid.New(), uuid.New()
+	write := func(kind string) error {
+		return client.WriteEvent(ctx, EventRow{
+			TS: time.Now().UTC(), OrgID: org, NodeID: node, EventID: uuid.New(), Kind: kind,
+			Metric: "agent_total", Tint: "warn", Payload: "{}",
+		})
+	}
+	if err := write("agent_session"); err != nil {
+		t.Fatalf("write agent_session: %v", err)
+	}
+	if _, err := p.DownTo(ctx, 16); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if err := write("agent_session"); err == nil {
+		t.Error("agent_session is still a kind after down")
+	}
+	if err := write("long_process"); err != nil {
+		t.Errorf("write long_process after down: %v", err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	if err := write("agent_session"); err != nil {
+		t.Errorf("write agent_session after up: %v", err)
+	}
+}
+
 // agentBundle makes one sample with the given agent rows.
 func agentBundle(org, node uuid.UUID, ts time.Time, items []AgentRow, ctxs []AgentCtxRow) IngestBundle {
 	return IngestBundle{

@@ -290,8 +290,9 @@ func (e *Engine) Load(ctx context.Context) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	for _, r := range tints {
-		// The process trackers start empty, so their states are not kept.
-		if strings.HasPrefix(r.Metric, metricLongProc+"/") {
+		// The process and session trackers start empty, so their states are
+		// not kept. The agent_total state is kept: EvaluateAgents closes it.
+		if strings.HasPrefix(r.Metric, metricLongProc+"/") || strings.HasPrefix(r.Metric, metricAgentSession+"/") {
 			continue
 		}
 		k := stateKey{org: r.OrgID, node: r.NodeID, metric: r.Metric}

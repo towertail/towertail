@@ -1,11 +1,14 @@
 package alerter
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +94,9 @@ type Engine struct {
 	expected map[nodeKey]time.Time
 	sent     map[sentKey]time.Time
 	procs    map[nodeKey]*procTracker
+	agents   map[nodeKey]*agentTracker
+	// detail asks the sampler for the trace of an agent alert. It can be nil.
+	detail DetailRequester
 	// open holds the alert (incident) of each key that is not ok.
 	open map[stateKey]*openAlert
 }
@@ -98,7 +104,9 @@ type Engine struct {
 // openAlert is one alert from the change out of ok to the change back to
 // ok. An ack or a snooze stops its notifications.
 type openAlert struct {
-	id           uuid.UUID
+	id uuid.UUID
+	// start is the time of the change out of ok.
+	start        time.Time
 	tint         Tint
 	ackedBy      *uuid.UUID
 	snoozedUntil time.Time
@@ -135,6 +143,7 @@ func New(log *slog.Logger, clock Clock, sink EventSink, st Store, cfg Config, no
 		expected:  map[nodeKey]time.Time{},
 		sent:      map[sentKey]time.Time{},
 		procs:     map[nodeKey]*procTracker{},
+		agents:    map[nodeKey]*agentTracker{},
 		open:      map[stateKey]*openAlert{},
 	}
 }
@@ -375,6 +384,136 @@ func procEvent(nk nodeKey, pc procChange, at time.Time, quiet bool) change {
 	return c
 }
 
+// DetailRequester asks the sampler for the trace of a session when an alert
+// opens. RequestForAlert must not block, because the ingest calls it.
+type DetailRequester interface {
+	RequestForAlert(ctx context.Context, orgID, nodeID uuid.UUID, pid int32, start time.Time, alertID uuid.UUID) error
+}
+
+// SetDetailRequester sets the requester of the traces. Nil means no trace.
+// Call it before the first sample.
+func (e *Engine) SetDetailRequester(r DetailRequester) { e.detail = r }
+
+// EvaluateAgents follows the AI sessions of one sample and emits an
+// agent_session event when a session limit opens, changes its level or
+// closes. A sample with no agents block ends the open alerts.
+func (e *Engine) EvaluateAgents(ctx context.Context, orgID, nodeID uuid.UUID, node *store.Node, smp wire.Sample, at time.Time) {
+	cfg := e.settings(ctx, orgID)
+	var hr store.HostRules
+	if node != nil {
+		hr = node.Rules()
+	}
+	eff := cfg.Rules().For(hr)
+	rule := eff.Agents
+	// A muted rule follows no session, so the open alerts close quietly.
+	muted := eff.Muted.Has(store.MetricAgents)
+	if muted {
+		rule.Enabled = false
+	}
+	host := agentHost{Cores: smp.CPU.Cores, MemTotal: smp.Mem.Total}
+
+	nk := nodeKey{org: orgID, node: nodeID}
+	totalOpen := stateKey{org: orgID, node: nodeID, metric: metricAgentTotal}
+	e.stateMu.Lock()
+	t := e.agents[nk]
+	if t == nil {
+		o := e.open[totalOpen]
+		if o == nil && (!rule.Enabled || smp.Agents == nil) {
+			e.stateMu.Unlock()
+			return
+		}
+		t = newAgentTracker()
+		if o != nil {
+			t.restore(o.tint, o.last.at)
+		}
+		e.agents[nk] = t
+	}
+	acs := t.observe(smp.Agents, host, rule, at)
+	for k, ent := range t.entries {
+		if o := e.open[stateKey{org: orgID, node: nodeID, metric: k.metric()}]; o != nil && ent.present {
+			o.peak = max(o.peak, ent.value)
+		}
+	}
+	if t.empty() {
+		delete(e.agents, nk)
+	}
+	e.stateMu.Unlock()
+
+	asked := map[agentKey]bool{}
+	for _, ac := range acs {
+		c := agentEvent(nk, ac, rule)
+		if muted {
+			c.quiet, c.reason = true, reasonMuted
+		}
+		id := e.emit(ctx, cfg, node, c)
+		k := newAgentKey(ac.item, "")
+		if e.detail == nil || ac.limit == limitTotalCPU || ac.from != TintOK || asked[k] {
+			continue
+		}
+		asked[k] = true
+		start, err := time.Parse(time.RFC3339, ac.item.StartTS)
+		if err != nil {
+			continue
+		}
+		if err := e.detail.RequestForAlert(ctx, orgID, nodeID, ac.item.PID, start, id); err != nil {
+			e.log.Warn("alerter: request agent detail", "node_id", nodeID, "pid", ac.item.PID, "err", err)
+		}
+	}
+}
+
+func agentEvent(nk nodeKey, ac agentChange, rule store.AgentRule) change {
+	level := ac.to
+	if level == TintOK {
+		level = ac.from
+	}
+	return change{
+		key:     stateKey{org: nk.org, node: nk.node, metric: ac.key},
+		from:    ac.from,
+		to:      ac.to,
+		value:   ac.value,
+		at:      ac.at,
+		detail:  ac.detail(),
+		payload: ac.payload(),
+		quiet:   !rule.Notifies(level),
+	}
+}
+
+// AgentOver gives one row for each session limit of the node that has an
+// open alert. An open totalCpu alert has PID 0.
+func (e *Engine) AgentOver(orgID, nodeID uuid.UUID) []wire.AgentOver {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	var out []wire.AgentOver
+	for k, o := range e.open {
+		if k.org != orgID || k.node != nodeID {
+			continue
+		}
+		row := wire.AgentOver{Level: o.tint, Since: o.start.UTC().Format(time.RFC3339)}
+		if o.start.IsZero() {
+			row.Since = o.last.at.UTC().Format(time.RFC3339)
+		}
+		switch parts := strings.Split(k.metric, "/"); {
+		case k.metric == metricAgentTotal:
+			row.Limit = limitTotalCPU
+		case len(parts) == 4 && parts[0] == metricAgentSession:
+			pid, _ := strconv.ParseInt(parts[1], 10, 32)
+			start, _ := strconv.ParseInt(parts[2], 10, 64)
+			row.PID, row.Limit = int32(pid), parts[3]
+			row.StartTS = time.Unix(start, 0).UTC().Format(time.RFC3339)
+			if s, ok := o.last.payload["start_ts"].(string); ok {
+				row.StartTS = s
+			}
+		default:
+			continue
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b wire.AgentOver) int {
+		return cmp.Or(cmp.Compare(a.PID, b.PID), cmp.Compare(a.Limit, b.Limit))
+	})
+	return out
+}
+
 // muteMetric closes the alert of a muted metric. It runs under stateMu.
 // A muted metric keeps an ok state, so the alert can open again after an
 // unmute.
@@ -511,6 +650,8 @@ func (c change) kind() string {
 		return "reachability_changed"
 	case metricLongProc:
 		return "long_process"
+	case metricAgentSession, metricAgentTotal:
+		return "agent_session"
 	}
 	return "threshold_crossed"
 }
@@ -528,8 +669,8 @@ func (c change) instance() string {
 	return inst
 }
 
-// emit publishes, persists and notifies one change.
-func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store.Node, c change) {
+// emit publishes, persists and notifies one change. It gives the alert id.
+func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store.Node, c change) uuid.UUID {
 	body := map[string]any{
 		"metric":   c.metric(),
 		"previous": c.from,
@@ -596,6 +737,7 @@ func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store
 	if sendIt {
 		e.notify(a)
 	}
+	return alertID
 }
 
 // track gives the alert id of the change and keeps the open alert. A
@@ -611,7 +753,7 @@ func (e *Engine) track(c change, eventID uuid.UUID) uuid.UUID {
 		return eventID
 	}
 	if o == nil || c.from == TintOK {
-		o = &openAlert{id: eventID}
+		o = &openAlert{id: eventID, start: c.at}
 		e.open[c.key] = o
 	}
 	o.tint, o.last = c.to, c

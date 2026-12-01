@@ -575,7 +575,7 @@ func (c *Client) WindowStats(ctx context.Context, q StatsQuery) ([]NodeStat, err
 var ErrNoAlert = errors.New("clickhouse: alert not found")
 
 // alertKinds are the event kinds that open or close an alert.
-const alertKinds = "kind IN ('threshold_crossed', 'reachability_changed', 'long_process')"
+const alertKinds = "kind IN ('threshold_crossed', 'reachability_changed', 'long_process', 'agent_session')"
 
 // TintRow is the last tint of one (org, node, metric).
 type TintRow struct {

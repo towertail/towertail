@@ -455,4 +455,5 @@ func (s *Server) evalAlerter(ctx context.Context, orgID, nodeID uuid.UUID, n *st
 	if len(b.Procs) > 0 {
 		s.alerter.EvaluateProcs(ctx, orgID, nodeID, n, b.Procs, b.Sample.TS)
 	}
+	s.alerter.EvaluateAgents(ctx, orgID, nodeID, n, smp, b.Sample.TS)
 }

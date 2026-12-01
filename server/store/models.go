@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/towertail/sampler/pkg/schema"
+
+	"github.com/towertail/towertail/server/wire"
 )
 
 // Node mirrors the Swift-side Node struct in apps/mac/Sources/State/Node.swift.
@@ -40,6 +42,8 @@ type Node struct {
 	HideProcFolders bool `json:"hideProcFolders"`
 	// CustomLongProc replaces the org rule for this node.
 	CustomLongProc *LongProcRule `json:"customLongProc,omitempty"`
+	// CustomAgents replaces the org AI session rule for this node.
+	CustomAgents *AgentRule `json:"customAgents,omitempty"`
 	// IgnoredProcs is added to the ignore lists of the rule and the org.
 	IgnoredProcs []string `json:"ignoredProcs,omitempty"`
 	// MutedSignals are the metrics that never alert on this node.
@@ -158,6 +162,8 @@ type ServerSettings struct {
 	AutoUpdateSamplersEnabled bool         `json:"autoUpdateSamplersEnabled"`
 	PostWakeGraceSeconds      int          `json:"postWakeGraceSeconds"`
 	LongProc                  LongProcRule `json:"longProc"`
+	// Agents is the rule for AI sessions that use too much CPU or memory.
+	Agents AgentRule `json:"agents"`
 	// Muted are the metrics that never alert on any node of the org.
 	Muted MutedSignals `json:"muted"`
 	// Alerts holds the sustain time and the notify level of each metric.
@@ -187,6 +193,9 @@ func (s *ServerSettings) UnmarshalJSON(b []byte) error {
 	a := alias(*s)
 	if a.LongProc.CPUPct == 0 {
 		a.LongProc = DefaultLongProcRule()
+	}
+	if a.Agents == (AgentRule{}) {
+		a.Agents = DefaultAgentRule()
 	}
 	if a.Alerts == (AlertRules{}) {
 		a.Alerts = DefaultAlertRules()
@@ -273,6 +282,102 @@ func (r *LongProcRule) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// AgentLimit is one limit of the AI session rule. Sustain is the time that
+// a value must stay over the limit. Level is the alert level that it sets.
+type AgentLimit struct {
+	Value          float64   `json:"value"`
+	SustainSeconds int       `json:"sustainSeconds"`
+	Level          wire.Tint `json:"level"`
+}
+
+// AgentRule finds AI sessions that use too much of a host. SessionCPU is a
+// percent where 100 is one core. The other limits are ratios of the host
+// (0 to 1). The exit of an alert uses LongProcTolerance.
+type AgentRule struct {
+	Enabled     bool        `json:"enabled"`
+	Notify      AlertNotify `json:"notify"`
+	SessionCPU  AgentLimit  `json:"sessionCpu"`
+	SessionHost AgentLimit  `json:"sessionHost"`
+	SessionMem  AgentLimit  `json:"sessionMem"`
+	TotalCPU    AgentLimit  `json:"totalCpu"`
+}
+
+const (
+	agentCPUMin, agentCPUMax     = 10.0, 10_000.0
+	agentRatioMin, agentRatioMax = 0.05, 1.0
+)
+
+func DefaultAgentRule() AgentRule {
+	return AgentRule{
+		Enabled:     true,
+		Notify:      NotifyAll,
+		SessionCPU:  AgentLimit{Value: 100, SustainSeconds: 300, Level: wire.TintWarn},
+		SessionHost: AgentLimit{Value: 0.5, SustainSeconds: 120, Level: wire.TintCritical},
+		SessionMem:  AgentLimit{Value: 0.25, SustainSeconds: 120, Level: wire.TintWarn},
+		TotalCPU:    AgentLimit{Value: 0.8, SustainSeconds: 300, Level: wire.TintWarn},
+	}
+}
+
+// Clamped gives the rule with the values in their ranges.
+func (r AgentRule) Clamped() AgentRule {
+	clamp := func(l AgentLimit, lo, hi float64) AgentLimit {
+		l.Value = min(max(l.Value, lo), hi)
+		l.SustainSeconds = min(max(l.SustainSeconds, 0), MaxSustainSeconds)
+		if l.Level != wire.TintCritical {
+			l.Level = wire.TintWarn
+		}
+		return l
+	}
+	r.SessionCPU = clamp(r.SessionCPU, agentCPUMin, agentCPUMax)
+	r.SessionHost = clamp(r.SessionHost, agentRatioMin, agentRatioMax)
+	r.SessionMem = clamp(r.SessionMem, agentRatioMin, agentRatioMax)
+	r.TotalCPU = clamp(r.TotalCPU, agentRatioMin, agentRatioMax)
+	if !r.Notify.valid() {
+		r.Notify = NotifyAll
+	}
+	return r
+}
+
+// Notifies reports whether a notification of the level can go out.
+func (r AgentRule) Notifies(level wire.Tint) bool { return r.Notify.Allows(level) }
+
+// UnmarshalJSON decodes each field on its own. A missing or bad field
+// keeps its default, so an old or partial rule stays usable.
+func (r *AgentRule) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	out := DefaultAgentRule()
+	field := func(key string, v any) {
+		if m, ok := raw[key]; ok {
+			_ = json.Unmarshal(m, v)
+		}
+	}
+	field("enabled", &out.Enabled)
+	field("notify", &out.Notify)
+	for key, l := range map[string]*AgentLimit{
+		"sessionCpu": &out.SessionCPU, "sessionHost": &out.SessionHost,
+		"sessionMem": &out.SessionMem, "totalCpu": &out.TotalCPU,
+	} {
+		m, ok := raw[key]
+		if !ok {
+			continue
+		}
+		var sub map[string]json.RawMessage
+		if json.Unmarshal(m, &sub) != nil {
+			continue
+		}
+		for k, v := range map[string]any{"value": &l.Value, "sustainSeconds": &l.SustainSeconds, "level": &l.Level} {
+			if f, ok := sub[k]; ok {
+				_ = json.Unmarshal(f, v)
+			}
+		}
+	}
+	*r = out.Clamped()
+	return nil
+}
+
 // DefaultServerSettings returns the factory defaults documented in
 // docs/PLAN.md §1.
 func DefaultServerSettings() ServerSettings {
@@ -295,6 +400,7 @@ func DefaultServerSettings() ServerSettings {
 		AutoUpdateSamplersEnabled:   true,
 		PostWakeGraceSeconds:        30,
 		LongProc:                    DefaultLongProcRule(),
+		Agents:                      DefaultAgentRule(),
 		Alerts:                      DefaultAlertRules(),
 		MCP:                         DefaultMCPSettings(),
 	}

@@ -129,3 +129,47 @@ func TestUpdateNodeLegacyCustomThresholdsMerges(t *testing.T) {
 		t.Fatalf("health override lost: %+v", o)
 	}
 }
+
+func TestPutNodeKeepsCustomAgents(t *testing.T) {
+	e := newAlertEnv(t)
+	path := "/v1/nodes/" + e.node.String()
+	rules := `{"agents":{"sessionCpu":{"value":300,"sustainSeconds":60,"level":"critical"}}}`
+	if code, b := e.do(store.RoleAdmin, "PUT", path+"/rules", rules); code != http.StatusOK {
+		t.Fatalf("put rules: %d %s", code, b)
+	}
+	if n := e.nodeNow(); n.CustomAgents == nil || n.CustomAgents.SessionCPU.Value != 300 || n.CustomAgents.SessionMem.Value != 0.25 {
+		t.Fatalf("host block not saved: %+v", n.CustomAgents)
+	}
+	// The GET-then-PUT of an old client has no customAgents key.
+	if code, b := e.do(store.RoleAdmin, "PUT", path, `{"displayName":"web2"}`); code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, b)
+	}
+	if n := e.nodeNow(); n.DisplayName != "web2" || n.CustomAgents == nil || n.CustomAgents.SessionCPU.Level != "critical" {
+		t.Fatalf("customAgents lost: %+v", n.CustomAgents)
+	}
+	// A key with null clears the block.
+	if code, b := e.do(store.RoleAdmin, "PUT", path, `{"displayName":"web2","customAgents":null}`); code != http.StatusOK {
+		t.Fatalf("update: %d %s", code, b)
+	}
+	if n := e.nodeNow(); n.CustomAgents != nil {
+		t.Fatalf("not cleared: %+v", n.CustomAgents)
+	}
+}
+
+func TestPutSettingsKeepsAgentRule(t *testing.T) {
+	e := newAlertEnv(t)
+	body := `{"agents":{"sessionMem":{"value":0.4}}}`
+	if code, b := e.do(store.RoleAdmin, "PUT", "/v1/settings", body); code != http.StatusOK {
+		t.Fatalf("put settings: %d %s", code, b)
+	}
+	if got := e.settings().Agents; got.SessionMem.Value != 0.4 || got.SessionCPU.Value != 100 {
+		t.Fatalf("agents = %+v", got)
+	}
+	// A body with no agents key keeps the stored rule.
+	if code, b := e.do(store.RoleAdmin, "PUT", "/v1/settings", `{"notifyWarn":false}`); code != http.StatusOK {
+		t.Fatalf("put settings: %d %s", code, b)
+	}
+	if got := e.settings().Agents; got.SessionMem.Value != 0.4 {
+		t.Fatalf("agents lost: %+v", got)
+	}
+}

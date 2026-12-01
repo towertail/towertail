@@ -43,7 +43,7 @@ const (
 var (
 	AlertStates = []string{"open", "action", "resolved", "all"}
 	AlertTints  = []string{"critical", "warn"}
-	AlertKinds  = []string{"cpu", "mem", "disk", "health", "long", "nodata"}
+	AlertKinds  = []string{"cpu", "mem", "disk", "health", "long", "agent", "nodata"}
 	AlertSorts  = []string{"sev", "title", "host", "kind", "peak", "start", "duration", "state"}
 	validFacets = []string{"state", "tint", "kind", "host"}
 )
@@ -113,12 +113,14 @@ func (q *AlertQuery) Validate() (clamped bool, err error) {
 // alertSet is a list of alerts that the page counts, filters and sorts.
 type alertSet []wire.Alert
 
-// kindOf is the kind of the filter menu: cpu, mem, disk, health, long or
-// nodata.
+// kindOf is the kind of the filter menu: cpu, mem, disk, health, long,
+// agent or nodata.
 func kindOf(a wire.Alert) string {
 	switch a.Kind {
 	case "long_process":
 		return "long"
+	case "agent_session":
+		return "agent"
 	case "reachability_changed":
 		return "nodata"
 	case "threshold_crossed":

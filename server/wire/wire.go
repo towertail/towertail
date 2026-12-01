@@ -481,6 +481,8 @@ type Alert struct {
 	AckedAt      *time.Time `json:"acked_at,omitempty"`
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 	Proc         *AlertProc `json:"proc,omitempty"`
+	// Agent is the AI session of an agent_session alert.
+	Agent *AlertAgent `json:"agent,omitempty"`
 	// The fields below are set by the alerts page (GET /v1/alerts with
 	// state) and by GET /v1/alerts/{id}. The old lists leave them empty.
 	// Start is the first event of the alert and End the change back to ok.
@@ -507,6 +509,40 @@ type AlertProc struct {
 	Cwd       string     `json:"cwd,omitempty"`
 	Repo      string     `json:"repo,omitempty"`
 	Parent    string     `json:"parent,omitempty"`
+}
+
+// AlertAgent is the AI session of an agent_session alert, from the event
+// payload. Limit is the JSON key of the limit that the session went over
+// (sessionCpu, sessionHost, sessionMem or totalCpu). The fields of a
+// totalCpu alert are about all sessions: PID is 0.
+type AlertAgent struct {
+	PID       int32        `json:"pid"`
+	StartTS   string       `json:"start_ts"`
+	Kind      string       `json:"kind"`
+	ParentPID int32        `json:"parent_pid,omitempty"`
+	SessionID string       `json:"session_id,omitempty"`
+	Title     string       `json:"title,omitempty"`
+	Model     string       `json:"model,omitempty"`
+	Primary   *AgentDriver `json:"primary,omitempty"`
+	Cwd       string       `json:"cwd,omitempty"`
+	Repo      string       `json:"repo,omitempty"`
+	CPUPct    float64      `json:"cpu_pct"`
+	RSS       int64        `json:"rss"`
+	Procs     int          `json:"procs"`
+	Top       *AgentTop    `json:"top,omitempty"`
+	Limit     string       `json:"limit"`
+	HighSince string       `json:"high_since,omitempty"`
+}
+
+// AgentOver is one open limit alert of an AI session, for the live sample.
+// Limit is the JSON key of the limit. Level is the open level and Since the
+// start of the alert (RFC 3339). A totalCpu alert has PID 0.
+type AgentOver struct {
+	PID     int32  `json:"pid"`
+	StartTS string `json:"start_ts"`
+	Limit   string `json:"limit"`
+	Level   Tint   `json:"level"`
+	Since   string `json:"since"`
 }
 
 // AlertList is the body of GET /v1/alerts.

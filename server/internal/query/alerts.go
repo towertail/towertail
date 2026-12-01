@@ -102,6 +102,41 @@ func (p alertPayload) proc() *wire.AlertProc {
 	}
 }
 
+// agentPayload holds the keys of an agent_session event payload. It is
+// not part of alertPayload, because start_ts is a string here.
+type agentPayload struct {
+	PID       int32             `json:"pid"`
+	StartTS   string            `json:"start_ts"`
+	Kind      string            `json:"kind"`
+	ParentPID int32             `json:"parent_pid"`
+	SessionID string            `json:"session_id"`
+	Title     string            `json:"title"`
+	Model     string            `json:"model"`
+	Primary   *wire.AgentDriver `json:"primary"`
+	Cwd       string            `json:"cwd"`
+	Repo      string            `json:"repo"`
+	CPUPct    float64           `json:"cpu_pct"`
+	RSS       int64             `json:"rss"`
+	Procs     int               `json:"procs"`
+	Top       *wire.AgentTop    `json:"top"`
+	Limit     string            `json:"limit"`
+	HighSince string            `json:"high_since"`
+}
+
+// agent gives the session of an agent_session payload, or nil when the
+// payload has no limit.
+func (p agentPayload) agent() *wire.AlertAgent {
+	if p.Limit == "" {
+		return nil
+	}
+	return &wire.AlertAgent{
+		PID: p.PID, StartTS: p.StartTS, Kind: p.Kind, ParentPID: p.ParentPID,
+		SessionID: p.SessionID, Title: p.Title, Model: p.Model, Primary: p.Primary,
+		Cwd: p.Cwd, Repo: p.Repo, CPUPct: p.CPUPct, RSS: p.RSS, Procs: p.Procs,
+		Top: p.Top, Limit: p.Limit, HighSince: p.HighSince,
+	}
+}
+
 // alertID is the alert id of the row. A row with no alert id has the id of
 // its event.
 func alertID(r clickhouse.AlertRow) uuid.UUID {
@@ -128,8 +163,13 @@ func AlertFromRow(r clickhouse.AlertRow, m clickhouse.AlertMark) wire.Alert {
 		AckedAt:      m.AckedAt,
 		SnoozedUntil: m.SnoozedUntil,
 	}
-	if r.Kind == "long_process" {
+	switch r.Kind {
+	case "long_process":
 		a.Proc = p.proc()
+	case "agent_session":
+		var ap agentPayload
+		_ = json.Unmarshal([]byte(r.Payload), &ap)
+		a.Agent = ap.agent()
 	}
 	return a
 }

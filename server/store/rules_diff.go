@@ -133,6 +133,10 @@ func (r HostRules) clone() HostRules {
 		l.Ignore = slices.Clone(l.Ignore)
 		r.LongProc = &l
 	}
+	if r.Agents != nil {
+		a := *r.Agents
+		r.Agents = &a
+	}
 	r.Muted = slices.Clone(r.Muted)
 	r.IgnoredProcs = slices.Clone(r.IgnoredProcs)
 	if r.Origin != nil {

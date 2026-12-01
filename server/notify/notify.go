@@ -31,15 +31,17 @@ type Alert struct {
 	NodeName string
 	// Tags are the tags of the node, for routing.
 	Tags   []string
-	Metric string // cpu, mem, disk, reachability, long_proc
+	Metric string // cpu, mem, disk, reachability, long_proc, agent_session, agent_total
 	// Instance tells apart the alerts of one metric, for example one
-	// process of long_proc. It is empty for the other metrics.
+	// process of long_proc or one limit of agent_session. It is empty for
+	// the other metrics.
 	Instance string
 	From, To wire.Tint
 	// Value is a ratio (0..1) for cpu, mem and disk. For reachability it
 	// is the seconds of the outage: the time without a sample, or the
 	// down time when the host is back. For long_proc it is the CPU
-	// percent of the process (top convention).
+	// percent of the process (top convention). For agent_session it is the
+	// value of the limit: CPU percent, or a ratio of the host.
 	Value float64
 	// Reason tells apart the reachability alerts: stopped_reporting or
 	// never_reported. It is empty for the other metrics.
@@ -83,12 +85,14 @@ type Links interface {
 }
 
 var metricLabels = map[string]string{
-	"cpu":          "CPU",
-	"mem":          "Memory",
-	"disk":         "Disk",
-	"health":       "Health",
-	"reachability": "Reachability",
-	"long_proc":    "Long-running process",
+	"cpu":           "CPU",
+	"mem":           "Memory",
+	"disk":          "Disk",
+	"health":        "Health",
+	"reachability":  "Reachability",
+	"long_proc":     "Long-running process",
+	"agent_session": "AI session over limit",
+	"agent_total":   "AI sessions use too much CPU",
 }
 
 // Title is one short line, for example "web-1: CPU critical".
@@ -109,6 +113,10 @@ func (a Alert) Title() string {
 		what = "long-running process ended"
 	case a.Metric == "long_proc":
 		what = "long-running process"
+	case (a.Metric == "agent_session" || a.Metric == "agent_total") && a.To == wire.TintOK:
+		what = "AI sessions back under the limit"
+	case a.Metric == "agent_session" || a.Metric == "agent_total":
+		what = a.MetricLabel()
 	case a.To == wire.TintOK:
 		what = a.MetricLabel() + " back to ok"
 	default:

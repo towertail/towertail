@@ -296,6 +296,10 @@ The sampler lists a session only above its CPU or memory limit. The server store
 | `agent_details` | The trace of an alert, as JSON. | 90 d |
 | `agents_1m`, `agents_5m`, `agents_1h` | Rollups of the AI share of the host (`agent_cpu`, `agent_mem`). | 30 d, 90 d, 365 d |
 
+### 2.7b Agent alerts (migration 00017)
+
+Migration 00017 adds `agent_session` to the `events.kind` enum. The down step deletes the events of this kind first. `AgentRule` (`store/rules.go`) sets four limits, each with one value, one sustain time and one level. `alerter.agentTracker` (`internal/alerter/agents.go`) follows each session and limit with the window of the long processes (`highWindow`, tolerance 0.8). `Engine.EvaluateAgents` runs after `EvaluateProcs` on each sample. `Engine.AgentOver` gives the open session alerts for the live sample. The state of `agent_session/...` is not restored after a restart. The state of `agent_total` is restored, and the next sample closes it when the total is low. Contract: `docs/wire.md` (`AgentRule`).
+
 ### 2.7 Retention tuning
 
 Retention is a server config knob (`CH_RETENTION_RAW_DAYS` etc.); boot-time `ALTER TABLE … MODIFY TTL` is a standard ClickHouse op.

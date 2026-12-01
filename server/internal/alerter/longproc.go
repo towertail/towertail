@@ -44,12 +44,18 @@ type procPoint struct {
 	high bool
 }
 
-type procEntry struct {
-	proc      clickhouse.ProcRow
+// highWindow follows one signal over its sustain window. It stores only
+// the changes of the level, so a long window stays small.
+type highWindow struct {
 	points    []procPoint
 	lastAt    time.Time
 	highSince time.Time
 	flagged   bool
+}
+
+type procEntry struct {
+	highWindow
+	proc clickhouse.ProcRow
 	// present is false when the latest sample did not list the key. The
 	// key keeps its history but is not reported: it can be killed.
 	present bool
@@ -98,6 +104,7 @@ func (t *procTracker) observe(items []clickhouse.ProcRow, at time.Time, rule sto
 		}
 	}
 
+	sustain := time.Duration(rule.SustainSeconds) * time.Second
 	seen := map[procKey]bool{}
 	for _, p := range items {
 		if ignored[strings.ToLower(p.Name)] {
@@ -112,10 +119,10 @@ func (t *procTracker) observe(items []clickhouse.ProcRow, at time.Time, rule sto
 		if e, ok := t.entries[k]; ok {
 			e.proc = p
 			e.present = true
-			e.record(high, at, rule)
+			e.record(high, at, sustain)
 		} else if high {
-			e := &procEntry{proc: p, lastAt: at, present: true}
-			e.record(true, at, rule)
+			e := &procEntry{proc: p, highWindow: highWindow{lastAt: at}, present: true}
+			e.record(true, at, sustain)
 			t.entries[k] = e
 		}
 	}
@@ -129,7 +136,7 @@ func (t *procTracker) observe(items []clickhouse.ProcRow, at time.Time, rule sto
 			continue
 		}
 		e.present = false
-		e.record(false, at, rule)
+		e.record(false, at, sustain)
 	}
 	for k, e := range t.entries {
 		if !slices.ContainsFunc(e.points, func(p procPoint) bool { return p.high }) {
@@ -177,7 +184,18 @@ func (t *procTracker) diff(at time.Time) []procChange {
 	return append(added, removed...)
 }
 
-func (e *procEntry) record(high bool, at time.Time, rule store.LongProcRule) {
+// record adds one sample. A zero sustain time flags at once.
+func (e *highWindow) record(high bool, at time.Time, sustain time.Duration) {
+	if sustain <= 0 {
+		e.lastAt, e.points, e.flagged = at, append(e.points[:0], procPoint{t: at, high: high}), high
+		switch {
+		case !high:
+			e.highSince = time.Time{}
+		case e.highSince.IsZero():
+			e.highSince = at
+		}
+		return
+	}
 	if n := len(e.points); n == 0 || e.points[n-1].high != high {
 		e.points = append(e.points, procPoint{t: at, high: high})
 	}
@@ -185,7 +203,7 @@ func (e *procEntry) record(high bool, at time.Time, rule store.LongProcRule) {
 	if high && e.highSince.IsZero() {
 		e.highSince = at
 	}
-	start := at.Add(-time.Duration(rule.SustainSeconds) * time.Second)
+	start := at.Add(-sustain)
 	for len(e.points) > 1 && !e.points[1].t.After(start) {
 		e.points = e.points[1:]
 	}

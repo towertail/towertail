@@ -40,6 +40,8 @@ const (
 	MetricIOPressure  ThresholdMetric = "ioPressure"
 	// MetricLong is the long-running process alert. It has no pair.
 	MetricLong ThresholdMetric = "long"
+	// MetricAgents is the AI session alert. It has no pair.
+	MetricAgents ThresholdMetric = "agents"
 )
 
 var (
@@ -53,7 +55,7 @@ var (
 
 // Valid reports whether m is a known name.
 func (m ThresholdMetric) Valid() bool {
-	return m == MetricLong || m.hasPair()
+	return m == MetricLong || m == MetricAgents || m.hasPair()
 }
 
 func (m ThresholdMetric) hasPair() bool {
@@ -558,6 +560,7 @@ type OrgRules struct {
 	Alerts     AlertRules       `json:"alerts"`
 	Muted      MutedSignals     `json:"muted"`
 	LongProc   LongProcRule     `json:"longProc"`
+	Agents     AgentRule        `json:"agents"`
 	// NotifyCooldownSeconds is the minimum time between two alerts with the
 	// same host, metric and tint. 0 means the default (600).
 	NotifyCooldownSeconds int          `json:"notifyCooldownSeconds"`
@@ -595,6 +598,7 @@ type HostRules struct {
 	Alerts       *AlertOverrides     `json:"alerts,omitempty"`
 	Muted        MutedSignals        `json:"muted"`
 	LongProc     *LongProcRule       `json:"longProc,omitempty"`
+	Agents       *AgentRule          `json:"agents,omitempty"`
 	IgnoredProcs []string            `json:"ignoredProcs,omitempty"`
 	Origin       *RulesOrigin        `json:"origin,omitempty"`
 }
@@ -614,7 +618,7 @@ func (r HostRules) Validate() error {
 // Rules gives the rules of the org.
 func (s ServerSettings) Rules() OrgRules {
 	return OrgRules{
-		Thresholds: s.Thresholds, Alerts: s.Alerts, Muted: s.Muted, LongProc: s.LongProc,
+		Thresholds: s.Thresholds, Alerts: s.Alerts, Muted: s.Muted, LongProc: s.LongProc, Agents: s.Agents,
 		NotifyCooldownSeconds: s.NotifyCooldownSeconds, Origin: s.RulesOrigin,
 	}
 }
@@ -622,6 +626,7 @@ func (s ServerSettings) Rules() OrgRules {
 // SetRules replaces the rule fields. It leaves the other fields.
 func (s *ServerSettings) SetRules(r OrgRules) {
 	s.Thresholds, s.Alerts, s.Muted, s.LongProc, s.RulesOrigin = r.Thresholds, r.Alerts, r.Muted, r.LongProc, r.Origin
+	s.Agents = r.Agents
 	s.NotifyCooldownSeconds = r.NotifyCooldownSeconds
 }
 
@@ -629,7 +634,7 @@ func (s *ServerSettings) SetRules(r OrgRules) {
 func (n Node) Rules() HostRules {
 	return HostRules{
 		Thresholds: n.ThresholdOverrides, Alerts: n.AlertOverrides, Muted: n.MutedSignals,
-		LongProc: n.CustomLongProc, IgnoredProcs: n.IgnoredProcs, Origin: n.RulesOrigin,
+		LongProc: n.CustomLongProc, Agents: n.CustomAgents, IgnoredProcs: n.IgnoredProcs, Origin: n.RulesOrigin,
 	}
 }
 
@@ -643,6 +648,7 @@ func (n *Node) SetRules(r HostRules) {
 	}
 	n.ThresholdOverrides, n.AlertOverrides, n.MutedSignals = r.Thresholds, r.Alerts, r.Muted
 	n.CustomLongProc, n.IgnoredProcs, n.RulesOrigin = r.LongProc, r.IgnoredProcs, r.Origin
+	n.CustomAgents = r.Agents
 }
 
 // RuleSource tells where a rule comes from.
@@ -660,6 +666,7 @@ type RuleSources struct {
 	Alerts     map[string]RuleSource          `json:"alerts"`
 	Muted      map[ThresholdMetric]RuleSource `json:"muted"`
 	LongProc   RuleSource                     `json:"longProc"`
+	Agents     RuleSource                     `json:"agents"`
 }
 
 // EffectiveRules are the rules that the engine applies to one host.
@@ -668,6 +675,7 @@ type EffectiveRules struct {
 	Alerts     AlertRules       `json:"alerts"`
 	Muted      MutedSignals     `json:"muted"`
 	LongProc   LongProcRule     `json:"longProc"`
+	Agents     AgentRule        `json:"agents"`
 	Ignore     []string         `json:"ignore"`
 	Sources    RuleSources      `json:"sources"`
 }
@@ -687,11 +695,13 @@ func (r OrgRules) For(h HostRules) EffectiveRules {
 		Alerts:     ao.Applied(r.Alerts),
 		Muted:      r.Muted.Union(h.Muted),
 		LongProc:   r.LongProc,
+		Agents:     r.Agents,
 		Sources: RuleSources{
 			Thresholds: map[ThresholdMetric]RuleSource{},
 			Alerts:     map[string]RuleSource{},
 			Muted:      map[ThresholdMetric]RuleSource{},
 			LongProc:   SourceOrg,
+			Agents:     SourceOrg,
 		},
 	}
 	for _, m := range allPairMetrics() {
@@ -710,6 +720,10 @@ func (r OrgRules) For(h HostRules) EffectiveRules {
 		out.LongProc = *h.LongProc
 		out.Sources.LongProc = SourceHost
 		ignore = slices.Concat(ignore, h.LongProc.Ignore)
+	}
+	if h.Agents != nil {
+		out.Agents = *h.Agents
+		out.Sources.Agents = SourceHost
 	}
 	out.Ignore = uniqueFold(ignore)
 	return out

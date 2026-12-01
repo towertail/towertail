@@ -568,3 +568,43 @@ func TestHostFacts(t *testing.T) {
 		t.Fatalf("no sample since: ok = %v, err = %v", ok, err)
 	}
 }
+
+// An agent_session event is an alert: the open list and LastTints read it.
+func TestAgentSessionAlerts(t *testing.T) {
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	org, node := uuid.New(), uuid.New()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	write := func(metric, tint string, ts time.Time) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		err := client.WriteEvent(ctx, EventRow{
+			TS: ts, OrgID: org, NodeID: node, EventID: id, AlertID: id, Kind: "agent_session",
+			Metric: metric, Tint: tint, Payload: `{"value":150,"pid":812,"limit":"sessionCpu"}`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	open := write("agent_session/812/1799000000/sessionCpu", "warn", now.Add(-2*time.Minute))
+	write("agent_total", "warn", now.Add(-2*time.Minute))
+	write("agent_total", "ok", now.Add(-time.Minute))
+
+	alerts, err := client.OpenAlerts(ctx, org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts) != 1 || alerts[0].EventID != open || alerts[0].Kind != "agent_session" {
+		t.Fatalf("open alerts = %+v", alerts)
+	}
+	tints, err := client.LastTints(ctx, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tints) != 2 {
+		t.Fatalf("tints = %+v", tints)
+	}
+}

@@ -62,3 +62,21 @@ func TestAckDedupKey(t *testing.T) {
 		t.Errorf("cpu: %q", cpu.DedupKey())
 	}
 }
+
+func TestTitleAgentSession(t *testing.T) {
+	for _, tc := range []struct {
+		a           Alert
+		title, text string
+	}{
+		{Alert{NodeName: "dev", Metric: "agent_session", To: wire.TintWarn, Detail: "AI session x uses 150% CPU for 5m."}, "dev: AI session over limit", "AI session x uses 150% CPU for 5m."},
+		{Alert{NodeName: "dev", Metric: "agent_session", From: wire.TintWarn, To: wire.TintOK, Detail: "x"}, "dev: AI sessions back under the limit", "x"},
+		{Alert{NodeName: "dev", Metric: "agent_total", To: wire.TintWarn, Detail: "y"}, "dev: AI sessions use too much CPU", "y"},
+	} {
+		if got := tc.a.Title(); got != tc.title {
+			t.Errorf("title = %q, want %q", got, tc.title)
+		}
+		if got := tc.a.Text(); got != tc.text {
+			t.Errorf("text = %q, want %q", got, tc.text)
+		}
+	}
+}

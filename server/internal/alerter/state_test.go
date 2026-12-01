@@ -1,8 +1,13 @@
 package alerter
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/towertail/towertail/server/internal/clickhouse"
 )
 
 var t0 = time.Unix(1700000000, 0).UTC()
@@ -109,5 +114,27 @@ func TestNodeSeen_Timeout(t *testing.T) {
 	}
 	if !s.due(t0.Add(5 * time.Minute)) {
 		t.Fatal("not due after graceUntil")
+	}
+}
+
+func TestLoadSkipsAgentSession(t *testing.T) {
+	clock := newClock()
+	org, id := uuid.New(), uuid.New()
+	at := clock.Now().Add(-time.Hour)
+	st := restoredStore{rows: []clickhouse.TintRow{
+		{OrgID: org, NodeID: id, Metric: "agent_session/812/1799000000/sessionCpu", Tint: "warn", TS: at, AlertID: uuid.New()},
+		{OrgID: org, NodeID: id, Metric: "agent_total", Tint: "warn", TS: at, AlertID: uuid.New()},
+	}}
+	e := New(nil, clock, nil, st, newFakeConfig(instantSettings()))
+	if err := e.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	session := stateKey{org: org, node: id, metric: "agent_session/812/1799000000/sessionCpu"}
+	total := stateKey{org: org, node: id, metric: "agent_total"}
+	if e.states[session] != nil || e.open[session] != nil {
+		t.Error("a session state was restored")
+	}
+	if e.states[total] == nil || e.open[total] == nil {
+		t.Error("the total state was not restored")
 	}
 }

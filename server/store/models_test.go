@@ -448,3 +448,68 @@ func TestMCPSettingsAllows(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentRuleDefaults(t *testing.T) {
+	var s ServerSettings
+	if err := json.Unmarshal([]byte(`{}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.Agents, DefaultAgentRule()) {
+		t.Fatalf("agents = %+v", s.Agents)
+	}
+	var r AgentRule
+	if err := json.Unmarshal([]byte(`{"sessionCpu":{"value":150}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	want := DefaultAgentRule()
+	want.SessionCPU.Value = 150
+	if !reflect.DeepEqual(r, want) {
+		t.Fatalf("rule = %+v, want %+v", r, want)
+	}
+	if !DefaultServerSettings().Agents.Enabled {
+		t.Error("default settings: agents off")
+	}
+}
+
+func TestAgentRuleClamped(t *testing.T) {
+	r := AgentRule{
+		Notify:      "bad",
+		SessionCPU:  AgentLimit{Value: 1, SustainSeconds: -5, Level: "bad"},
+		SessionHost: AgentLimit{Value: 5, SustainSeconds: 99999, Level: wire.TintCritical},
+		SessionMem:  AgentLimit{Value: 0, SustainSeconds: 10, Level: wire.TintWarn},
+		TotalCPU:    AgentLimit{Value: 0.5, SustainSeconds: 10, Level: wire.TintOK},
+	}.Clamped()
+	if r.SessionCPU != (AgentLimit{Value: 10, SustainSeconds: 0, Level: wire.TintWarn}) {
+		t.Errorf("sessionCpu = %+v", r.SessionCPU)
+	}
+	if r.SessionHost != (AgentLimit{Value: 1, SustainSeconds: 3600, Level: wire.TintCritical}) {
+		t.Errorf("sessionHost = %+v", r.SessionHost)
+	}
+	if r.SessionMem.Value != 0.05 || r.TotalCPU.Level != wire.TintWarn || r.Notify != NotifyAll {
+		t.Errorf("rule = %+v", r)
+	}
+	if big := (AgentRule{SessionCPU: AgentLimit{Value: 1e9}}).Clamped(); big.SessionCPU.Value != 10000 {
+		t.Errorf("sessionCpu max = %v", big.SessionCPU.Value)
+	}
+}
+
+func TestAgentRuleNotifies(t *testing.T) {
+	r := DefaultAgentRule()
+	if !r.Notifies(wire.TintWarn) || !r.Notifies(wire.TintCritical) {
+		t.Error("all: warn or critical not allowed")
+	}
+	r.Notify = NotifyCritical
+	if r.Notifies(wire.TintWarn) || !r.Notifies(wire.TintCritical) {
+		t.Error("critical: wrong result")
+	}
+	r.Notify = NotifyOff
+	if r.Notifies(wire.TintCritical) {
+		t.Error("off: critical allowed")
+	}
+}
+
+func TestMetricAgentsValid(t *testing.T) {
+	if !MetricAgents.Valid() {
+		t.Error("agents is not a valid metric")
+	}
+}
