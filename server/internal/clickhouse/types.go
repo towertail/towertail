@@ -50,6 +50,25 @@ type SampleRow struct {
 	PSIIOSome, PSIIOFull                   *float32
 	MemPressurePct                         *uint8
 	DiskRatioMax, InodesRatioMax           *float32
+
+	// Agent values. They are nil when the sample has no agents block.
+	AgentTotal, AgentActive, AgentIdle *uint16
+	AgentCPU                           *float32
+	AgentRSS                           *uint64
+	AgentProcs                         *uint32
+}
+
+// SetAgents copies the totals of an agent list. The pointer fields are
+// nil for a sample with no list.
+func (s *SampleRow) SetAgents(l *schema.AgentList) {
+	if l == nil {
+		return
+	}
+	clamp := func(v int) *uint16 { return ptr(uint16(min(max(v, 0), math.MaxUint16))) }
+	s.AgentTotal, s.AgentActive, s.AgentIdle = clamp(l.Total), clamp(l.Active), clamp(l.Idle.Count)
+	s.AgentCPU = ptr(float32(max(l.CPUPct, 0)))
+	s.AgentRSS = positive(&l.RSS)
+	s.AgentProcs = ptr(uint32Positive(int64(l.Procs)))
 }
 
 // SetHealth copies the health values of a sample. A value that the sample
@@ -131,6 +150,8 @@ type ProcRow struct {
 	Parent     string
 	ReadBps    *uint64
 	WriteBps   *uint64
+	// AgentPID is the pid of the agent that owns the process, or 0.
+	AgentPID int32
 }
 
 // PortRow is the port footprint of one process in one ports snapshot. A
@@ -189,6 +210,46 @@ type AlertMark struct {
 	SnoozedBy    *uuid.UUID
 }
 
+// AgentRow is one listed agent in one sample.
+type AgentRow struct {
+	TS        time.Time
+	OrgID     uuid.UUID
+	NodeID    uuid.UUID
+	PID       int32
+	StartTS   time.Time
+	Kind      string
+	ParentPID int32
+	CPUPct    float32
+	RSS       uint64
+	Procs     uint32
+	TopPID    int32
+	TopName   string
+	TopCPU    float32
+	Status    string
+}
+
+// AgentCtxRow is the context of one listed agent in one sample. The table
+// keeps the newest row of each session. Drivers is a JSON list.
+type AgentCtxRow struct {
+	OrgID       uuid.UUID
+	NodeID      uuid.UUID
+	PID         int32
+	StartTS     time.Time
+	Kind        string
+	Headless    bool
+	ParentPID   int32
+	SessionID   string
+	Title       string
+	Status      string
+	Version     string
+	Model       string
+	Drivers     string
+	PrimaryKind string
+	Cwd         string
+	Repo        string
+	LastTS      time.Time
+}
+
 // IngestBundle carries every row set derived from one Sample. Ingest
 // handlers build this once and hand it off to the batcher.
 type IngestBundle struct {
@@ -197,4 +258,7 @@ type IngestBundle struct {
 	DiskIO []DiskIORow
 	Procs  []ProcRow
 	Ports  []PortRow
+	// Agents and AgentCtx are empty for a sample with no agents block.
+	Agents   []AgentRow
+	AgentCtx []AgentCtxRow
 }

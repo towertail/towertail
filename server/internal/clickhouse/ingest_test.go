@@ -1,16 +1,22 @@
 package clickhouse
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/config"
@@ -152,5 +158,189 @@ func TestStopSpillsWithoutDelay(t *testing.T) {
 	}
 	if _, ok := sp.oldest(); !ok {
 		t.Fatal("no spill file after stop")
+	}
+}
+
+// batchCall is one prepared batch of a fake connection.
+type batchCall struct {
+	query string
+	rows  [][]any
+}
+
+// fakeConn keeps the batches that flush writes. Other methods panic.
+type fakeConn struct {
+	driver.Conn
+	calls []*batchCall
+}
+
+func (f *fakeConn) PrepareBatch(_ context.Context, query string, _ ...driver.PrepareBatchOption) (driver.Batch, error) {
+	call := &batchCall{query: query}
+	f.calls = append(f.calls, call)
+	return &fakeBatch{call: call}, nil
+}
+
+type fakeBatch struct {
+	driver.Batch
+	call *batchCall
+}
+
+func (b *fakeBatch) Append(v ...any) error { b.call.rows = append(b.call.rows, v); return nil }
+func (b *fakeBatch) Send() error           { return nil }
+
+var (
+	columnList  = regexp.MustCompile(`(?s)\(([^)]*)\)\s*$`)
+	createTable = `(?s)CREATE TABLE IF NOT EXISTS \{\{\.DB\}\}\.%s\n\((.*?)\n\)\nENGINE`
+)
+
+// migrationColumns gives the column names of a table in migration 00016.
+func migrationColumns(t *testing.T, table string) []string {
+	t.Helper()
+	body, err := migrationsFS.ReadFile("migrations/00016_agents.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(strings.Replace(createTable, "%s", table, 1)).FindSubmatch(body)
+	if m == nil {
+		t.Fatalf("table %s not in 00016_agents.sql", table)
+	}
+	var cols []string
+	for _, line := range strings.Split(string(m[1]), "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			cols = append(cols, f[0])
+		}
+	}
+	return cols
+}
+
+func TestFlushColumnsAgents(t *testing.T) {
+	now := time.Now().UTC()
+	fc := &fakeConn{}
+	c := &Client{db: "t", conn: fc}
+	set := flushSet{
+		samples: []SampleRow{{TS: now}},
+		procs:   []ProcRow{{TS: now, AgentPID: 7}},
+		agents:  []AgentRow{{TS: now, PID: 7}},
+		ctx:     []AgentCtxRow{{PID: 7, LastTS: now}},
+	}
+	if err := c.flush(context.Background(), set); err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]*batchCall{}
+	for _, call := range fc.calls {
+		table := strings.Fields(call.query)[2]
+		calls[strings.TrimPrefix(table, "t.")] = call
+	}
+	for _, tc := range []struct {
+		table string
+		want  []string
+	}{
+		{"samples_raw", []string{"agent_total", "agent_active", "agent_cpu_pct", "agent_rss", "agent_procs", "agent_idle_count"}},
+		{"procs_topn", []string{"agent_pid"}},
+	} {
+		call := calls[tc.table]
+		if call == nil {
+			t.Fatalf("no insert into %s", tc.table)
+		}
+		var cols []string
+		for _, c := range strings.Split(columnList.FindStringSubmatch(call.query)[1], ",") {
+			cols = append(cols, strings.TrimSpace(c))
+		}
+		if len(cols) != len(call.rows[0]) {
+			t.Errorf("%s: %d columns, %d values", tc.table, len(cols), len(call.rows[0]))
+		}
+		for _, w := range tc.want {
+			if !slices.Contains(cols, w) {
+				t.Errorf("%s: column %s not in the insert", tc.table, w)
+			}
+		}
+	}
+	// These inserts have no column list, so the values must match the table.
+	for _, table := range []string{"agent_sessions", "agent_session_ctx"} {
+		call := calls[table]
+		if call == nil {
+			t.Fatalf("no insert into %s", table)
+		}
+		if cols := migrationColumns(t, table); len(cols) != len(call.rows[0]) {
+			t.Errorf("%s: %d columns %v, %d values", table, len(cols), cols, len(call.rows[0]))
+		}
+	}
+}
+
+func writeGzipLines(path string, lines ...[]byte) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	for _, l := range lines {
+		if _, err := gz.Write(append(l, '\n')); err != nil {
+			return err
+		}
+	}
+	return gz.Close()
+}
+
+func TestSpillOldBundle(t *testing.T) {
+	sp, err := newSpill(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A bundle from before agents: the JSON has no agent keys.
+	raw, err := json.Marshal(bundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "Agents")
+	delete(m, "AgentCtx")
+	var sample map[string]json.RawMessage
+	if err := json.Unmarshal(m["Sample"], &sample); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"AgentTotal", "AgentActive", "AgentIdle", "AgentCPU", "AgentRSS", "AgentProcs"} {
+		delete(sample, k)
+	}
+	m["Sample"], _ = json.Marshal(sample)
+	line, _ := json.Marshal(m)
+	if err := writeGzipLines(filepath.Join(sp.dir, "00000000000000000001"+spillExt), line); err != nil {
+		t.Fatal(err)
+	}
+	path, ok := sp.oldest()
+	if !ok {
+		t.Fatal("no spill file")
+	}
+	got, err := sp.read(path)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("read = %v, %v", got, err)
+	}
+	if b := got[0]; b.Agents != nil || b.AgentCtx != nil || b.Sample.AgentCPU != nil || len(b.Disks) != 1 {
+		t.Fatalf("old bundle = %+v", b)
+	}
+}
+
+// A new bundle keeps its agent rows through the spill.
+func TestSpillAgentRows(t *testing.T) {
+	sp, err := newSpill(t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bundle()
+	b.Sample.AgentCPU = ptr(float32(12.5))
+	b.Agents = []AgentRow{{TS: b.Sample.TS, PID: 4, Kind: "claude"}}
+	b.AgentCtx = []AgentCtxRow{{PID: 4, Title: "t", Drivers: "[]", LastTS: b.Sample.TS}}
+	if err := sp.write([]IngestBundle{b}); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := sp.oldest()
+	got, err := sp.read(path)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("read = %v, %v", got, err)
+	}
+	if g := got[0]; len(g.Agents) != 1 || g.Agents[0].Kind != "claude" || g.AgentCtx[0].Title != "t" || g.Sample.AgentCPU == nil || *g.Sample.AgentCPU != 12.5 {
+		t.Fatalf("bundle = %+v", g)
 	}
 }

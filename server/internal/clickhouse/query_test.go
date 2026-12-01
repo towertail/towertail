@@ -157,6 +157,9 @@ func TestMetricFamily(t *testing.T) {
 	}{
 		{tier1m, "cpu", familySamples, nil},
 		{tier1m, "load", familyHealth, nil},
+		{tier1m, "agent_cpu", familyAgents, nil},
+		{tier1h, "agent_mem", familyAgents, nil},
+		{tierRaw, "agent_cpu", familySamples, nil},
 		{tier1h, "load_1", familyHealth, nil},
 		{tier5m, "psi_mem_full", familyHealth, nil},
 		{tierRaw, "zombies", familySamples, nil},
@@ -183,6 +186,9 @@ func TestMetricNames(t *testing.T) {
 		"pids", "files", "psi_cpu", "psi_mem", "psi_mem_full", "psi_io", "psi_io_full", "mem_pressure",
 	}
 	want = append(want, "load")
+	if a := AgentMetricNames(); !slices.Equal(a, []string{"agent_cpu", "agent_mem"}) {
+		t.Fatalf("AgentMetricNames = %v", a)
+	}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("MetricNames = %v, want %v", got, want)

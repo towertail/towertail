@@ -300,8 +300,13 @@ func decodeSample(line []byte, orgID, nodeID uuid.UUID) (clickhouse.IngestBundle
 				Parent:     p.Parent,
 				ReadBps:    rbps,
 				WriteBps:   wbps,
+				AgentPID:   p.AgentPID,
 			})
 		}
+	}
+	if s.Agents != nil {
+		b.Sample.SetAgents(s.Agents)
+		b.Agents, b.AgentCtx = agentRows(s.Agents, ts, orgID, nodeID)
 	}
 	if s.Ports != nil {
 		b.Ports = portRows(s.Ports, ts, orgID, nodeID)
@@ -331,6 +336,51 @@ func portRows(l *schema.PortList, sampleTS time.Time, orgID, nodeID uuid.UUID) [
 		})
 	}
 	return out
+}
+
+// agentRows gives a series row and a context row for each listed agent.
+// The idle items have no rows. An item with no valid start time has none.
+func agentRows(l *schema.AgentList, ts time.Time, orgID, nodeID uuid.UUID) ([]clickhouse.AgentRow, []clickhouse.AgentCtxRow) {
+	var (
+		rows []clickhouse.AgentRow
+		ctxs []clickhouse.AgentCtxRow
+	)
+	for _, it := range l.Items {
+		start, err := time.Parse(time.RFC3339Nano, it.StartTS)
+		if err != nil {
+			continue
+		}
+		start = start.UTC()
+		row := clickhouse.AgentRow{
+			TS: ts, OrgID: orgID, NodeID: nodeID, PID: it.PID, StartTS: start, Kind: it.Kind, ParentPID: it.ParentPID,
+			CPUPct: float32(max(it.CPUPct, 0)), RSS: uint64Positive(it.RSS), Procs: uint32Positive(it.Procs),
+		}
+		if it.Top != nil {
+			row.TopPID, row.TopName, row.TopCPU = it.Top.PID, it.Top.Name, float32(max(it.Top.CPUPct, 0))
+		}
+		ctx := clickhouse.AgentCtxRow{
+			OrgID: orgID, NodeID: nodeID, PID: it.PID, StartTS: start, Kind: it.Kind, Headless: it.Headless,
+			ParentPID: it.ParentPID, Cwd: it.Cwd, Repo: it.Repo, Drivers: "[]", LastTS: ts,
+		}
+		if se := it.Session; se != nil {
+			row.Status = se.Status
+			ctx.SessionID, ctx.Title, ctx.Status, ctx.Version, ctx.Model = se.ID, se.Title, se.Status, se.Version, se.Model
+		}
+		for _, d := range it.Drivers {
+			if d.Primary {
+				ctx.PrimaryKind = d.Kind
+				break
+			}
+		}
+		if len(it.Drivers) > 0 {
+			if b, err := json.Marshal(it.Drivers); err == nil {
+				ctx.Drivers = string(b)
+			}
+		}
+		rows = append(rows, row)
+		ctxs = append(ctxs, ctx)
+	}
+	return rows, ctxs
 }
 
 // ports16 converts port numbers and drops the values that are not ports.

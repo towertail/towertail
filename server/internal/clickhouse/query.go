@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -271,9 +270,12 @@ type rollupCol struct {
 const (
 	familySamples = "samples"
 	familyHealth  = "health"
+	familyAgents  = "agents"
 )
 
 func health(name string) rollupCol { return rollupCol{familyHealth, "avg_" + name, "max_" + name} }
+
+func agentCol(name string) rollupCol { return rollupCol{familyAgents, "avg_" + name, "max_" + name} }
 
 var rollupCols = map[string]rollupCol{
 	"cpu":          {familySamples, "cpu_pct_avg", "cpu_pct_max"},
@@ -296,6 +298,8 @@ var rollupCols = map[string]rollupCol{
 	"psi_io":       health("psi_io"),
 	"psi_io_full":  health("psi_io_full"),
 	"mem_pressure": health("mem_pressure"),
+	"agent_cpu":    agentCol("agent_cpu"),
+	"agent_mem":    agentCol("agent_mem"),
 }
 
 // ratioOf is the expression of used/max, or null when max is not positive.
@@ -326,11 +330,36 @@ var rawExprs = map[string]string{
 	"psi_io":       "toFloat64(psi_io_some)",
 	"psi_io_full":  "toFloat64(psi_io_full)",
 	"mem_pressure": "toFloat64(mem_pressure_pct)",
+	"agent_cpu":    "toFloat64(agent_cpu_pct) / greatest(toFloat64(cpu_cores), 1)",
+	"agent_mem":    "toFloat64(agent_rss) / greatest(toFloat64(mem_total), 1)",
 }
 
-// MetricNames gives the sorted names that the history queries accept. It
-// includes the alias load.
-func MetricNames() []string { return slices.Sorted(maps.Keys(rawExprs)) }
+// MetricNames gives the sorted names that the host history tools list. It
+// includes the alias load. It leaves out the agent metrics: the frozen
+// MCP v1 schema does not name them. The history queries accept them
+// (see AgentMetricNames).
+func MetricNames() []string {
+	return slices.Sorted(func(yield func(string) bool) {
+		for m := range rawExprs {
+			if rollupCols[m].family != familyAgents && !yield(m) {
+				return
+			}
+		}
+	})
+}
+
+// AgentMetricNames gives the sorted names of the agent metrics. The history
+// queries read them like any other metric.
+func AgentMetricNames() []string {
+	var out []string
+	for m := range rawExprs {
+		if rollupCols[m].family == familyAgents {
+			out = append(out, m)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // metricFamily gives the family of the table that has the metric in the
 // tier. The raw tier has one table for all the metrics.
@@ -419,6 +448,9 @@ type NodeLatest struct {
 	Load1    float64
 	NetRxBps uint64
 	NetTxBps uint64
+	// AgentCPU is the CPU of the AI sessions as a percent of the host. It is
+	// nil when the newest sample has no agents block.
+	AgentCPU *float64
 }
 
 // LatestByNode gives the newest sample of each node of the org that has a
@@ -427,7 +459,8 @@ func (c *Client) LatestByNode(ctx context.Context, orgID uuid.UUID, since time.T
 	rows, err := c.conn.Query(ctx,
 		"SELECT node_id, max(ts), toFloat64(argMax(cpu_pct, ts)), "+
 			"toFloat64(argMax(mem_used, ts)) / greatest(toFloat64(argMax(mem_total, ts)), 1), "+
-			"toFloat64(argMax(cpu_load_1, ts)), argMax(net_rx_bps, ts), argMax(net_tx_bps, ts) "+
+			"toFloat64(argMax(cpu_load_1, ts)), argMax(net_rx_bps, ts), argMax(net_tx_bps, ts), "+
+			"toNullable(toFloat64(argMax(agent_cpu_pct, ts))) / greatest(toFloat64(argMax(cpu_cores, ts)), 1) "+
 			"FROM "+c.table("samples_raw")+" WHERE org_id = ? AND ts >= ? GROUP BY node_id ORDER BY node_id", orgID, since)
 	if err != nil {
 		return nil, err
@@ -436,7 +469,7 @@ func (c *Client) LatestByNode(ctx context.Context, orgID uuid.UUID, since time.T
 	var out []NodeLatest
 	for rows.Next() {
 		var n NodeLatest
-		if err := rows.Scan(&n.NodeID, &n.TS, &n.CPUPct, &n.MemRatio, &n.Load1, &n.NetRxBps, &n.NetTxBps); err != nil {
+		if err := rows.Scan(&n.NodeID, &n.TS, &n.CPUPct, &n.MemRatio, &n.Load1, &n.NetRxBps, &n.NetTxBps, &n.AgentCPU); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

@@ -282,6 +282,20 @@ GROUP BY ts_minute, org_id, node_id;
 
 A second MV rolls `samples_1m` into `samples_5m` with TTL 90 days. Card views pick the right resolution for the time range requested.
 
+### 2.7a AI agent sessions (migration 00016)
+
+The sampler lists a session only above its CPU or memory limit. The server stores these tables. Idle sessions have no rows (D2).
+
+| Table | Content | TTL |
+| --- | --- | --- |
+| `samples_raw` `agent_*` columns | Totals of the agents block. Null when the sample has none. | as `samples_raw` |
+| `procs_topn.agent_pid` | The agent that owns the process. 0 means none. | 1 h |
+| `agent_sessions` | One row for each listed session of each sample. Key `(org_id, node_id, pid, start_ts, ts)`. | 7 d |
+| `agent_sessions_1m` | Per minute: avg and max CPU, max memory, max procs, the top process. | 30 d |
+| `agent_session_ctx` | The newest context of a session (title, status, model, drivers, cwd, repo). ReplacingMergeTree on `last_ts`; the ingest upserts it with each sample (D1). Read it with `FINAL`. | 90 d after `last_ts` |
+| `agent_details` | The trace of an alert, as JSON. | 90 d |
+| `agents_1m`, `agents_5m`, `agents_1h` | Rollups of the AI share of the host (`agent_cpu`, `agent_mem`). | 30 d, 90 d, 365 d |
+
 ### 2.7 Retention tuning
 
 Retention is a server config knob (`CH_RETENTION_RAW_DAYS` etc.); boot-time `ALTER TABLE … MODIFY TTL` is a standard ClickHouse op.

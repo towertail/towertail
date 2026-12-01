@@ -129,7 +129,7 @@ func (b *batcher) run() {
 		case bundle := <-b.in:
 			pending = append(pending, bundle)
 			// Rough byte estimate, avoids JSON-marshal overhead in hot path.
-			bytes += 256 + 64*len(bundle.Disks) + 80*len(bundle.DiskIO) + 256*len(bundle.Procs)
+			bytes += 256 + 64*len(bundle.Disks) + 80*len(bundle.DiskIO) + 256*len(bundle.Procs) + 128*len(bundle.Agents) + 512*len(bundle.AgentCtx)
 			if len(pending) >= maxRows || bytes >= maxBytes {
 				flush("size")
 			}
@@ -207,32 +207,39 @@ func (b *batcher) wait(d time.Duration) bool {
 func rowCount(bundles []IngestBundle) int {
 	n := 0
 	for _, bd := range bundles {
-		n += 1 + len(bd.Disks) + len(bd.DiskIO) + len(bd.Procs) + len(bd.Ports)
+		n += 1 + len(bd.Disks) + len(bd.DiskIO) + len(bd.Procs) + len(bd.Ports) + len(bd.Agents) + len(bd.AgentCtx)
 	}
 	return n
 }
 
-// insert writes the rows of the bundles to their tables.
-func (c *Client) insert(ctx context.Context, bundles []IngestBundle) error {
-	var (
-		samples []SampleRow
-		disks   []DiskRow
-		ios     []DiskIORow
-		procs   []ProcRow
-		ports   []PortRow
-	)
-	for _, bd := range bundles {
-		samples = append(samples, bd.Sample)
-		disks = append(disks, bd.Disks...)
-		ios = append(ios, bd.DiskIO...)
-		procs = append(procs, bd.Procs...)
-		ports = append(ports, bd.Ports...)
-	}
-	return c.flush(ctx, samples, disks, ios, procs, ports)
+// flushSet is the rows of a batch, grouped by table.
+type flushSet struct {
+	samples []SampleRow
+	disks   []DiskRow
+	ios     []DiskIORow
+	procs   []ProcRow
+	ports   []PortRow
+	agents  []AgentRow
+	ctx     []AgentCtxRow
 }
 
-func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow, ios []DiskIORow, procs []ProcRow, ports []PortRow) error {
-	if len(samples) > 0 {
+// insert writes the rows of the bundles to their tables.
+func (c *Client) insert(ctx context.Context, bundles []IngestBundle) error {
+	var set flushSet
+	for _, bd := range bundles {
+		set.samples = append(set.samples, bd.Sample)
+		set.disks = append(set.disks, bd.Disks...)
+		set.ios = append(set.ios, bd.DiskIO...)
+		set.procs = append(set.procs, bd.Procs...)
+		set.ports = append(set.ports, bd.Ports...)
+		set.agents = append(set.agents, bd.Agents...)
+		set.ctx = append(set.ctx, bd.AgentCtx...)
+	}
+	return c.flush(ctx, set)
+}
+
+func (c *Client) flush(ctx context.Context, set flushSet) error {
+	if len(set.samples) > 0 {
 		// Explicit column list skips `ingested_at` (defaulted in the
 		// table DDL) so the row count matches `Append` arity.
 		insertSamples := `INSERT INTO ` + c.table("samples_raw") + ` (
@@ -246,13 +253,14 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			errors,
 			zombies, pids_used, pids_max, files_used, files_max,
 			psi_cpu_some, psi_mem_some, psi_mem_full, psi_io_some, psi_io_full,
-			mem_pressure_pct, disk_ratio_max, inodes_ratio_max
+			mem_pressure_pct, disk_ratio_max, inodes_ratio_max,
+			agent_total, agent_active, agent_cpu_pct, agent_rss, agent_procs, agent_idle_count
 		)`
 		batch, err := c.conn.PrepareBatch(ctx, insertSamples)
 		if err != nil {
 			return err
 		}
-		for _, s := range samples {
+		for _, s := range set.samples {
 			if err := batch.Append(
 				s.TS, s.OrgID, s.NodeID, s.SchemaV,
 				s.HostName, s.HostOS, s.HostArch, s.HostKernel, s.HostUptimeS, s.HostSampler, s.HostMachineID,
@@ -265,6 +273,7 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 				s.Zombies, s.PidsUsed, s.PidsMax, s.FilesUsed, s.FilesMax,
 				s.PSICPUSome, s.PSIMemSome, s.PSIMemFull, s.PSIIOSome, s.PSIIOFull,
 				s.MemPressurePct, s.DiskRatioMax, s.InodesRatioMax,
+				s.AgentTotal, s.AgentActive, s.AgentCPU, s.AgentRSS, s.AgentProcs, s.AgentIdle,
 			); err != nil {
 				return err
 			}
@@ -273,12 +282,12 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			return err
 		}
 	}
-	if len(disks) > 0 {
+	if len(set.disks) > 0 {
 		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("disks"))
 		if err != nil {
 			return err
 		}
-		for _, d := range disks {
+		for _, d := range set.disks {
 			if err := batch.Append(d.TS, d.OrgID, d.NodeID, d.Mount, d.FS, d.Used, d.Total, d.InodesUsed, d.InodesTotal); err != nil {
 				return err
 			}
@@ -287,12 +296,12 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			return err
 		}
 	}
-	if len(ios) > 0 {
+	if len(set.ios) > 0 {
 		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("disk_io_devices"))
 		if err != nil {
 			return err
 		}
-		for _, d := range ios {
+		for _, d := range set.ios {
 			if err := batch.Append(d.TS, d.OrgID, d.NodeID, d.Device, d.ReadBps, d.WriteBps, d.ReadCum, d.WriteCum); err != nil {
 				return err
 			}
@@ -301,24 +310,24 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			return err
 		}
 	}
-	if len(procs) > 0 {
+	if len(set.procs) > 0 {
 		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("procs_topn")+` (
 			ts, org_id, node_id,
 			pid, ppid, name, cmd, user_name,
 			cpu_pct, rss, threads, state, start_ts,
 			read_bytes, write_bytes,
-			cwd, repo, parent, read_bps, write_bps, cmd_hash
+			cwd, repo, parent, read_bps, write_bps, cmd_hash, agent_pid
 		)`)
 		if err != nil {
 			return err
 		}
-		for _, p := range procs {
+		for _, p := range set.procs {
 			if err := batch.Append(
 				p.TS, p.OrgID, p.NodeID,
 				p.PID, p.PPID, p.Name, p.Cmd, p.UserName,
 				p.CPUPct, p.RSS, p.Threads, p.State, p.StartTS,
 				p.ReadBytes, p.WriteBytes,
-				p.Cwd, p.Repo, p.Parent, p.ReadBps, p.WriteBps, wire.CmdHash(p.Cmd),
+				p.Cwd, p.Repo, p.Parent, p.ReadBps, p.WriteBps, wire.CmdHash(p.Cmd), p.AgentPID,
 			); err != nil {
 				return err
 			}
@@ -327,13 +336,48 @@ func (c *Client) flush(ctx context.Context, samples []SampleRow, disks []DiskRow
 			return err
 		}
 	}
-	if len(ports) > 0 {
+	if len(set.ports) > 0 {
 		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("proc_ports"))
 		if err != nil {
 			return err
 		}
-		for _, p := range ports {
+		for _, p := range set.ports {
 			if err := batch.Append(p.TS, p.OrgID, p.NodeID, p.PID, p.Name, p.User, nonNil(p.ListenTCP), nonNil(p.ListenUDP), p.EstIn, p.EstOut); err != nil {
+				return err
+			}
+		}
+		if err := batch.Send(); err != nil {
+			return err
+		}
+	}
+	if len(set.agents) > 0 {
+		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("agent_sessions"))
+		if err != nil {
+			return err
+		}
+		for _, a := range set.agents {
+			if err := batch.Append(
+				a.TS, a.OrgID, a.NodeID, a.PID, a.StartTS, a.Kind, a.ParentPID,
+				a.CPUPct, a.RSS, a.Procs, a.TopPID, a.TopName, a.TopCPU, a.Status,
+			); err != nil {
+				return err
+			}
+		}
+		if err := batch.Send(); err != nil {
+			return err
+		}
+	}
+	if len(set.ctx) > 0 {
+		batch, err := c.conn.PrepareBatch(ctx, "INSERT INTO "+c.table("agent_session_ctx"))
+		if err != nil {
+			return err
+		}
+		for _, x := range set.ctx {
+			if err := batch.Append(
+				x.OrgID, x.NodeID, x.PID, x.StartTS, x.Kind, x.Headless, x.ParentPID,
+				x.SessionID, x.Title, x.Status, x.Version, x.Model, x.Drivers,
+				x.PrimaryKind, x.Cwd, x.Repo, x.LastTS,
+			); err != nil {
 				return err
 			}
 		}

@@ -550,3 +550,63 @@ func TestIngestObservesSampler(t *testing.T) {
 		t.Fatal("Supports after ingest = false")
 	}
 }
+
+func TestDecodeSampleAgents(t *testing.T) {
+	head := `{"v":1,"ts":"2026-04-23T10:00:00.000Z",
+		"host":{"name":"x","os":"linux","arch":"amd64","kernel":"6.6","uptime_s":1,"sampler":"1.8.0"},
+		"cpu":{"pct":1,"load_1":0,"load_5":0,"load_15":0,"cores":8},
+		"mem":{"used":1,"total":100},"swap":{"used":0,"total":0},`
+	org, node := uuid.New(), uuid.New()
+	b, _, err := decodeSample([]byte(head+`
+		"procs":{"total":3,"visible":3,"root":false,"items":[
+			{"pid":10,"name":"claude","cpu_pct":1,"rss":5,"agent_pid":10},
+			{"pid":11,"name":"go","cpu_pct":300,"rss":9,"agent_pid":10},
+			{"pid":50,"name":"sshd","cpu_pct":0,"rss":1}]},
+		"agents":{"total":4,"active":2,"cpu_pct":310.5,"rss":2048,"procs":6,
+			"idle":{"count":2,"cpu_pct":0.5,"rss":100,"items":[
+				{"pid":80,"start_ts":"2026-04-23T08:00:00Z","kind":"claude","cpu_pct":0.1,"rss":50}]},
+			"items":[
+				{"pid":10,"start_ts":"2026-04-23T09:00:00Z","kind":"claude","headless":true,
+				 "session":{"id":"s1","title":"Fix tests","status":"busy","version":"2.1","model":"opus"},
+				 "drivers":[{"kind":"tmux","pid":9,"primary":false},{"kind":"ci","pid":8,"primary":true,"ctx":{"job":"7"}}],
+				 "cwd":"/src/app","repo":"app","cpu_pct":301,"rss":1500,"procs":4,
+				 "top":{"pid":11,"name":"go","cpu_pct":300}},
+				{"pid":20,"start_ts":"2026-04-23T09:30:00Z","kind":"codex","parent_pid":10,"cpu_pct":9.5,"rss":548,"procs":2}]},
+		"errors":[]}`), org, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Sample
+	if s.AgentTotal == nil || *s.AgentTotal != 4 || *s.AgentActive != 2 || *s.AgentIdle != 2 || *s.AgentCPU != 310.5 || *s.AgentRSS != 2048 || *s.AgentProcs != 6 {
+		t.Errorf("sample agent values = %v %v %v %v %v %v", s.AgentTotal, s.AgentActive, s.AgentIdle, s.AgentCPU, s.AgentRSS, s.AgentProcs)
+	}
+	if len(b.Procs) != 3 || b.Procs[0].AgentPID != 10 || b.Procs[1].AgentPID != 10 || b.Procs[2].AgentPID != 0 {
+		t.Errorf("agent_pid of the proc rows = %+v", b.Procs)
+	}
+	if len(b.Agents) != 2 || len(b.AgentCtx) != 2 {
+		t.Fatalf("rows = %d agents, %d ctx, want 2 each (no idle row)", len(b.Agents), len(b.AgentCtx))
+	}
+	a := b.Agents[0]
+	start := time.Date(2026, 4, 23, 9, 0, 0, 0, time.UTC)
+	if a.PID != 10 || !a.StartTS.Equal(start) || a.Kind != "claude" || a.CPUPct != 301 || a.RSS != 1500 || a.Procs != 4 ||
+		a.TopPID != 11 || a.TopName != "go" || a.TopCPU != 300 || a.Status != "busy" || !a.TS.Equal(time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("agent row = %+v", a)
+	}
+	x := b.AgentCtx[0]
+	if x.SessionID != "s1" || x.Title != "Fix tests" || x.Model != "opus" || x.Version != "2.1" || !x.Headless || x.PrimaryKind != "ci" ||
+		x.Cwd != "/src/app" || x.Repo != "app" || !x.LastTS.Equal(a.TS) || !strings.Contains(x.Drivers, `"job":"7"`) {
+		t.Errorf("ctx row = %+v", x)
+	}
+	if sub := b.Agents[1]; sub.ParentPID != 10 || sub.TopName != "" || b.AgentCtx[1].Drivers != "[]" || b.AgentCtx[1].Title != "" {
+		t.Errorf("sub-agent rows = %+v %+v", sub, b.AgentCtx[1])
+	}
+
+	// No agents block: nil values and no rows.
+	b, _, err = decodeSample([]byte(head+`"errors":[]}`), org, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Sample.AgentTotal != nil || b.Sample.AgentCPU != nil || b.Agents != nil || b.AgentCtx != nil {
+		t.Errorf("sample with no agents = %+v", b)
+	}
+}
