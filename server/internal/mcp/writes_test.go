@@ -641,8 +641,8 @@ func TestWriteToolsNeedActions(t *testing.T) {
 	user := uuid.New()
 	tok := store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindOAuth, UserID: &user, Scopes: []store.Scope{store.ScopeAlertsWrite}}
 	s := New(f, Options{Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Settings: st})
-	if got := len(s.Tools(ToolSetLatest)); got != 25 {
-		t.Fatalf("%d tools, want 25", got)
+	if got := len(s.Tools(ToolSetLatest)); got != 26 {
+		t.Fatalf("%d tools, want 26", got)
 	}
 	_, _, err = s.ackAlert(ctxOf(tok, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
 	if err == nil || err.Error() != "Changes are not available on this server." {
@@ -776,5 +776,74 @@ func TestWriteAuditLog(t *testing.T) {
 	}
 	if !strings.Contains(audit[0], "client=Claude") || !strings.Contains(audit[0], "targets=[alert:"+e.open.String()+"]") {
 		t.Errorf("ok line = %q", audit[0])
+	}
+}
+
+func TestSetThresholdsAgentCPU(t *testing.T) {
+	e := newWriteEnv(t, store.AIChangesAlertsAndRules)
+	cs := e.admin(t)
+	def := store.DefaultAgentRule()
+
+	org := decode[SetThresholdsOut](t, call(t, cs, "set_thresholds", map[string]any{"metric": "agent_cpu", "critical": 200, "sustain_seconds": 60, "notify": "critical"}))
+	got := e.settings(t).Agents
+	if got.SessionCPU.Value != 200 || got.SessionCPU.Level != wire.TintCritical || got.SessionCPU.SustainSeconds != 60 || got.Notify != store.NotifyCritical || got.SessionMem != def.SessionMem {
+		t.Fatalf("org rule = %+v", got)
+	}
+	ef := org.Effective
+	if org.Target != "org" || org.Change.BackupID == "" || ef.Metric != "agent_cpu" || ef.Critical == nil || *ef.Critical != 200 || ef.Warn != nil || ef.Unit != "percent of one core" || *ef.SustainSeconds != 60 || ef.Notify != "critical" {
+		t.Fatalf("org out = %+v", org)
+	}
+
+	host := decode[SetThresholdsOut](t, call(t, cs, "set_thresholds", map[string]any{"host": "web-1", "metric": "agent_mem", "warn": 0.4}))
+	n := e.node(t, e.web.ID).CustomAgents
+	if n == nil || n.SessionMem.Value != 0.4 || n.SessionMem.Level != wire.TintWarn || n.SessionCPU.Value != 200 {
+		t.Fatalf("host rule = %+v", n)
+	}
+	if host.Target != "web-1" || host.Change.BackupID == "" || host.Effective.Warn == nil || *host.Effective.Warn != 0.4 || host.Effective.Unit != "ratio 0 to 1" {
+		t.Fatalf("host out = %+v", host)
+	}
+	if e.settings(t).Agents.SessionMem != def.SessionMem {
+		t.Fatal("the host call changed the org rule")
+	}
+
+	cleared := decode[SetThresholdsOut](t, call(t, cs, "set_thresholds", map[string]any{"host": "web-1", "metric": "agent_mem", "clear": true}))
+	if e.node(t, e.web.ID).CustomAgents != nil || *cleared.Effective.Warn != def.SessionMem.Value {
+		t.Fatalf("clear: %+v", cleared.Effective)
+	}
+
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"low":    {map[string]any{"metric": "agent_cpu", "warn": 5}, "agent_cpu must be from 10 to 10000"},
+		"ratio":  {map[string]any{"metric": "agents_total_cpu", "warn": 1.5}, "must be from 0.05 to 1"},
+		"agents": {map[string]any{"metric": "agents", "warn": 1}, "agents has no limits"},
+	} {
+		if msg := failure(t, call(t, cs, "set_thresholds", tc.args)); !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: %q, want %q", name, msg, tc.want)
+		}
+	}
+}
+
+func TestSetThresholdsAgentBothLevels(t *testing.T) {
+	e := newWriteEnv(t, store.AIChangesAlertsAndRules)
+	before := e.settings(t).Agents
+	msg := failure(t, call(t, e.admin(t), "set_thresholds", map[string]any{"metric": "agent_host_cpu", "warn": 0.3, "critical": 0.6}))
+	if !strings.Contains(msg, "one value and one level") {
+		t.Fatalf("msg = %q", msg)
+	}
+	if e.settings(t).Agents != before {
+		t.Fatal("the failed call changed the rule")
+	}
+}
+
+func TestMuteMetricAgents(t *testing.T) {
+	e := newWriteEnv(t, store.AIChangesAlertsAndRules)
+	out := decode[MuteMetricOut](t, call(t, e.admin(t), "mute_metric", map[string]any{"metric": "agents", "host": "web-1"}))
+	if out.Target != "web-1" || !slices.Equal(out.Muted, []string{"agents"}) || !e.node(t, e.web.ID).MutedSignals.Has(store.MetricAgents) {
+		t.Fatalf("out = %+v", out)
+	}
+	if msg := failure(t, call(t, e.admin(t), "mute_metric", map[string]any{"metric": "nope"})); !strings.Contains(msg, "long, agents") {
+		t.Fatalf("bad metric: %q", msg)
 	}
 }

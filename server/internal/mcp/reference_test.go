@@ -95,3 +95,26 @@ func TestReferenceUnknownTopic(t *testing.T) {
 		t.Fatalf("err = %v, want an input error", err)
 	}
 }
+
+func TestReferenceAISessions(t *testing.T) {
+	cs := connect(t, newFake(), tokenA())
+	out := decode[ReferenceOut](t, call(t, cs, "reference", map[string]any{"topic": "ai_sessions"}))
+	facts := map[string]ReferenceFact{}
+	for _, f := range out.Facts {
+		if _, dup := facts[f.Name]; dup {
+			t.Errorf("duplicate fact %s", f.Name)
+		}
+		facts[f.Name] = f
+	}
+	if f := facts["agent_cpu"]; f.Value == nil || *f.Value != 100 || f.Unit != "percent of one core" {
+		t.Errorf("agent_cpu = %+v", f)
+	}
+	if f := facts["agents_total_cpu"]; f.Value == nil || *f.Value != 0.8 || f.Unit != "ratio 0 to 1" {
+		t.Errorf("agents_total_cpu = %+v", f)
+	}
+	for _, name := range []string{"session", "driver", "idle", "agent_host_cpu", "agent_mem", "agent_pid.retention", "trace"} {
+		if _, ok := facts[name]; !ok {
+			t.Errorf("missing fact %s", name)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,41 @@ func TestSuggestThresholdsToolDefaults(t *testing.T) {
 	f.suggestErr = query.ErrBadRange
 	if res := call(t, cs, "suggest_thresholds", map[string]any{"metric": "mem"}); !res.IsError {
 		t.Fatalf("want an error: %s", text(res))
+	}
+}
+
+func TestSuggestThresholdsAgentsTotal(t *testing.T) {
+	f := newFake()
+	f.suggest = &query.Suggestion{
+		From: now.Add(-7 * 24 * time.Hour), To: now, Approximate: true, Resolution: time.Minute,
+		Agent: store.AgentTotalCPU, Hosts: 1, ActualAlerts: 2, Percentiles: map[string]float64{"p95": 0.5},
+		Candidates: []query.Candidate{{Pair: store.ThresholdPair{Warn: 0.8, Critical: 0.8}, SustainSeconds: 300, Current: true, Count: alerter.ReplayCount{Alerts: 1}}},
+	}
+	cs := connect(t, f, tokenA())
+	out := decode[SuggestThresholdsOut](t, call(t, cs, "suggest_thresholds", map[string]any{
+		"metric": "agents_total_cpu", "candidates": []map[string]any{{"warn": 0.6, "critical": 0.6}},
+	}))
+	if r := f.gotSuggest; r.Agent != store.AgentTotalCPU || r.Metric != "" || len(r.Candidates) != 1 || r.Candidates[0].Warn != 0.6 {
+		t.Fatalf("request = %+v", r)
+	}
+	if out.Metric != "agents_total_cpu" || out.Unit != "ratio 0 to 1" || len(out.Candidates) != 1 || !out.Candidates[0].Current {
+		t.Fatalf("out = %+v", out)
+	}
+
+	f.suggest.Agent = store.AgentSessionCPU
+	cpu := decode[SuggestThresholdsOut](t, call(t, cs, "suggest_thresholds", map[string]any{
+		"metric": "agent_cpu", "candidates": []map[string]any{{"warn": 150, "critical": 300}},
+	}))
+	if cpu.Unit != "percent of one core" || f.gotSuggest.Candidates[0].Critical != 300 {
+		t.Fatalf("agent_cpu = %+v, req %+v", cpu, f.gotSuggest)
+	}
+	for name, args := range map[string]map[string]any{
+		"range": {"metric": "agent_cpu", "candidates": []map[string]any{{"warn": 5, "critical": 6}}},
+		"ratio": {"metric": "agent_mem", "candidates": []map[string]any{{"warn": 0.5, "critical": 2}}},
+		"order": {"metric": "agent_mem", "candidates": []map[string]any{{"warn": 0.6, "critical": 0.5}}},
+	} {
+		if res := call(t, cs, "suggest_thresholds", args); !res.IsError || !strings.Contains(text(res), "each candidate needs") {
+			t.Errorf("%s: %q", name, text(res))
+		}
 	}
 }

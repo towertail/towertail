@@ -14,11 +14,11 @@ import (
 )
 
 // Topics of the reference tool.
-var referenceTopics = []string{"metrics", "thresholds", "alerts", "long_process", "history", "plan"}
+var referenceTopics = []string{"metrics", "thresholds", "alerts", "long_process", "history", "plan", "ai_sessions"}
 
 // ReferenceIn is the input of reference.
 type ReferenceIn struct {
-	Topic string `json:"topic" jsonschema:"one of: metrics, thresholds, alerts, long_process, history, plan"`
+	Topic string `json:"topic" jsonschema:"one of: metrics, thresholds, alerts, long_process, history, plan, ai_sessions"`
 }
 
 // ReferenceFact is one fact. Value and Unit are set when the fact is a
@@ -77,6 +77,8 @@ func (r Reference) Topic(name string, org OrgFacts) (ReferenceOut, error) {
 		facts = r.history()
 	case "plan":
 		facts = r.plan(org)
+	case "ai_sessions":
+		facts = r.aiSessions()
 	default:
 		return ReferenceOut{}, badf("topic must be one of %s", strings.Join(referenceTopics, ", "))
 	}
@@ -214,6 +216,35 @@ func (Reference) history() []ReferenceFact {
 		note("clamped", "The plan sets how far back a call can read. A result has clamped true when the limit moved the start later."),
 		note("no data", "A metric that a host does not report, and a bucket with no value, have no points. count 0 means no data."),
 	}
+}
+
+func (r Reference) aiSessions() []ReferenceFact {
+	d := r.defaults.Agents
+	out := []ReferenceFact{
+		note("session", "A session is one top-level AI agent (for example Claude Code or Codex) with its sub-agents. The sampler finds it from the process tree."),
+		note("sub", "A sub-agent has the PID of its session as parent_pid. The ai_sessions field sub is true for it."),
+		note("driver", "The driver is the app or the stack that runs the agent, outer to inner, for example a terminal, tmux, an IDE or an SSH session. ai_sessions gives the primary driver and its context."),
+		note("cpu", "Session CPU counts only the processes that the session owns. It is a percent of one core: 100 is one full core."),
+		note("idle", "A live session below the item limits goes in the idle bucket: a count, the CPU sum and the memory sum. Only the call with at=now gives it."),
+		note("limits", "The rule has four limits: agent_cpu, agent_host_cpu, agent_mem and agents_total_cpu. Each has one value, one sustain time and one level (warn or critical)."),
+	}
+	for _, k := range store.AgentLimitKinds {
+		l := *d.Limit(k)
+		lo, hi := k.Range()
+		out = append(out,
+			num(string(k), l.Value, agentUnit(k), fmt.Sprintf("Default value of %s at level %s, with a sustain time of %d seconds. The range is %g to %g.", k, l.Level, l.SustainSeconds, lo, hi)),
+		)
+	}
+	return append(out,
+		note("units", "agent_cpu is percent of one core. agent_host_cpu, agent_mem and agents_total_cpu are ratios of the host (0.5 is 50 percent)."),
+		note("notify", `notify is "off", "critical" or "all". It is one setting for the whole rule. mute_metric with agents mutes the rule.`),
+		num("exit", store.LongProcTolerance, "ratio", "The alert closes when the value is below the limit times this ratio."),
+		num("agent_pid.retention", 1, "hours", "top_processes with at gives agent_pid, the PID of the session that owns the process, for a time in the last hour."),
+		num("sessions.raw.retention", 7, "days", "Session rows with the PID and the start time."),
+		num("sessions.1m.retention", 30, "days", "The rollup of one minute of each session. History metrics agent_cpu and agent_mem sum all sessions."),
+		note("trace", "To trace a session: ai_sessions gives its PID and start time. top_processes with at and host lists the processes with agent_pid. get_alert on the alert_id gives the alert."),
+		note("kill", "No tool stops a session. Stop it on the host."),
+	)
 }
 
 func (Reference) plan(org OrgFacts) []ReferenceFact {

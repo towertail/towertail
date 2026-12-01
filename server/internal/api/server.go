@@ -270,7 +270,7 @@ func New(d Deps) *Server {
 	s.actions = actions.NewService(d.Store, alerts, d.Journal, engine, events, d.Log)
 	assistantOn := d.Config.Assistant.Enabled() && d.AssistantStore != nil
 	if d.Config.MCP.Enabled || assistantOn {
-		o := mcp.Options{Version: version.Version, Log: d.Log, Settings: d.Store, OrgInfo: d.OrgInfo, AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls}
+		o := mcp.Options{Version: version.Version, Log: d.Log, Settings: d.Store, OrgInfo: d.OrgInfo, AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls, Agents: s.agents}
 		// A nil *scan.Manager in the interface would not be nil.
 		if d.Scans != nil {
 			o.Scans = d.Scans

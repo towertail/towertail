@@ -49,6 +49,9 @@ type Process struct {
 	FirstSeen   string  `json:"first_seen,omitempty"`
 	RunSeconds  int64   `json:"run_seconds,omitempty"`
 	StartExact  bool    `json:"start_exact"`
+	// AgentPID is the pid of the AI session that owns the process. Only
+	// a call with at gives it, for a time in the last hour.
+	AgentPID int32 `json:"agent_pid,omitempty"`
 }
 
 // TopProcessesOut is the output of top_processes. A call with at gives At
@@ -109,7 +112,7 @@ func (s *Server) topProcesses(ctx context.Context, _ *sdk.CallToolRequest, in To
 			sp := Process{
 				Host: node.DisplayName, HostID: node.ID.String(), Key: p.Key.String(), Name: p.Name, Command: p.Cmd, Repo: p.Repo,
 				CPUPctAvg: p.CPUPct, CPUPctMax: max(p.CPUPct, p.CPUPctMax), RSSMaxBytes: p.RSS, IOBpsAvg: p.IOBps,
-				PID: p.PID, User: p.User, State: p.State,
+				PID: p.PID, User: p.User, State: p.State, AgentPID: p.AgentPID,
 			}
 			if p.StartTS != nil {
 				sp.setStart(p.StartTS, end)

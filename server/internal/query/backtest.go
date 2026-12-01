@@ -22,15 +22,24 @@ const (
 	MaxSuggestHosts = 50
 	// minSuggestLimit is the lowest limit of a generated candidate.
 	minSuggestLimit = 0.01
+	// MaxAgentMinutes is the most session minutes that one backtest reads.
+	MaxAgentMinutes = 500_000
+	// agentGap is the time with no row that ends a session in the replay.
+	agentGap = 2 * time.Minute
 )
 
 // SuggestRequest asks what other limits of cpu, mem or disk would have
 // done. A zero NodeID means the hosts that use the org limits. A zero To
 // means now. Candidates are extra pairs to test, in the units of the
 // rules (ratios). A nil SustainSeconds keeps the sustain time of the rule.
+// With Agent set, the request is for that limit of the AI session rule and
+// Metric is not used. A pair then counts only at the level of the rule:
+// its warn value for a warn rule and its critical value for a critical
+// rule. A percent limit takes percents of one core.
 type SuggestRequest struct {
 	OrgID, NodeID  uuid.UUID
 	Metric         store.ThresholdMetric
+	Agent          store.AgentLimitKind
 	From, To       time.Time
 	Candidates     []store.ThresholdPair
 	SustainSeconds *int
@@ -57,6 +66,7 @@ type Suggestion struct {
 	Approximate               bool
 	Resolution                time.Duration
 	Metric                    store.ThresholdMetric
+	Agent                     store.AgentLimitKind
 	Hosts                     int
 	ActualAlerts, ActualSends int
 	Percentiles               map[string]float64
@@ -74,6 +84,9 @@ type suggestHost struct {
 // cooldown and notify level), but not the notify flags. The plan clamps
 // From.
 func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Suggestion, error) {
+	if r.Agent != "" {
+		return s.suggestAgents(ctx, r)
+	}
 	m := r.Metric
 	if !slices.Contains(store.UsageMetrics, m) {
 		return Suggestion{}, ErrBadMetric
@@ -94,7 +107,9 @@ func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Sugg
 		return Suggestion{}, err
 	}
 	org := settings.Rules()
-	hosts, truncated, err := s.suggestHosts(ctx, r, org)
+	hosts, truncated, err := s.suggestHosts(ctx, r, org, func(eff store.EffectiveRules) bool {
+		return eff.Sources.Thresholds[m] == store.SourceOrg && !eff.Muted.Has(m)
+	})
 	if err != nil {
 		return Suggestion{}, err
 	}
@@ -131,7 +146,7 @@ func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Sugg
 	if r.NodeID != uuid.Nil {
 		current, reportSustain = hosts[0].eff.Thresholds.Pair(m), sustainOf(hosts[0].eff)
 	}
-	for i, pair := range candidatePairs(current, r.Candidates, out.Percentiles) {
+	for i, pair := range candidatePairs(current, r.Candidates, out.Percentiles, minSuggestLimit, 1) {
 		c := Candidate{Pair: pair, SustainSeconds: reportSustain, Current: i == 0}
 		for _, h := range hosts {
 			rule, _ := h.eff.Alerts.For(string(m))
@@ -156,9 +171,9 @@ func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Sugg
 	return out, nil
 }
 
-// suggestHosts gives the node, or the hosts that use the org limits of the
-// metric and do not mute it. It gives at most MaxSuggestHosts hosts, by name.
-func (s *Service) suggestHosts(ctx context.Context, r SuggestRequest, org store.OrgRules) ([]suggestHost, bool, error) {
+// suggestHosts gives the node, or the hosts for which uses is true. It
+// gives at most MaxSuggestHosts hosts, by name.
+func (s *Service) suggestHosts(ctx context.Context, r SuggestRequest, org store.OrgRules, uses func(store.EffectiveRules) bool) ([]suggestHost, bool, error) {
 	if r.NodeID != uuid.Nil {
 		n, err := s.node(ctx, r.OrgID, r.NodeID)
 		if err != nil {
@@ -176,7 +191,7 @@ func (s *Service) suggestHosts(ctx context.Context, r SuggestRequest, org store.
 	var out []suggestHost
 	for _, n := range nodes {
 		eff := org.For(n.Rules())
-		if eff.Sources.Thresholds[r.Metric] == store.SourceOrg && !eff.Muted.Has(r.Metric) {
+		if uses(eff) {
 			out = append(out, suggestHost{n.ID, eff})
 		}
 	}
@@ -218,12 +233,12 @@ func percentiles(sorted []float64) map[string]float64 {
 
 // candidatePairs lists the current pair, then the requested pairs, then
 // the pairs from the percentiles (p95/p99 and p99/p99.9). Each pair is
-// capped to 0.01 to 1 and a pair is listed once.
-func candidatePairs(current store.ThresholdPair, asked []store.ThresholdPair, pct map[string]float64) []store.ThresholdPair {
+// capped to lo to hi and a pair is listed once.
+func candidatePairs(current store.ThresholdPair, asked []store.ThresholdPair, pct map[string]float64, lo, hi float64) []store.ThresholdPair {
 	out := []store.ThresholdPair{current}
 	add := func(p store.ThresholdPair) {
-		p.Warn = min(max(math.Round(p.Warn*1000)/1000, minSuggestLimit), 1)
-		p.Critical = min(max(math.Round(p.Critical*1000)/1000, p.Warn), 1)
+		p.Warn = min(max(math.Round(p.Warn*1000)/1000, lo), hi)
+		p.Critical = min(max(math.Round(p.Critical*1000)/1000, p.Warn), hi)
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}

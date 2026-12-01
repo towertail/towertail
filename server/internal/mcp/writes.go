@@ -406,12 +406,12 @@ func metricNames() string {
 	for _, m := range ruleMetrics {
 		names = append(names, string(m))
 	}
-	return strings.Join(append(names, string(store.MetricLong)), ", ")
+	return strings.Join(append(names, string(store.MetricLong), string(store.MetricAgents)), ", ")
 }
 
 // MuteMetricIn is the input of mute_metric.
 type MuteMetricIn struct {
-	Metric string `json:"metric" jsonschema:"metric to mute: cpu, mem, disk, procs, zombies, pids, files, inodes, memPressure, ioPressure or long (long-running process)"`
+	Metric string `json:"metric" jsonschema:"metric to mute: cpu, mem, disk, procs, zombies, pids, files, inodes, memPressure, ioPressure, long (long-running process) or agents (AI sessions)"`
 	Host   string `json:"host,omitempty" jsonschema:"host ID or name. Empty mutes the metric for the whole organization."`
 	Muted  *bool  `json:"muted,omitempty" jsonschema:"true mutes (default). false unmutes."`
 }
@@ -482,11 +482,11 @@ func (w *writeCall) muteMetric(ctx context.Context, in MuteMetricIn) (MuteMetric
 // SetThresholdsIn is the input of set_thresholds.
 type SetThresholdsIn struct {
 	Host            string   `json:"host,omitempty" jsonschema:"host ID or name. Empty changes the limits of the organization."`
-	Metric          string   `json:"metric,omitempty" jsonschema:"metric with limits: cpu, mem, disk, procs, zombies, pids, files, inodes, memPressure or ioPressure. health sets only sustain_seconds and notify of the health checks. Not needed when only cooldown_seconds is set."`
-	Warn            *float64 `json:"warn,omitempty" jsonschema:"warn limit in the unit of the metric. cpu, mem, disk, pids, files and inodes are ratios from 0 to 1 (0.9 is 90 %). memPressure and ioPressure are percents. procs and zombies are counts."`
+	Metric          string   `json:"metric,omitempty" jsonschema:"metric with limits: cpu, mem, disk, procs, zombies, pids, files, inodes, memPressure or ioPressure. health sets only sustain_seconds and notify of the health checks. An AI session limit: agent_cpu (session CPU), agent_host_cpu (session CPU of the host), agent_mem (session memory of the host) or agents_total_cpu (CPU of all sessions). Not needed when only cooldown_seconds is set."`
+	Warn            *float64 `json:"warn,omitempty" jsonschema:"warn limit in the unit of the metric. cpu, mem, disk, pids, files and inodes are ratios from 0 to 1 (0.9 is 90 %). memPressure and ioPressure are percents. procs and zombies are counts. agent_cpu is a percent of one core (100 is one core). The other AI session limits are ratios of the host. An AI session limit has one value: warn sets it at the warn level, critical sets it at the critical level."`
 	Critical        *float64 `json:"critical,omitempty" jsonschema:"critical limit, in the same unit as warn. It must not be less than warn."`
-	SustainSeconds  *int     `json:"sustain_seconds,omitempty" jsonschema:"seconds that the value must stay over the limit before the alert starts, 0 to 3600. For cpu, mem, disk and the health checks."`
-	Notify          string   `json:"notify,omitempty" jsonschema:"which levels send a notification: off, critical or all. For cpu, mem, disk and the health checks."`
+	SustainSeconds  *int     `json:"sustain_seconds,omitempty" jsonschema:"seconds that the value must stay over the limit before the alert starts, 0 to 3600. For cpu, mem, disk, the health checks and the AI session limits."`
+	Notify          string   `json:"notify,omitempty" jsonschema:"which levels send a notification: off, critical or all. For cpu, mem, disk, the health checks and the AI session limits (one setting for all four)."`
 	Clear           bool     `json:"clear,omitempty" jsonschema:"for a host: remove its override of the metric, so the host follows the organization again. Do not use with other values."`
 	CooldownSeconds *int     `json:"cooldown_seconds,omitempty" jsonschema:"organization only: the least seconds between two notifications of the same host, metric and level, 0 to 86400. 0 means the default of 600."`
 }
@@ -572,6 +572,7 @@ func (s *Server) thresholdsCall(ctx context.Context, org uuid.UUID, in SetThresh
 	hasPair := in.Warn != nil || in.Critical != nil
 	hasRule := in.SustainSeconds != nil || in.Notify != ""
 	hasHost := strings.TrimSpace(in.Host) != ""
+	agent := store.AgentLimitKind(name)
 	switch {
 	case in.Clear && (hasPair || hasRule || in.CooldownSeconds != nil):
 		return rulesCall{}, badf("clear cannot be used with other values")
@@ -594,18 +595,20 @@ func (s *Server) thresholdsCall(ctx context.Context, org uuid.UUID, in SetThresh
 			return rulesCall{}, badf("long has no limits. Use mute_metric to mute it.")
 		case name == healthRule && hasPair:
 			return rulesCall{}, badf("health has no warn and critical. Set the metric of the check: procs, zombies, pids, files, inodes, memPressure or ioPressure.")
-		case name != healthRule && !metric.Valid():
-			return rulesCall{}, badf("metric must be one of %s", strings.TrimSuffix(metricNames(), ", long")+", health")
+		case metric == store.MetricAgents:
+			return rulesCall{}, badf("agents has no limits. Use mute_metric to mute it, or set agent_cpu, agent_host_cpu, agent_mem or agents_total_cpu.")
+		case name != healthRule && !metric.Valid() && !agent.Valid():
+			return rulesCall{}, badf("metric must be one of %s, health, %s", strings.TrimSuffix(metricNames(), ", long, agents"), strings.Join(agentLimitNames(), ", "))
 		}
 	}
 	for label, v := range map[string]*float64{"warn": in.Warn, "critical": in.Critical} {
-		if v != nil {
+		if v != nil && !agent.Valid() {
 			if err := checkValue(metric, label, *v); err != nil {
 				return rulesCall{}, err
 			}
 		}
 	}
-	if in.Warn != nil && in.Critical != nil && *in.Warn > *in.Critical {
+	if in.Warn != nil && in.Critical != nil && *in.Warn > *in.Critical && !agent.Valid() {
 		return rulesCall{}, badf("warn must not be more than critical")
 	}
 	if in.SustainSeconds != nil && (*in.SustainSeconds < 0 || *in.SustainSeconds > store.MaxSustainSeconds) {
@@ -615,6 +618,9 @@ func (s *Server) thresholdsCall(ctx context.Context, org uuid.UUID, in SetThresh
 		return rulesCall{}, badf("notify must be off, critical or all")
 	}
 
+	if agent.Valid() {
+		return s.agentThresholdsCall(ctx, org, in, agent)
+	}
 	key := ruleKey(name)
 	apply := func(base store.ThresholdPair) (store.ThresholdPair, error) {
 		if in.Warn != nil {
@@ -761,6 +767,13 @@ func (s *Server) effective(ctx context.Context, org, host uuid.UUID, in SetThres
 		th, alerts = r.Effective.Thresholds, r.Effective.Alerts
 	}
 	var out EffectiveOut
+	if k := store.AgentLimitKind(strings.TrimSpace(in.Metric)); k.Valid() {
+		rule := r.Org.Agents
+		if r.Effective != nil {
+			rule = r.Effective.Agents
+		}
+		return agentEffective(k, rule), nil
+	}
 	if name := strings.TrimSpace(in.Metric); name != "" {
 		out.Metric = name
 		if m := store.ThresholdMetric(name); m.Valid() && name != string(store.MetricLong) {

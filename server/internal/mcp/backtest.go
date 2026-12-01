@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -25,10 +26,10 @@ type LimitPairIn struct {
 
 // SuggestThresholdsIn is the input of suggest_thresholds.
 type SuggestThresholdsIn struct {
-	Metric         string        `json:"metric" jsonschema:"cpu, mem or disk"`
+	Metric         string        `json:"metric" jsonschema:"cpu, mem, disk, or an AI session limit: agent_cpu (session CPU, percent of one core), agent_host_cpu (session CPU, ratio of the host), agent_mem (session memory, ratio of the host) or agents_total_cpu (CPU of all sessions, ratio of the host)"`
 	Host           string        `json:"host,omitempty" jsonschema:"host ID or name. Empty means the hosts that use the limits of the organization (at most 50)."`
 	Range          string        `json:"range,omitempty" jsonschema:"span up to now to replay, 15m to 30d, for example 7d. Default 7d."`
-	Candidates     []LimitPairIn `json:"candidates,omitempty" jsonschema:"extra pairs of limits to test (at most 10). The current limits and pairs from the percentiles of the data are always tested."`
+	Candidates     []LimitPairIn `json:"candidates,omitempty" jsonschema:"extra pairs of limits to test (at most 10). The current limits and pairs from the percentiles of the data are always tested. An AI session limit has one level, so a pair counts at that level only. For agent_cpu, the values are percents of one core."`
 	SustainSeconds *int          `json:"sustain_seconds,omitempty" jsonschema:"sustain time to test, 0 to 3600. Default is the sustain time of the rule."`
 }
 
@@ -75,16 +76,25 @@ func (s *Server) suggestThresholds(ctx context.Context, _ *sdk.CallToolRequest, 
 	}
 	orgID := c.Token.OrgID
 	m := store.ThresholdMetric(in.Metric)
-	if !slices.Contains(store.UsageMetrics, m) {
-		return nil, SuggestThresholdsOut{}, badf("metric must be one of cpu, mem, disk")
+	agent := store.AgentLimitKind(in.Metric)
+	if agent.Valid() {
+		m = ""
+	}
+	if !agent.Valid() && !slices.Contains(store.UsageMetrics, m) {
+		return nil, SuggestThresholdsOut{}, badf("metric must be one of cpu, mem, disk, %s", strings.Join(agentLimitNames(), ", "))
 	}
 	if len(in.Candidates) > maxCandidates {
 		return nil, SuggestThresholdsOut{}, badf("candidates must have at most %d pairs", maxCandidates)
 	}
-	req := query.SuggestRequest{OrgID: orgID, Metric: m, SustainSeconds: in.SustainSeconds}
+	req := query.SuggestRequest{OrgID: orgID, Metric: m, Agent: agent, SustainSeconds: in.SustainSeconds}
 	for _, p := range in.Candidates {
 		pair := store.ThresholdPair{Warn: p.Warn, Critical: p.Critical}
-		if err := pair.Validate(true); err != nil || math.IsNaN(p.Warn) || math.IsNaN(p.Critical) {
+		if agent.Valid() {
+			lo, hi := agent.Range()
+			if math.IsNaN(p.Warn) || math.IsNaN(p.Critical) || p.Warn < lo || p.Warn > p.Critical || p.Critical > hi {
+				return nil, SuggestThresholdsOut{}, badf("each candidate needs %g <= warn <= critical <= %g (%s)", lo, hi, agentUnit(agent))
+			}
+		} else if err := pair.Validate(true); err != nil || math.IsNaN(p.Warn) || math.IsNaN(p.Critical) {
 			return nil, SuggestThresholdsOut{}, badf("each candidate needs 0 < warn <= critical <= 1 (ratios)")
 		}
 		req.Candidates = append(req.Candidates, pair)
@@ -114,6 +124,9 @@ func (s *Server) suggestThresholds(ctx context.Context, _ *sdk.CallToolRequest, 
 		Approximate: sug.Approximate, Metric: string(sug.Metric), Unit: thresholdUnit(sug.Metric), Hosts: sug.Hosts,
 		ActualAlerts: sug.ActualAlerts, ActualSends: sug.ActualSends, Percentiles: sug.Percentiles,
 		Candidates: make([]CandidateOut, 0, len(sug.Candidates)),
+	}
+	if sug.Agent != "" {
+		out.Metric, out.Unit = string(sug.Agent), agentUnit(sug.Agent)
 	}
 	if out.Percentiles == nil {
 		out.Percentiles = map[string]float64{}

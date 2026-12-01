@@ -136,6 +136,48 @@ func (c *Client) AgentSessions(ctx context.Context, q AgentSessionQuery) ([]Agen
 	return out, nil
 }
 
+// AgentMinute is one minute of one session in the rollup. CPUPct is the
+// average and RSS the maximum of the minute.
+type AgentMinute struct {
+	NodeID  uuid.UUID
+	PID     int32
+	StartTS time.Time
+	TS      time.Time
+	CPUPct  float64
+	RSS     uint64
+}
+
+// AgentMinutes reads the minute rollup of all sessions of the nodes. Rows
+// come by node, session and time, at most limit of them. The bool is true
+// when the limit cut the rows.
+func (c *Client) AgentMinutes(ctx context.Context, orgID uuid.UUID, nodes []uuid.UUID, from, to time.Time, limit int) ([]AgentMinute, bool, error) {
+	if len(nodes) == 0 {
+		return nil, false, nil
+	}
+	rows, err := c.conn.Query(ctx, "SELECT node_id, pid, start_ts, ts_minute, toFloat64(avgMerge(avg_cpu)), max(max_rss) FROM "+c.table("agent_sessions_1m")+
+		" WHERE org_id = ? AND node_id IN ? AND ts_minute BETWEEN ? AND ? GROUP BY node_id, pid, start_ts, ts_minute"+
+		" ORDER BY node_id, pid, start_ts, ts_minute LIMIT ?", orgID, nodes, from, to, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []AgentMinute
+	for rows.Next() {
+		var m AgentMinute
+		if err := rows.Scan(&m.NodeID, &m.PID, &m.StartTS, &m.TS, &m.CPUPct, &m.RSS); err != nil {
+			return nil, false, err
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
 // agentKeys gives the SQL tuple list of the sessions and its arguments.
 func agentKeys(stats []AgentSessionStat) (string, []any) {
 	marks := make([]string, len(stats))

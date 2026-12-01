@@ -243,6 +243,14 @@ func TestAgentSessionsRoundTrip(t *testing.T) {
 		t.Fatalf("other org = %+v, %v", other, err)
 	}
 
+	mins, cut, err := client.AgentMinutes(ctx, org, []uuid.UUID{node}, now.Add(-time.Hour), now.Add(time.Minute), 100)
+	if err != nil || cut || len(mins) < 2 || mins[0].PID != 10 || mins[0].CPUPct <= 0 || mins[0].RSS == 0 {
+		t.Fatalf("minutes = %+v, cut %v, %v", mins, cut, err)
+	}
+	if _, cut, err = client.AgentMinutes(ctx, org, []uuid.UUID{node}, now.Add(-time.Hour), now.Add(time.Minute), 1); err != nil || !cut {
+		t.Errorf("limit 1: cut %v, %v", cut, err)
+	}
+
 	// The sample columns, the proc column, the rollup and the node value.
 	var (
 		total, active, idle *uint16

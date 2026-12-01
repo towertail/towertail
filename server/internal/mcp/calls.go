@@ -38,7 +38,7 @@ func ViaFrom(ctx context.Context) (string, bool) {
 var toolGroups = map[string]string{
 	"fleet_summary": "fleet", "list_hosts": "fleet", "get_host": "fleet",
 	"host_metrics":  "history",
-	"top_processes": "processes", "process_history": "processes",
+	"top_processes": "processes", "process_history": "processes", "ai_sessions": "processes",
 	"alerts": "alerts", "get_alert": "alerts", "host_rules": "alerts",
 	"disks": "disks", "disk_scans": "disks",
 	"alert_stats": "analysis", "explain_change": "analysis", "suggest_thresholds": "analysis",

@@ -38,62 +38,114 @@ type AgentsRequest struct {
 // Agents gives the busiest AI sessions of a node over a range. The plan
 // clamps From. Each session has its open alert, if any.
 func (s *Service) Agents(ctx context.Context, r AgentsRequest) (wire.NodeAgents, error) {
+	w, err := s.agentWindow(ctx, r.OrgID, r.NodeID, r.From, r.To, r.Limit, r.By, r.Series)
+	if err != nil {
+		return wire.NodeAgents{}, err
+	}
+	out := wire.NodeAgents{From: w.from, To: w.to, Clamped: w.clamped, Sessions: []wire.AgentSessionStat{}}
+	for _, row := range w.rows {
+		out.Sessions = append(out.Sessions, w.stat(row))
+	}
+	return out, nil
+}
+
+// FleetAgentsRequest asks for the AI sessions of all nodes of an org over a
+// range. The fields work as the fields of AgentsRequest, with no series.
+type FleetAgentsRequest struct {
+	OrgID    uuid.UUID
+	From, To time.Time
+	Limit    int
+	By       string
+}
+
+// FleetAgents gives the busiest AI sessions of all nodes of an org over a
+// range, each with its host name and open alert.
+func (s *Service) FleetAgents(ctx context.Context, r FleetAgentsRequest) (wire.FleetAgents, error) {
+	w, err := s.agentWindow(ctx, r.OrgID, uuid.Nil, r.From, r.To, r.Limit, r.By, 0)
+	if err != nil {
+		return wire.FleetAgents{}, err
+	}
+	out := wire.FleetAgents{From: w.from, To: w.to, Clamped: w.clamped, Sessions: []wire.FleetAgentSession{}}
+	if len(w.rows) == 0 {
+		return out, nil
+	}
+	names, err := s.nodeNames(ctx, r.OrgID)
+	if err != nil {
+		return wire.FleetAgents{}, err
+	}
+	for _, row := range w.rows {
+		out.Sessions = append(out.Sessions, wire.FleetAgentSession{AgentSessionStat: w.stat(row), NodeID: row.NodeID, Host: names[row.NodeID]})
+	}
+	return out, nil
+}
+
+// agentRows is the answer of one session query. rows is empty for an empty
+// range.
+type agentRows struct {
+	from, to time.Time
+	clamped  bool
+	rows     []clickhouse.AgentSessionStat
+	links    map[agentKey]uuid.UUID
+}
+
+func (w agentRows) stat(row clickhouse.AgentSessionStat) wire.AgentSessionStat {
+	st := agentStat(row)
+	if id, ok := w.links[agentKey{row.NodeID, st.PID, row.StartTS.Unix()}]; ok {
+		st.AlertID = &id
+	}
+	return st
+}
+
+// agentWindow reads the sessions of one node, or of all nodes with a nil
+// nodeID, and links the open alerts.
+func (s *Service) agentWindow(ctx context.Context, orgID, nodeID uuid.UUID, from, to time.Time, limit int, order string, series int) (agentRows, error) {
 	var by clickhouse.ProcOrder
-	switch r.By {
+	switch order {
 	case "", "cpu":
 		by = clickhouse.ProcByCPU
 	case "mem":
 		by = clickhouse.ProcByMem
 	default:
-		return wire.NodeAgents{}, ErrBadAgentOrder
+		return agentRows{}, ErrBadAgentOrder
 	}
 	if s.ch == nil {
-		return wire.NodeAgents{}, ErrNoHistory
+		return agentRows{}, ErrNoHistory
 	}
 	now := s.now().UTC()
-	to := r.To
 	if to.IsZero() {
 		to = now
 	}
-	from := r.From
 	if from.IsZero() {
 		from = to.Add(-time.Hour)
 	}
-	from, clamped := s.Clamp(ctx, r.OrgID, from, now)
+	from, clamped := s.Clamp(ctx, orgID, from, now)
 	if to.Before(from) {
 		to = from
 	}
-	out := wire.NodeAgents{From: from, To: to, Clamped: clamped, Sessions: []wire.AgentSessionStat{}}
+	out := agentRows{from: from, to: to, clamped: clamped}
 	if !from.Before(to) {
 		return out, nil
 	}
-	limit := r.Limit
 	if limit <= 0 {
 		limit = defaultAgents
 	}
 	rows, err := s.ch.AgentSessions(ctx, clickhouse.AgentSessionQuery{
-		RangeQuery: clickhouse.RangeQuery{OrgID: r.OrgID, NodeID: r.NodeID, From: from, To: to},
-		Limit:      min(limit, MaxAgents), By: by, Series: min(max(r.Series, 0), MaxAgentSeries),
+		RangeQuery: clickhouse.RangeQuery{OrgID: orgID, NodeID: nodeID, From: from, To: to},
+		Limit:      min(limit, MaxAgents), By: by, Series: min(max(series, 0), MaxAgentSeries),
 	})
 	if err != nil || len(rows) == 0 {
 		return out, err
 	}
-	open, err := s.Alerts(ctx, AlertsRequest{OrgID: r.OrgID, NodeID: r.NodeID, Open: true})
+	open, err := s.Alerts(ctx, AlertsRequest{OrgID: orgID, NodeID: nodeID, Open: true})
 	if err != nil {
-		return wire.NodeAgents{}, err
+		return agentRows{}, err
 	}
-	links := agentAlerts(open.Alerts)
-	for _, row := range rows {
-		st := agentStat(row)
-		if id, ok := links[agentKey{st.PID, row.StartTS.Unix()}]; ok {
-			st.AlertID = &id
-		}
-		out.Sessions = append(out.Sessions, st)
-	}
+	out.rows, out.links = rows, agentAlerts(open.Alerts)
 	return out, nil
 }
 
 type agentKey struct {
+	node  uuid.UUID
 	pid   int32
 	start int64
 }
@@ -111,7 +163,7 @@ func agentAlerts(alerts []wire.Alert) map[agentKey]uuid.UUID {
 		if err != nil {
 			continue
 		}
-		k := agentKey{a.Agent.PID, start.Unix()}
+		k := agentKey{a.NodeID, a.Agent.PID, start.Unix()}
 		if _, ok := out[k]; ok && (tint[k] == wire.TintCritical || a.Tint != wire.TintCritical) {
 			continue
 		}

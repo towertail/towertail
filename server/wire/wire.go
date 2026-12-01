@@ -397,6 +397,21 @@ type AgentSessionStat struct {
 	Series    []SeriesPoint `json:"series,omitempty"`
 }
 
+// FleetAgentSession is an AgentSessionStat with its host.
+type FleetAgentSession struct {
+	AgentSessionStat
+	NodeID uuid.UUID `json:"node_id"`
+	Host   string    `json:"host"`
+}
+
+// FleetAgents is the AI sessions of all nodes of an org over a range.
+type FleetAgents struct {
+	From     time.Time           `json:"from"`
+	To       time.Time           `json:"to"`
+	Clamped  bool                `json:"clamped,omitempty"`
+	Sessions []FleetAgentSession `json:"sessions"`
+}
+
 // AgentTotals sums all AI sessions of a node over a range.
 type AgentTotals struct {
 	CPUAvg    float64 `json:"cpu_avg"`

@@ -7,6 +7,7 @@ import (
 
 	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/store"
+	"github.com/towertail/towertail/server/wire"
 )
 
 func queryRules(eff store.EffectiveRules) query.RulesResult {
@@ -64,5 +65,28 @@ func TestHostRulesUnknownHost(t *testing.T) {
 	cs := connect(t, newFake(), tokenA())
 	if res := call(t, cs, "host_rules", map[string]any{"host": "ghost"}); !res.IsError || !strings.Contains(text(res), "host not found") {
 		t.Fatalf("IsError = %v, text = %q", res.IsError, text(res))
+	}
+}
+
+func TestHostRulesAgents(t *testing.T) {
+	f := newFake()
+	custom := store.DefaultAgentRule()
+	custom.SessionMem = store.AgentLimit{Value: 0.4, SustainSeconds: 60, Level: wire.TintCritical}
+	f.nodes[0].CustomAgents = &custom
+	cs := connect(t, f, tokenA())
+
+	org := decode[HostRulesResult](t, call(t, cs, "host_rules", nil))
+	a := org.Org.Agents
+	if !a.Enabled || a.Notify != "all" || a.SessionCPU.Value != 100 || a.SessionCPU.Unit != "percent of one core" || a.SessionCPU.Level != "warn" ||
+		a.SessionHost.Level != "critical" || a.SessionMem.Unit != "ratio 0 to 1" || a.TotalCPU.SustainSeconds != 300 {
+		t.Fatalf("org agents = %+v", a)
+	}
+	got := decode[HostRulesResult](t, call(t, cs, "host_rules", map[string]any{"host": "web-1"}))
+	if got.Host.Overrides.Agents == nil || got.Host.Overrides.Agents.SessionMem.Value != 0.4 || got.Effective.Agents.SessionMem.Level != "critical" || got.Effective.Sources.Agents != "host" {
+		t.Fatalf("host = %+v", got)
+	}
+	other := decode[HostRulesResult](t, call(t, cs, "host_rules", map[string]any{"host": "db-1"}))
+	if other.Host.Overrides.Agents != nil || other.Effective.Sources.Agents != "org" {
+		t.Fatalf("other = %+v", other)
 	}
 }

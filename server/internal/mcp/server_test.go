@@ -72,6 +72,11 @@ type fakeQueries struct {
 	suggest     *query.Suggestion
 	suggestErr  error
 	gotSuggest  query.SuggestRequest
+	agents      wire.NodeAgents
+	gotAgents   query.AgentsRequest
+	fleetAgents wire.FleetAgents
+	gotFleet    query.FleetAgentsRequest
+	agentsErr   error
 	days        int
 	detail      *query.HostDetail
 	summary     query.FleetSummary
@@ -242,7 +247,19 @@ func (f *fakeQueries) SuggestThresholds(_ context.Context, r query.SuggestReques
 		}
 		return *f.suggest, f.suggestErr
 	}
-	return query.Suggestion{From: r.From, To: r.To, Metric: r.Metric, Approximate: true, Resolution: time.Minute}, nil
+	return query.Suggestion{From: r.From, To: r.To, Metric: r.Metric, Agent: r.Agent, Approximate: true, Resolution: time.Minute}, nil
+}
+
+func (f *fakeQueries) Agents(_ context.Context, r query.AgentsRequest) (wire.NodeAgents, error) {
+	f.seen(r.OrgID)
+	f.gotAgents = r
+	return f.agents, f.agentsErr
+}
+
+func (f *fakeQueries) FleetAgents(_ context.Context, r query.FleetAgentsRequest) (wire.FleetAgents, error) {
+	f.seen(r.OrgID)
+	f.gotFleet = r
+	return f.fleetAgents, f.agentsErr
 }
 
 func (f *fakeQueries) Rules(_ context.Context, org, node uuid.UUID) (query.RulesResult, error) {
@@ -408,7 +425,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := []string{"alert_stats", "alerts", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
+	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
 	want = append(want, writeToolNames...)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
@@ -672,8 +689,23 @@ func TestAddToolBothSets(t *testing.T) {
 
 func TestToolsRegistrationOrder(t *testing.T) {
 	var names []string
-	for _, tl := range newServer(newFake()).Tools(ToolSetV1) {
+	s := newServer(newFake())
+	for _, tl := range s.Tools(ToolSetV1) {
 		names = append(names, tl.Name)
+	}
+	var latest []string
+	for _, tl := range s.Tools(ToolSetLatest) {
+		latest = append(latest, tl.Name)
+	}
+	i := slices.Index(latest, "process_history")
+	if i < 0 || latest[i+1] != "ai_sessions" {
+		t.Fatalf("latest = %v, want ai_sessions after process_history", latest)
+	}
+	if slices.Contains(names, "ai_sessions") {
+		t.Fatal("v1 has ai_sessions")
+	}
+	if got := slices.Delete(slices.Clone(latest), i+1, i+2); !slices.Equal(got, names) {
+		t.Fatalf("latest without ai_sessions = %v, want %v", got, names)
 	}
 	want := []string{"fleet_summary", "list_hosts", "get_host", "host_metrics", "top_processes", "process_history", "alerts", "get_alert", "host_rules", "disks", "disk_scans", "alert_stats", "explain_change", "suggest_thresholds", "reference", "search", "fetch", "whoami"}
 	want = append(want, "ack_alert", "snooze_alert", "snooze_host", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change")

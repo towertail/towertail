@@ -91,6 +91,7 @@ type Reader interface {
 	NotifiedCounts(ctx context.Context, q clickhouse.NotifiedQuery) ([]clickhouse.NotifiedRow, error)
 	AgentDetailOf(ctx context.Context, orgID, alertID uuid.UUID) (wire.AgentDetail, time.Time, error)
 	AgentSessions(ctx context.Context, q clickhouse.AgentSessionQuery) ([]clickhouse.AgentSessionStat, error)
+	AgentMinutes(ctx context.Context, orgID uuid.UUID, nodes []uuid.UUID, from, to time.Time, limit int) ([]clickhouse.AgentMinute, bool, error)
 }
 
 // Traces gives the trace job of an alert that is still in memory.

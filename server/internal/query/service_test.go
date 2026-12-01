@@ -59,6 +59,7 @@ type fakeReader struct {
 	trace     *wire.AgentDetail
 	sessions  []clickhouse.AgentSessionStat
 	gotAgents clickhouse.AgentSessionQuery
+	minutes   []clickhouse.AgentMinute
 
 	snap         clickhouse.Snapshot
 	gotSnap      clickhouse.SnapshotQuery
@@ -210,6 +211,10 @@ func (f *fakeReader) NotifiedCounts(_ context.Context, q clickhouse.NotifiedQuer
 func (f *fakeReader) AgentSessions(_ context.Context, q clickhouse.AgentSessionQuery) ([]clickhouse.AgentSessionStat, error) {
 	f.gotAgents = q
 	return f.sessions, nil
+}
+
+func (f *fakeReader) AgentMinutes(context.Context, uuid.UUID, []uuid.UUID, time.Time, time.Time, int) ([]clickhouse.AgentMinute, bool, error) {
+	return f.minutes, false, nil
 }
 
 var now = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

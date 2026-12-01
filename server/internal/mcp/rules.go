@@ -55,6 +55,25 @@ type LongProcOut struct {
 	Ignore         []string `json:"ignore"`
 }
 
+// AgentLimitOut is one AI session limit. It has one value and one level
+// (warn or critical). Unit is percent of one core or a ratio of the host.
+type AgentLimitOut struct {
+	Value          float64 `json:"value"`
+	SustainSeconds int     `json:"sustain_seconds"`
+	Level          string  `json:"level"`
+	Unit           string  `json:"unit"`
+}
+
+// AgentRuleOut is the AI session rule: four limits and the notify level.
+type AgentRuleOut struct {
+	Enabled     bool          `json:"enabled"`
+	Notify      string        `json:"notify"`
+	SessionCPU  AgentLimitOut `json:"session_cpu"`
+	SessionHost AgentLimitOut `json:"session_host_cpu"`
+	SessionMem  AgentLimitOut `json:"session_mem"`
+	TotalCPU    AgentLimitOut `json:"total_cpu"`
+}
+
 // NotifyFlagsOut are the org switches of the notifications.
 type NotifyFlagsOut struct {
 	Enabled  bool `json:"enabled"`
@@ -68,6 +87,7 @@ type OrgRulesOut struct {
 	Alerts          AlertRulesOut           `json:"alerts"`
 	Muted           []string                `json:"muted"`
 	LongProc        LongProcOut             `json:"long_proc"`
+	Agents          AgentRuleOut            `json:"agents"`
 	CooldownSeconds int                     `json:"cooldown_seconds"`
 	DebounceSeconds int                     `json:"debounce_seconds"`
 	NotifyFlags     NotifyFlagsOut          `json:"notify_flags"`
@@ -79,6 +99,7 @@ type HostOverridesOut struct {
 	Alerts       *AlertOverridesOut      `json:"alerts,omitempty"`
 	Muted        []string                `json:"muted"`
 	LongProc     *LongProcOut            `json:"long_proc,omitempty"`
+	Agents       *AgentRuleOut           `json:"agents,omitempty"`
 	IgnoredProcs []string                `json:"ignored_procs"`
 }
 
@@ -99,6 +120,7 @@ type SourcesOut struct {
 	Alerts     map[string]string `json:"alerts"`
 	Muted      map[string]string `json:"muted"`
 	LongProc   string            `json:"long_proc"`
+	Agents     string            `json:"agents"`
 }
 
 // EffectiveRulesOut are the rules that apply to a host.
@@ -107,6 +129,7 @@ type EffectiveRulesOut struct {
 	Alerts     AlertRulesOut           `json:"alerts"`
 	Muted      []string                `json:"muted"`
 	LongProc   LongProcOut             `json:"long_proc"`
+	Agents     AgentRuleOut            `json:"agents"`
 	Ignore     []string                `json:"ignore"`
 	Sources    SourcesOut              `json:"sources"`
 }
@@ -158,6 +181,18 @@ func longProcOut(r store.LongProcRule) LongProcOut {
 	}
 }
 
+func agentRuleOut(r store.AgentRule) AgentRuleOut {
+	limit := func(k store.AgentLimitKind) AgentLimitOut {
+		l := *r.Limit(k)
+		return AgentLimitOut{Value: l.Value, SustainSeconds: l.SustainSeconds, Level: string(l.Level), Unit: agentUnit(k)}
+	}
+	return AgentRuleOut{
+		Enabled: r.Enabled, Notify: string(r.Notify),
+		SessionCPU: limit(store.AgentSessionCPU), SessionHost: limit(store.AgentSessionHostCPU),
+		SessionMem: limit(store.AgentSessionMem), TotalCPU: limit(store.AgentTotalCPU),
+	}
+}
+
 func sourcesOut[K ~string](m map[K]store.RuleSource) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
@@ -183,7 +218,7 @@ func (s *Server) hostRules(ctx context.Context, _ *sdk.CallToolRequest, in HostR
 	out := HostRulesResult{
 		Org: OrgRulesOut{
 			Thresholds: thresholdsOut(r.Org.Thresholds), Alerts: alertRulesOut(r.Org.Alerts), Muted: mutedOut(r.Org.Muted),
-			LongProc: longProcOut(r.Org.LongProc), CooldownSeconds: int(r.Cooldown.Seconds()), DebounceSeconds: int(r.Debounce.Seconds()),
+			LongProc: longProcOut(r.Org.LongProc), Agents: agentRuleOut(r.Org.Agents), CooldownSeconds: int(r.Cooldown.Seconds()), DebounceSeconds: int(r.Debounce.Seconds()),
 			NotifyFlags: NotifyFlagsOut{Enabled: r.Notify.Enabled, Warn: r.Notify.Warn, Critical: r.Notify.Critical},
 		},
 		Units: make(map[string]string, len(ruleMetrics)),
@@ -217,6 +252,10 @@ func (s *Server) hostRules(ctx context.Context, _ *sdk.CallToolRequest, in HostR
 			lp := longProcOut(*h.LongProc)
 			o.LongProc = &lp
 		}
+		if h.Agents != nil {
+			a := agentRuleOut(*h.Agents)
+			o.Agents = &a
+		}
 		out.Host = &HostRulesOut{
 			Overrides: o, NotifyWarn: derefBool(r.Notify.HostWarn), NotifyCritical: derefBool(r.Notify.HostCritical),
 			SnoozedUntil: tsPtr(r.Notify.HostSnoozedUntil),
@@ -225,10 +264,10 @@ func (s *Server) hostRules(ctx context.Context, _ *sdk.CallToolRequest, in HostR
 	if e := r.Effective; e != nil {
 		out.Effective = &EffectiveRulesOut{
 			Thresholds: thresholdsOut(e.Thresholds), Alerts: alertRulesOut(e.Alerts), Muted: mutedOut(e.Muted),
-			LongProc: longProcOut(e.LongProc), Ignore: append([]string{}, e.Ignore...),
+			LongProc: longProcOut(e.LongProc), Agents: agentRuleOut(e.Agents), Ignore: append([]string{}, e.Ignore...),
 			Sources: SourcesOut{
 				Thresholds: sourcesOut(e.Sources.Thresholds), Alerts: sourcesOut(e.Sources.Alerts),
-				Muted: sourcesOut(e.Sources.Muted), LongProc: string(e.Sources.LongProc),
+				Muted: sourcesOut(e.Sources.Muted), LongProc: string(e.Sources.LongProc), Agents: string(e.Sources.Agents),
 			},
 		}
 	}

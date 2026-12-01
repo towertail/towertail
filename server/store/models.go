@@ -338,6 +338,53 @@ func (r AgentRule) Clamped() AgentRule {
 	return r
 }
 
+// AgentLimitKind is the name of a limit of the AgentRule in the rule tools.
+type AgentLimitKind string
+
+const (
+	// AgentSessionCPU is the session CPU, a percent where 100 is one core.
+	AgentSessionCPU AgentLimitKind = "agent_cpu"
+	// AgentSessionHostCPU is the session CPU as a ratio of the host.
+	AgentSessionHostCPU AgentLimitKind = "agent_host_cpu"
+	// AgentSessionMem is the session memory as a ratio of the host.
+	AgentSessionMem AgentLimitKind = "agent_mem"
+	// AgentTotalCPU is the CPU of all sessions as a ratio of the host.
+	AgentTotalCPU AgentLimitKind = "agents_total_cpu"
+)
+
+// AgentLimitKinds lists the kinds in the order of the rule.
+var AgentLimitKinds = []AgentLimitKind{AgentSessionCPU, AgentSessionHostCPU, AgentSessionMem, AgentTotalCPU}
+
+// Valid reports whether k is a known kind.
+func (k AgentLimitKind) Valid() bool { return slices.Contains(AgentLimitKinds, k) }
+
+// Percent reports whether the limit is a percent of one core. The other
+// limits are ratios of the host.
+func (k AgentLimitKind) Percent() bool { return k == AgentSessionCPU }
+
+// Range gives the lowest and the highest value of the limit.
+func (k AgentLimitKind) Range() (lo, hi float64) {
+	if k.Percent() {
+		return agentCPUMin, agentCPUMax
+	}
+	return agentRatioMin, agentRatioMax
+}
+
+// Limit gives a pointer to the limit of the kind, or nil for an unknown kind.
+func (r *AgentRule) Limit(k AgentLimitKind) *AgentLimit {
+	switch k {
+	case AgentSessionCPU:
+		return &r.SessionCPU
+	case AgentSessionHostCPU:
+		return &r.SessionHost
+	case AgentSessionMem:
+		return &r.SessionMem
+	case AgentTotalCPU:
+		return &r.TotalCPU
+	}
+	return nil
+}
+
 // Notifies reports whether a notification of the level can go out.
 func (r AgentRule) Notifies(level wire.Tint) bool { return r.Notify.Allows(level) }
 

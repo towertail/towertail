@@ -308,6 +308,10 @@ Migration 00017 adds `agent_session` to the `events.kind` enum. The down step de
 
 `query.Service.Agents` reads `AgentSessions` (S2), clamps the range with the plan and links each session to its open `agent_session` alert. `GET /v1/nodes/{id}/agents` serves it. The ingest asks `Engine.AgentOver` after `EvaluateAgents` and before `PublishSample`, and puts the rows in `wire.Sample.AgentOver` (not on the wire). `Sample.Detail("agents")` and `Sample.Summary` use it, so the `detail.agents.over` rows and `summary.ai.over` come from one alerter state (D18). The hub holds no alerter state. `FleetHost.agent_cpu` comes from `NodeLatest.AgentCPU` (D17), and `SnapshotProcess.agent_pid` from the raw `procs_topn` rows. Contract: `docs/wire.md` §3 and §4.
 
+### 2.7e MCP `ai_sessions` and the AI session rules
+
+`internal/mcp/agents.go` serves the tool `ai_sessions` on the latest set only (`addLatestTool`). `/mcp/v1` stays frozen (D12): `addToolV1` registers a frozen form (`internal/mcp/v1.go`) for each tool that got new text or new fields. The form keeps the old description and the old input texts, and it removes the new output keys (`agents`, `agent_pid`) from the schema and from the JSON. `TestV1ToolsGolden` checks it. `ProcessQueries` has `Agents` and `FleetAgents` (`query.Service.FleetAgents` reads all nodes of the org with the same window as `Agents`). `Options.Agents` is the live list (`agents.Registry.Latest`) for `at=now`, with the idle bucket. `set_thresholds`, `mute_metric` and `suggest_thresholds` accept the four AI session limits and `agents` (D14: one value and one level for each limit). `suggest_thresholds` replays `agents_1m` for `agents_total_cpu` and `agent_sessions_1m` (`clickhouse.Client.AgentMinutes`) for the session limits (`internal/query/backtest_agents.go`). `host_rules` gives `agents` for the org, the host and the effective rules. `reference` has the topic `ai_sessions`. `kill_process` stays outside MCP. Contract: `docs/wire.md` §7.
+
 ### 2.7 Retention tuning
 
 Retention is a server config knob (`CH_RETENTION_RAW_DAYS` etc.); boot-time `ALTER TABLE … MODIFY TTL` is a standard ClickHouse op.

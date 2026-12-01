@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/internal/clickhouse"
+	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
 
@@ -92,5 +93,39 @@ func TestAgentsKeepsAlertOfAllSessionsOut(t *testing.T) {
 	links := agentAlerts([]wire.Alert{{ID: uuid.New(), Agent: &wire.AlertAgent{PID: 0, StartTS: "bad"}}})
 	if len(links) != 0 {
 		t.Errorf("links = %v", links)
+	}
+}
+
+func TestFleetAgents(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	start := now.Add(-time.Hour).Truncate(time.Second)
+	alert := uuid.New()
+	r := &fakeReader{
+		open: []clickhouse.AlertRow{{
+			EventID: alert, AlertID: alert, NodeID: b, Kind: "agent_session", Metric: "agent_session/x", Tint: "warn", TS: now,
+			Payload: `{"pid":10,"start_ts":"` + start.Format(time.RFC3339) + `","limit":"sessionCpu"}`,
+		}},
+		sessions: []clickhouse.AgentSessionStat{
+			{NodeID: a, PID: 10, StartTS: start, Kind: "claude"},
+			{NodeID: b, PID: 10, StartTS: start, Kind: "codex"},
+		},
+	}
+	s := newService(r, []store.Node{{ID: a, DisplayName: "web-1"}, {ID: b, DisplayName: "web-2"}}, 0)
+	got, err := s.FleetAgents(context.Background(), FleetAgentsRequest{OrgID: uuid.New(), By: "mem"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.gotAgents.NodeID != uuid.Nil || r.gotAgents.By != clickhouse.ProcByMem || r.gotAgents.Series != 0 {
+		t.Errorf("query = %+v", r.gotAgents)
+	}
+	if len(got.Sessions) != 2 || got.Sessions[0].Host != "web-1" || got.Sessions[1].Host != "web-2" {
+		t.Fatalf("sessions = %+v", got.Sessions)
+	}
+	// The same pid and start on two hosts: only the host of the alert links.
+	if got.Sessions[0].AlertID != nil || got.Sessions[1].AlertID == nil || *got.Sessions[1].AlertID != alert {
+		t.Errorf("alert links = %v, %v", got.Sessions[0].AlertID, got.Sessions[1].AlertID)
+	}
+	if _, err := s.FleetAgents(context.Background(), FleetAgentsRequest{By: "io"}); !errors.Is(err, ErrBadAgentOrder) {
+		t.Errorf("by io: %v", err)
 	}
 }
