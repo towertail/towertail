@@ -123,12 +123,13 @@ struct FullViewWindow: View {
                 Divider().overlay(WB.border)
                 WorkbenchTabBar(
                     model: model, lastSample: frame.latest ?? vm.cpu.latest?.t,
-                    oldest: [frame.oldest, storeOldest].compactMap { $0 }.min(), allRanges: isCloud
+                    oldest: [frame.oldest, storeOldest].compactMap { $0 }.min(), allRanges: isCloud,
+                    badges: [.agents: vm.agents.latest.map { AgentsModel.offenders(in: $0.list).count } ?? 0]
                 )
                 HStack(alignment: .top, spacing: 0) {
                     tabBody(vm: vm)
                         .overlay(alignment: .top) { historyOverlay }
-                    if let ref = model.openProcess, model.tab != .alerts {
+                    if let ref = model.openProcess, model.tab != .alerts, model.tab != .agents {
                         ProcessPanelHost(
                             vm: vm, model: model, ref: ref, frame: frame,
                             node: nodeStore.node(withId: activeHostId), cloud: isCloud ? loader : nil, onIgnore: ignoreProc
@@ -304,6 +305,8 @@ struct FullViewWindow: View {
             )
         case .processes:
             ProcessesTab(vm: vm, model: model, frame: frame, node: node, onIgnore: ignoreProc, loader: isCloud ? loader : nil)
+        case .agents:
+            AgentsTab(vm: vm, model: model)
         case .health:
             HealthTab(vm: vm, model: model, frame: frame, score: vm.healthScore, node: node, onIgnore: ignoreProc)
         case .disks:

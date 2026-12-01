@@ -5,9 +5,9 @@ enum FullViewMode: Equatable, Sendable {
     case pinned(Date)
 }
 
-/// The six tabs of the host workbench.
+/// The seven tabs of the host workbench.
 enum HostTab: String, CaseIterable, Identifiable, Sendable {
-    case overview, processes, health, disks, alerts, settings
+    case overview, processes, agents, health, disks, alerts, settings
 
     var id: String { rawValue }
     var displayName: String { rawValue.uppercased() }
@@ -183,6 +183,9 @@ final class FullViewModel {
     var diskMount: DiskMountSelection = .max
     /// DISK tab: I/O chart device picker. "Total" adds all devices.
     var diskDevice: DiskDeviceSelection = .total
+    /// The Agents tab. One model for each window, so the open rows stay when the tab changes.
+    var agents = AgentsModel()
+
     /// DISK tab: Capacity & I/O charts or the Usage scan.
     var diskSubTab: DiskSubTab = .capacity
 
@@ -192,6 +195,7 @@ final class FullViewModel {
         switch tab {
         case .overview, .alerts, .settings: return .processes
         case .processes: return processesView == .ports ? .ports : .processes
+        case .agents: return .agents
         case .health: return .health
         case .disks: return diskSubTab == .usage ? nil : .disks
         }

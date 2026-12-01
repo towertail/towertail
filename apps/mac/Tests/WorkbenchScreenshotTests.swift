@@ -98,7 +98,7 @@ final class WorkbenchScreenshotTests: XCTestCase {
         store.register(vm)
         let nodes = NodeStore(nodes: [node], url: settingsURL)
         let tabs: [(HostTab, String)] = [
-            (.overview, "overview"), (.processes, "processes"), (.health, "health"),
+            (.overview, "overview"), (.processes, "processes"), (.agents, "agents"), (.health, "health"),
             (.disks, "disks"), (.alerts, "alerts"), (.settings, "settings"),
         ]
         for (tab, name) in tabs {
@@ -118,6 +118,45 @@ final class WorkbenchScreenshotTests: XCTestCase {
             .environment(nodes)
             .environment(SamplerUpdateCoordinator(manifest: nil))
         try render(light, size: CGSize(width: 1180, height: 760), name: "workbench-overview-light", dark: false)
+    }
+
+    /// A host with the agents fixture, 12 minutes of AI CPU history and one over-limit session.
+    private func agentsVM(node: Node) throws -> ServerViewModel {
+        let base = try AgentFixtures.sample()
+        let list = try XCTUnwrap(base.agents)
+        let alpha = list.items[0]
+        let vm = ServerViewModel(id: node.id, hostname: "dev-host", dnsName: "fritz@dev-host", osArch: "macOS arm64")
+        vm.everConnected = true
+        let now = Date()
+        for i in stride(from: -60, through: 0, by: 1) {
+            let t = now.addingTimeInterval(Double(i) * 12)
+            let ramp = i < -15 ? 40 + 25 * sin(Double(i) / 6) : 500.5
+            var l = AgentList(
+                total: list.total, active: list.active, cpuPct: ramp, rss: list.rss, procs: list.procs,
+                idle: list.idle, items: list.items,
+                over: i == 0 ? [AgentOver(pid: alpha.pid, startTS: alpha.startTS, limit: "sessionCpu", level: "critical", since: now.addingTimeInterval(-6 * 60))] : nil
+            )
+            if i < 0 { l = AgentList(total: l.total, active: l.active, cpuPct: l.cpuPct, rss: l.rss, procs: l.procs, idle: l.idle, items: l.items) }
+            vm.ingest(Sample(
+                v: 1, ts: t, host: base.host, cpu: CPUInfo(pct: 62.5, load1: 9, load5: 7, load15: 5, cores: 10),
+                mem: base.mem, swap: base.swap, procs: base.procs, agents: l, errors: []
+            ), now: t)
+        }
+        return vm
+    }
+
+    func testAgentsTabRenders() throws {
+        let node = Node.localMac()
+        let vm = try agentsVM(node: node)
+        let size = CGSize(width: 1280, height: 800)
+        let alpha = try XCTUnwrap(vm.agents.latest?.list.items[0])
+        let gamma = try XCTUnwrap(vm.agents.latest?.list.items[3])
+        try render(window(node, vm: vm, tab: .agents) { $0.agents.toggle(.session(alpha.key)) }, size: size, name: "mac-agents-tab", dark: false)
+        try render(window(node, vm: vm, tab: .agents) {
+            $0.agents.select(.session(gamma.key))
+            $0.agents.expandAll(in: AgentTree(list: vm.agents.latest!.list, procs: [], grouping: .driver))
+        }, size: size, name: "mac-agents-panel", dark: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-agents-tab.png").path))
     }
 
     private func window(

@@ -180,6 +180,17 @@ struct AgentTree: Sendable, Equatable {
         path(to: id).last { $0.kind == .session }
     }
 
+    /// The first session row over the limit, in row order.
+    var firstOver: AgentNode? {
+        func find(_ n: AgentNode) -> AgentNode? {
+            if n.over != nil { return n }
+            for c in n.children { if let f = find(c) { return f } }
+            return nil
+        }
+        for r in roots { if let f = find(r) { return f } }
+        return nil
+    }
+
     /// All driver rows open.
     func defaultExpanded() -> Set<AgentRowID> {
         Set(roots.filter { $0.kind == .driver }.map(\.id))
@@ -391,7 +402,7 @@ private struct Builder {
     private func driverNode(id: AgentRowID, sessions: [AgentNode]) -> AgentNode {
         let d = sessions.first?.driver
         let count = sessions.reduce(0) { $0 + $1.sessions }
-        let where_ = d.map(Self.driverLabel) ?? "no driver"
+        let where_ = d?.shortLabel ?? "no driver"
         return AgentNode(
             id: id, kind: .driver, title: d.map { AgentNames.driver($0.kind) } ?? "Detached",
             subtitle: "\(where_) · \(count) \(count == 1 ? "session" : "sessions")",
@@ -401,15 +412,6 @@ private struct Builder {
             procs: sessions.reduce(0) { $0 + $1.procs }, sessions: count,
             driver: d
         )
-    }
-
-    static func driverLabel(_ d: AgentDriver) -> String {
-        if !d.label.isEmpty { return d.label }
-        let c = d.ctx ?? [:]
-        for k in ["workspace", "tab", "job", "repo", "session", "from"] {
-            if let v = c[k], !v.isEmpty { return v }
-        }
-        return d.pid.map { "pid \($0)" } ?? ""
     }
 
     // MARK: Processes
@@ -455,6 +457,18 @@ private struct Builder {
         // Rows in a parent loop have no top row. They go under the agent.
         out += mine.filter { !seen.contains($0.pid) }.map(node)
         return out
+    }
+}
+
+extension AgentDriver {
+    /// One short line: the label, else the first useful field, else the pid.
+    var shortLabel: String {
+        if !label.isEmpty { return label }
+        let c = ctx ?? [:]
+        for k in ["workspace", "tab", "job", "repo", "session", "from"] {
+            if let v = c[k], !v.isEmpty { return v }
+        }
+        return pid.map { "pid \($0)" } ?? ""
     }
 }
 

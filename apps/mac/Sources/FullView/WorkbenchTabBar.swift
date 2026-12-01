@@ -8,10 +8,13 @@ struct WorkbenchTabBar: View {
     var oldest: Date? = nil
     /// Cloud hosts have the history on the server, so all ranges work.
     var allRanges = false
+    /// Count after the label of a tab. Zero shows nothing.
+    var badges: [HostTab: Int] = [:]
 
     var body: some View {
         HStack(spacing: 12) {
-            WBSegments(items: HostTab.allCases, selection: $model.tab, label: \.displayName, uppercase: true)
+            WBSegments(items: HostTab.allCases, selection: $model.tab, label: \.displayName, uppercase: true,
+                       badge: { badges[$0].flatMap { $0 > 0 ? "\($0)" : nil } })
             Spacer(minLength: 8)
             if let z = model.zoomRange {
                 Button {

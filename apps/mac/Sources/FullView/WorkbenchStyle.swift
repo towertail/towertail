@@ -89,6 +89,8 @@ struct WBSegments<T: Hashable & Identifiable>: View {
     let label: (T) -> String
     var isEnabled: (T) -> Bool = { _ in true }
     var uppercase = false
+    /// A count after the label, in the critical color.
+    var badge: (T) -> String? = { _ in nil }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -97,14 +99,19 @@ struct WBSegments<T: Hashable & Identifiable>: View {
                 Button {
                     selection = item
                 } label: {
-                    Text(uppercase ? label(item).uppercased() : label(item))
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .tracking(uppercase ? 0.7 : 0)
-                        .lineLimit(1).fixedSize()
-                        .foregroundStyle(on ? Color.primary : WB.muted)
-                        .padding(.horizontal, uppercase ? 12 : 10).padding(.vertical, 4)
-                        .background(on ? WB.border : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Text(uppercase ? label(item).uppercased() : label(item))
+                            .foregroundStyle(on ? Color.primary : WB.muted)
+                        if let b = badge(item) {
+                            Text(b).foregroundStyle(ThresholdTint.critical.color)
+                        }
+                    }
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .tracking(uppercase ? 0.7 : 0)
+                    .lineLimit(1).fixedSize()
+                    .padding(.horizontal, uppercase ? 12 : 10).padding(.vertical, 4)
+                    .background(on ? WB.border : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!isEnabled(item))

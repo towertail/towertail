@@ -34,7 +34,7 @@ final class WorkbenchSeries {
         switch tab {
         case .overview: return railMetrics + healthMetrics + pressure
         case .health: return ["cpu", "mem", "disk"] + healthMetrics + pressure
-        case .processes: return ["cpu"]
+        case .processes, .agents: return ["cpu"]
         case .disks: return ["disk", "inodes", "disk_read", "disk_write"]
         case .alerts, .settings: return []
         }
