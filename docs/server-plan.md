@@ -696,6 +696,8 @@ server/
 │   ├── postgres/
 │   │   ├── client.go               # pgx pool; lazy init if cloud_managed
 │   │   └── migrations.go           # goose runner
+│   ├── agents/
+│   │   └── registry.go             # last agent list and sampler version of each node
 │   ├── alerter/
 │   │   ├── engine.go               # ring buffer + threshold eval
 │   │   └── state.go                # per-node state machine

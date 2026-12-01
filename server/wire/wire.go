@@ -41,6 +41,20 @@ type (
 	DiskScanProgressResponse = schema.DiskScanProgressResponse
 )
 
+// --- Agent shapes re-exported from schema ---
+
+type (
+	AgentList          = schema.AgentList
+	AgentItem          = schema.AgentItem
+	AgentSession       = schema.AgentSession
+	AgentDriver        = schema.AgentDriver
+	AgentIdle          = schema.AgentIdle
+	AgentIdleItem      = schema.AgentIdleItem
+	AgentTop           = schema.AgentTop
+	AgentDetailPayload = schema.AgentDetailPayload
+	AgentDetail        = schema.AgentDetail
+)
+
 const (
 	GoneHostRemoved    = schema.GoneHostRemoved
 	GoneAccountDeleted = schema.GoneAccountDeleted

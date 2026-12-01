@@ -93,6 +93,7 @@ func (s *Server) handleIngest(c echo.Context) error {
 			}
 			continue
 		}
+		s.agents.Observe(*t.NodeID, sample.Host.Sampler, sample.Agents)
 		s.netRates.apply(*t.NodeID, &bundle, &sample)
 		// Store each ports snapshot of the request once.
 		if len(bundle.Ports) > 0 {

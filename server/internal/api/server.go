@@ -21,6 +21,7 @@ import (
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/actions"
+	"github.com/towertail/towertail/server/internal/agents"
 	"github.com/towertail/towertail/server/internal/alerter"
 	"github.com/towertail/towertail/server/internal/assistant"
 	"github.com/towertail/towertail/server/internal/auth"
@@ -54,6 +55,7 @@ type Server struct {
 	hub           *hub.Hub
 	alerter       *alerter.Engine
 	scans         *scan.Manager
+	agents        *agents.Registry
 	limits        Limits
 	channels      Channels
 	channelLimits ChannelLimits
@@ -88,6 +90,9 @@ type Deps struct {
 	Hub     *hub.Hub
 	Alerter *alerter.Engine
 	Scans   *scan.Manager
+	// Agents keeps the sampler version and the last agent list of each
+	// node. Nil makes a registry with no storage reader.
+	Agents *agents.Registry
 	// OrgInfo gives the org name and the plan to the MCP server. Nil gives
 	// the self-hosted facts.
 	OrgInfo mcp.OrgInfo
@@ -198,6 +203,7 @@ func New(d Deps) *Server {
 		hub:           d.Hub,
 		alerter:       d.Alerter,
 		scans:         d.Scans,
+		agents:        d.Agents,
 		limits:        d.Limits,
 		channels:      d.Channels,
 		channelLimits: d.ChannelLimits,
@@ -207,6 +213,9 @@ func New(d Deps) *Server {
 		netRates:      newNetRates(),
 		query:         query.NewService(reader, d.Store, d.Limits, peaks, query.WithConfig(d.Store), query.WithChannels(d.Store)),
 		apiKeyRates:   newKeyLimiters(d.Config.HTTP.APIKeyRateLimitRPS, d.Config.HTTP.APIKeyRateLimitBurst),
+	}
+	if s.agents == nil {
+		s.agents = agents.NewRegistry(nil, time.Now)
 	}
 	// A nil pointer in an interface would not be nil.
 	var engine actions.Engine

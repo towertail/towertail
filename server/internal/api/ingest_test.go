@@ -537,3 +537,16 @@ func TestParseTS(t *testing.T) {
 		t.Errorf("parseTS(\"\") = %v, %v", got, err)
 	}
 }
+
+func TestIngestObservesSampler(t *testing.T) {
+	e := newIngestEnv(t, config.Config{}, nil)
+	n, tok := e.node(nil)
+	if e.srv.agents.Supports(context.Background(), store.ZeroOrg, n.ID) {
+		t.Fatal("Supports before ingest = true")
+	}
+	line := strings.Replace(sampleLine, `"sampler":"0.7.0+abc"`, `"sampler":"1.8.0"`, 1)
+	wantCode(t, e.post(tok, []byte(line+"\n")), http.StatusAccepted)
+	if !e.srv.agents.Supports(context.Background(), store.ZeroOrg, n.ID) {
+		t.Fatal("Supports after ingest = false")
+	}
+}
