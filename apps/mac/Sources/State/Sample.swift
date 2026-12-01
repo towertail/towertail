@@ -274,7 +274,7 @@ struct ProcList: Codable, Sendable {
     }
 }
 
-struct ProcSample: Codable, Sendable, Identifiable {
+struct ProcSample: Codable, Sendable, Identifiable, Equatable {
     let pid: Int32
     let ppid: Int32?
     let name: String
