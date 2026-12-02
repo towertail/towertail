@@ -10,7 +10,8 @@ struct LocalSnapshot: Equatable {
 
     /// The snapshot nearest to `at`, or the newest when `at` is nil.
     /// Rows are sorted by `sort`. The I/O rate needs the snapshot before.
-    init(series: ProcSeries, at: Date?, sort: ProcSort, limit: Int = 60) {
+    /// `sessions` maps an agent pid to its label.
+    init(series: ProcSeries, at: Date?, sort: ProcSort, limit: Int = 60, sessions: [Int32: AgentLabel] = [:]) {
         guard let current = at.flatMap({ series.nearest(to: $0) }) ?? series.latest else { return }
         let previous = series.previous(before: current)
         let dt = previous.map { current.t.timeIntervalSince($0.t) }.flatMap { $0 > 0 ? $0 : nil }
@@ -19,7 +20,10 @@ struct LocalSnapshot: Equatable {
             for p in previous.items { prevByPid[p.pid] = p }
         }
         var all = current.items.map { p in
-            ProcessSnapshotRow(ProcRow(from: p, previous: prevByPid[p.pid], dt: dt), sample: p)
+            ProcessSnapshotRow(
+                ProcRow(from: p, previous: prevByPid[p.pid], dt: dt), sample: p,
+                session: p.agentPid.flatMap { sessions[$0] }
+            )
         }
         switch sort {
         case .cpu: all.sort { $0.cpuPct > $1.cpuPct }

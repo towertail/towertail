@@ -11,6 +11,7 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
     let ioBps: Double?
     let threads: Int32?
     let started: Date?
+    let session: AgentLabel?
 
     /// Commands repeat, so a raw row needs its PID in the id.
     var id: String { ref.pid.map { "\($0)#\(ref.key)" } ?? ref.key }
@@ -18,7 +19,8 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
 
     init(
         ref: ProcessRef, user: String? = nil, cpuPct: Double, cpuPctMax: Double? = nil,
-        rss: Int64, ioBps: Double? = nil, threads: Int32? = nil, started: Date? = nil
+        rss: Int64, ioBps: Double? = nil, threads: Int32? = nil, started: Date? = nil,
+        session: AgentLabel? = nil
     ) {
         self.ref = ref
         self.user = user
@@ -28,13 +30,14 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
         self.ioBps = ioBps
         self.threads = threads
         self.started = started
+        self.session = session
     }
 
-    init(_ row: ProcRow, sample: ProcSample) {
+    init(_ row: ProcRow, sample: ProcSample, session: AgentLabel? = nil) {
         self.init(
             ref: .local(sample), user: sample.user, cpuPct: row.cpuPct, rss: row.rss,
             ioBps: row.readBps < 0 && row.writeBps < 0 ? nil : row.ioTotalBps,
-            threads: sample.threads, started: sample.startTS
+            threads: sample.threads, started: sample.startTS, session: session
         )
     }
 }
@@ -187,6 +190,8 @@ struct TopProcessPanel: View {
             pidColumn
             TableColumn("Process") { r in nameCell(r) }
                 .width(min: 120)
+            TableColumn("Session") { r in sessionCell(r.session) }
+                .width(min: 90, ideal: 140, max: 200)
             TableColumn("User") { r in Text(r.user ?? "—").lineLimit(1).foregroundStyle(.secondary) }
                 .width(min: 50, ideal: 76, max: 96)
             cpuColumn
@@ -244,6 +249,18 @@ struct TopProcessPanel: View {
                 Text(r.ioBps.map(ProcessTable.formatIORate) ?? "—").monospacedDigit().foregroundStyle(.secondary)
             }
             .width(min: 70, ideal: 90)
+        }
+    }
+
+    @ViewBuilder
+    private func sessionCell(_ s: AgentLabel?) -> some View {
+        if let s {
+            HStack(spacing: 5) {
+                Text(s.title).lineLimit(1)
+                if let d = s.driver { Text(d).foregroundStyle(WB.faint).lineLimit(1) }
+            }
+        } else {
+            Text("—").foregroundStyle(WB.faint)
         }
     }
 

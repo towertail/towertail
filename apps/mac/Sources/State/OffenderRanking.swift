@@ -15,6 +15,8 @@ struct Offender: Identifiable, Sendable, Equatable {
     var seriesStep: TimeInterval? = nil
     /// Tells apart two rows of one key (a split by repository).
     var variant = ""
+    /// The AI session of the newest row. Nil for a cloud row: rollups have no session.
+    var session: AgentLabel? = nil
 
     var id: String { ref.key + variant }
 
@@ -64,11 +66,16 @@ struct OffenderRanking: Sendable {
         var ioSum = 0.0
         var highFor = 0.0
         var perSnap: [Int: Double] = [:]
+        var agentPid: Int32?
     }
 
     private let offenders: [Offender]
 
-    init(snapshots: [ProcSeries.Snapshot], window: ClosedRange<Date>, by: ProcSort, points: Int = 60) {
+    /// `sessions` maps an agent pid to its label, for the session of each offender.
+    init(
+        snapshots: [ProcSeries.Snapshot], window: ClosedRange<Date>, by: ProcSort, points: Int = 60,
+        sessions: [Int32: AgentLabel] = [:]
+    ) {
         let snaps = snapshots.filter { window.contains($0.t) }.sorted { $0.t < $1.t }
         guard !snaps.isEmpty, points > 0 else {
             offenders = []
@@ -80,13 +87,15 @@ struct OffenderRanking: Sendable {
         for (i, snap) in snaps.enumerated() {
             let dt = i + 1 < snaps.count ? snaps[i + 1].t.timeIntervalSince(snap.t) : (i > 0 ? snap.t.timeIntervalSince(snaps[i - 1].t) : 0)
             let bucket = step > 0 ? min(points - 1, Int(snap.t.timeIntervalSince(window.lowerBound) / step)) : 0
-            var perGroup: [String: (cpu: Double, rss: Int64, io: Double, ref: ProcessRef)] = [:]
+            var perGroup: [String: (cpu: Double, rss: Int64, io: Double, ref: ProcessRef, agent: (pid: Int32, cpu: Double)?)] = [:]
             for p in snap.items {
                 let ref = ProcessRef.local(p)
-                var g = perGroup[ref.key] ?? (0, 0, 0, ref)
+                var g = perGroup[ref.key] ?? (0, 0, 0, ref, nil)
                 g.cpu += p.cpuPct
                 g.rss += p.rss
                 g.io += Double(max(p.readBps ?? 0, 0) + max(p.writeBps ?? 0, 0))
+                // The heaviest row of the group that has a session.
+                if let a = p.agentPid, p.cpuPct >= (g.agent?.cpu ?? -1) { g.agent = (a, p.cpuPct) }
                 perGroup[ref.key] = g
             }
             for (key, g) in perGroup {
@@ -97,6 +106,8 @@ struct OffenderRanking: Sendable {
                 acc.rssMax = max(acc.rssMax, g.rss)
                 if g.cpu >= Self.highCPU { acc.highFor += dt }
                 acc.perSnap[bucket] = max(acc.perSnap[bucket] ?? 0, g.cpu)
+                // A later snapshot replaces the session.
+                acc.agentPid = g.agent?.pid ?? acc.agentPid
                 groups[key] = acc
             }
         }
@@ -110,7 +121,9 @@ struct OffenderRanking: Sendable {
             case .rss: key = Double(acc.rssMax)
             case .io: key = acc.ioSum / n
             }
-            return (Offender(ref: acc.ref, avg: avg, peak: acc.peak, rssMax: acc.rssMax, highFor: acc.highFor, series: series), key)
+            var offender = Offender(ref: acc.ref, avg: avg, peak: acc.peak, rssMax: acc.rssMax, highFor: acc.highFor, series: series)
+            offender.session = acc.agentPid.flatMap { sessions[$0] }
+            return (offender, key)
         }
         offenders = ranked
             .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.ref.key < $1.0.ref.key }

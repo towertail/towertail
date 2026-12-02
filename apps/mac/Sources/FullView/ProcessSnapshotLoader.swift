@@ -117,12 +117,14 @@ final class ProcessSnapshotLoader {
 
 extension ProcessSnapshotLoader {
     /// The rows of the snapshot. Raw rows have a PID. Rollup rows have a peak.
-    var rows: [ProcessSnapshotRow] {
+    /// `sessions` are the labels at the time of the snapshot.
+    func rows(sessions: [Int32: AgentLabel] = [:]) -> [ProcessSnapshotRow] {
         (snapshot?.processes ?? []).map { p in
             ProcessSnapshotRow(
                 ref: ProcessRef(key: p.key, pid: p.pid, name: p.name, cmd: p.cmd),
                 user: p.user, cpuPct: p.cpuPct, cpuPctMax: p.cpuPctMax,
-                rss: Int64(clamping: p.rss), ioBps: p.ioBps, threads: p.threads, started: p.startTS
+                rss: Int64(clamping: p.rss), ioBps: p.ioBps, threads: p.threads, started: p.startTS,
+                session: p.agentPid.flatMap { sessions[$0] }
             )
         }
     }

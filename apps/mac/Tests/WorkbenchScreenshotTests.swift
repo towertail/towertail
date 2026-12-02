@@ -159,6 +159,14 @@ final class WorkbenchScreenshotTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-agents-tab.png").path))
     }
 
+    /// The Processes tab with the Session column.
+    func testProcessesSessionColumnRenders() throws {
+        let node = Node.localMac()
+        let vm = try agentsVM(node: node)
+        try render(window(node, vm: vm, tab: .processes) { _ in }, size: CGSize(width: 1280, height: 800), name: "mac-processes-session", dark: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-processes-session.png").path))
+    }
+
     /// The context panel of a session, with the stop confirm open.
     func testAgentsStopConfirmRenders() throws {
         let node = Node.localMac()

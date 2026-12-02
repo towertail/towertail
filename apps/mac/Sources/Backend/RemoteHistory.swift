@@ -208,12 +208,15 @@ struct RemoteSnapshotProcess: Decodable, Sendable, Identifiable {
     let threads: Int32?
     let state: String?
     let startTS: Date?
+    /// The pid of the AI session that owns the process. Raw rows only.
+    let agentPid: Int32?
 
     /// Commands repeat, so a raw row needs its PID in the id.
     var id: String { pid.map { "\($0)#\(key)" } ?? key }
 
     enum CodingKeys: String, CodingKey {
         case key, pid, ppid, parent, user, name, cmd, repo, cwd, rss, threads, state
+        case agentPid = "agent_pid"
         case cpuPct = "cpu_pct"
         case cpuPctMax = "cpu_pct_max"
         case ioBps = "io_bps"
@@ -238,6 +241,7 @@ struct RemoteSnapshotProcess: Decodable, Sendable, Identifiable {
         threads = try c.decodeIfPresent(Int32.self, forKey: .threads)
         state = try c.decodeIfPresent(String.self, forKey: .state)
         startTS = try c.decodeIfPresent(Date.self, forKey: .startTS)
+        agentPid = try c.decodeIfPresent(Int32.self, forKey: .agentPid)
     }
 }
 

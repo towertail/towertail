@@ -123,4 +123,22 @@ final class ProcessSnapshotLoaderTests: XCTestCase {
         let n = ProcBucket.of(now, now: now)
         XCTAssertEqual(Set(fake2.snapshotCalls.map(\.start)), Set([-2, -1, 0].map { n.shifted($0).start }))
     }
+
+    func testRowsCarryAgentLabel() async {
+        fake.snapshotProvider = { b in
+            FakeCloudLoader.snapshot(ts: b.start, rows: [
+                #"{"key":"k1","pid":7,"name":"go","cpu_pct":5,"rss":1,"agent_pid":50}"#,
+                #"{"key":"k2","pid":8,"name":"vim","cpu_pct":1,"rss":1}"#,
+            ])
+        }
+        sut.request(at: time(1000), by: .cpu, now: now)
+        await settle()
+        clock.advance(.milliseconds(120))
+        await settle()
+        let key = AgentKey(pid: 50, start: Date(timeIntervalSince1970: 1))
+        let label = AgentLabel(key: key, title: "fix tests", agent: "Claude", driver: "cursor")
+        let rows = sut.rows(sessions: [50: label])
+        XCTAssertEqual(rows.map(\.session), [label, nil])
+        XCTAssertEqual(sut.rows().map(\.session), [nil, nil])
+    }
 }

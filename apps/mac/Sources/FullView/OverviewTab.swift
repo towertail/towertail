@@ -68,7 +68,7 @@ struct OverviewTab: View {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { return }
             }
-            snapshot = LocalSnapshot(series: vm.procs, at: key.at, sort: key.sort)
+            snapshot = LocalSnapshot(series: vm.procs, at: key.at, sort: key.sort, sessions: vm.agents.labels(at: key.at))
         }
     }
 
@@ -78,7 +78,7 @@ struct OverviewTab: View {
     }
 
     private var rows: [ProcessSnapshotRow] {
-        usesCloud ? cloud?.rows ?? [] : snapshot.rows
+        usesCloud ? cloud?.rows(sessions: vm.agents.labels(at: cloud?.snapshot?.ts)) ?? [] : snapshot.rows
     }
 
     private var bucketLabel: String {

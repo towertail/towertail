@@ -33,6 +33,20 @@ final class OffenderRankingTests: XCTestCase {
         XCTAssertEqual(top[1].avg, 25, accuracy: 0.001)
     }
 
+    func testOffenderTakesSessionOfNewestRow() {
+        let a = AgentLabel(key: AgentKey(pid: 50, start: Date(timeIntervalSince1970: 1)), title: "old", agent: "Claude", driver: nil)
+        let b = AgentLabel(key: AgentKey(pid: 60, start: Date(timeIntervalSince1970: 2)), title: "new", agent: "Codex", driver: "cursor")
+        let s = snaps { i in
+            [ProcSample(pid: 1, name: "go", cmd: nil, user: "u", cpuPct: 20, rss: 1, threads: 1, startTS: nil,
+                        agentPid: i < 30 ? 50 : 60),
+             proc(2, "vim", cpu: 5)]
+        }
+        let top = OffenderRanking(snapshots: s, window: window, by: .cpu, sessions: [50: a, 60: b]).top(10)
+        XCTAssertEqual(top.first { $0.ref.name == "go" }?.session, b)
+        XCTAssertNil(top.first { $0.ref.name == "vim" }?.session)
+        XCTAssertNil(OffenderRanking(snapshots: s, window: window, by: .cpu).top(10).first?.session)
+    }
+
     func testSeriesHas60Points() {
         let s = snaps { _ in [proc(1, "a", cpu: 10)] }
         let top = OffenderRanking(snapshots: s, window: window, by: .cpu).top(1)

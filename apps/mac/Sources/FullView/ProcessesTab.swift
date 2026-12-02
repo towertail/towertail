@@ -74,8 +74,9 @@ struct ProcessesTab: View {
             return
         }
         let snaps = vm.procs.snapshots(in: key.window)
+        let sessions = vm.agents.labels()
         let result = await Task.detached(priority: .userInitiated) {
-            OffenderRanking(snapshots: snaps, window: key.window, by: key.sort).top(100)
+            OffenderRanking(snapshots: snaps, window: key.window, by: key.sort, sessions: sessions).top(100)
         }.value
         guard !Task.isCancelled else { return }
         offenders = result
@@ -164,6 +165,8 @@ struct ProcessesTab: View {
                         }
                     }
                     .width(min: 120)
+                    TableColumn("Session") { o in sessionCell(o) }
+                        .width(min: 90, ideal: 150, max: 220)
                     TableColumn("Avg") { o in
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 2).fill(WB.cpu.opacity(0.55))
@@ -191,6 +194,27 @@ struct ProcessesTab: View {
         }
         .wbCard(fill: WB.sidebar)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private func sessionCell(_ o: Offender) -> some View {
+        if let s = o.session {
+            Button {
+                model.tab = .agents
+                model.agents.focus(s.key)
+            } label: {
+                HStack(spacing: 5) {
+                    Text(s.title).lineLimit(1)
+                    if let d = s.driver {
+                        Text(d).foregroundStyle(WB.faint).lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help("Open this session in the Agents tab")
+        } else {
+            Text("—").foregroundStyle(WB.faint)
+        }
     }
 
     private func sparkline(_ o: Offender) -> some View {
