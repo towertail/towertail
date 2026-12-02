@@ -27,6 +27,8 @@ final class ViewLeaseController {
     private var cards: Set<UUID> = []
     /// Hosts that a task needs live data for, for example an install that waits for the first sample.
     private var watched: Set<UUID> = []
+    /// The host of the hover card. Its detail wins over the full view.
+    private var hover: UUID?
     /// Visible full view windows. The last one changed last.
     private var fullViews: [FullViewEntry] = []
     private var awake = true
@@ -73,6 +75,13 @@ final class ViewLeaseController {
     func setWatched(_ id: UUID, watched: Bool) {
         let changed = watched ? self.watched.insert(id).inserted : self.watched.remove(id) != nil
         if changed { refresh() }
+    }
+
+    /// The hover card needs the processes of its host. The `disks` tab has them and the disk I/O.
+    func setHover(_ id: UUID?) {
+        guard hover != id else { return }
+        hover = id
+        refresh()
     }
 
     func setFullView(window: UUID, host: UUID?, tab: DetailTab?, visible: Bool) {
@@ -140,12 +149,16 @@ final class ViewLeaseController {
     private func desired() -> LiveView {
         guard awake else { return .empty }
         var hosts = (popoverVisible ? cards : []).union(watched)
+        let hoverHost = popoverVisible ? hover : nil
+        if let hoverHost { hosts.insert(hoverHost) }
         for entry in fullViews {
             if let host = entry.host { hosts.insert(host) }
         }
         guard !hosts.isEmpty else { return .empty }
         var detail: ViewDetail?
-        if let last = fullViews.last, let host = last.host, let tab = last.tab {
+        if let hoverHost {
+            detail = ViewDetail(host: hoverHost, tab: .disks)
+        } else if let last = fullViews.last, let host = last.host, let tab = last.tab {
             detail = ViewDetail(host: host, tab: tab)
         }
         return LiveView(hosts: hosts.sorted { $0.uuidString < $1.uuidString }, detail: detail)

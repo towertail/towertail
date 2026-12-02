@@ -131,11 +131,17 @@ struct MetricHoverContent: Equatable {
         if let n = vm.procsSkippedTotal { return .note("Too many processes to list (\(n)).") }
         guard let snap = vm.procs.latest, !snap.items.isEmpty,
               latest.t.timeIntervalSince(snap.t) <= staleProcs
-        else { return .note("No process data.") }
+        else { return noProcs(vm) }
 
         let top = ProcCulprit.top(snap.items, by: ranking, limit: topCount)
         let lines = top.map { Line($0, value: ranking.text($0)) }
         return .top(lines, others: others(vm: vm, metric: metric, latest: latest, top: top))
+    }
+
+    /// Cloud sends the processes only after the card asks for them.
+    @MainActor
+    private static func noProcs(_ vm: ServerViewModel) -> Procs {
+        .note(vm.liveSource == .cloud ? "Loading processes…" : "No process data.")
     }
 
     /// The top processes by disk I/O rate. Only processes with I/O show.
@@ -144,7 +150,7 @@ struct MetricHoverContent: Equatable {
         if let n = vm.procsSkippedTotal { return .note("Too many processes to list (\(n)).") }
         guard let snap = vm.procs.latest, !snap.items.isEmpty,
               latest.t.timeIntervalSince(snap.t) <= staleProcs
-        else { return .note("No process data.") }
+        else { return noProcs(vm) }
         let rates = vm.procs.ioRates()
         guard !rates.isEmpty else { return .note("No process I/O data.") }
         let ranking = ProcCulprit.Ranking.io(rates: rates)

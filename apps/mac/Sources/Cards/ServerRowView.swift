@@ -174,10 +174,11 @@ private struct MetricColumn: View {
                 .minimumScaleFactor(0.8)
             bar
         }
-        .background { hoverZone }
+        .overlay { hoverZone }
     }
 
     /// A zone a little larger than the column. It reports its frame at hover time.
+    /// An overlay, because the text and the bar would hide a background from the hover.
     @ViewBuilder
     private var hoverZone: some View {
         if MetricHoverContent.supports(metric.metric) {

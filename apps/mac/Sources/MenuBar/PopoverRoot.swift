@@ -102,6 +102,10 @@ struct PopoverRoot: View {
         .coordinateSpace(.named(MetricHoverState.space))
         .overlay(alignment: .topLeading) { MetricHoverOverlay() }
         .environment(hover)
+        .onChange(of: hover.shown?.hostId) { _, id in
+            let cloudHost = id.flatMap { id in store.serverVMs.first { $0.id == id } }?.liveSource == .cloud
+            viewLease?.setHover(cloudHost ? id : nil)
+        }
         .onChange(of: filter) { hover.dismiss() }
         .onChange(of: clientSettings.popoverLayout) { hover.dismiss() }
         .onChange(of: searchText) { _, newValue in

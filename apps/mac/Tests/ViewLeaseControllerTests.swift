@@ -142,6 +142,22 @@ final class ViewLeaseControllerTests: XCTestCase {
         XCTAssertEqual(sent.last, .empty)
     }
 
+    func testHoverDetailWinsOverFullView() async {
+        let lease = makeController()
+        await openPopover(lease)
+        lease.setFullView(window: UUID(), host: c, tab: .ports, visible: true)
+        lease.setHover(a)
+        XCTAssertEqual(sent.last, LiveView(hosts: sorted(a, b, c), detail: ViewDetail(host: a, tab: .disks)))
+        lease.setHover(nil)
+        XCTAssertEqual(sent.last, LiveView(hosts: sorted(a, b, c), detail: ViewDetail(host: c, tab: .ports)))
+    }
+
+    func testHoverIgnoredWithPopoverHidden() async {
+        let lease = makeController()
+        lease.setHover(a)
+        XCTAssertEqual(sent, [])
+    }
+
     func testSleepSendsEmptyAndWakeRestores() async {
         let lease = makeController()
         await openPopover(lease)

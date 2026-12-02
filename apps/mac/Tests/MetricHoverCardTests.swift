@@ -179,6 +179,13 @@ final class MetricHoverCardTests: XCTestCase {
         XCTAssertEqual(c.procs, .note("No process data."))
     }
 
+    func testCloudNoProcsNote() throws {
+        let v = vm(items: nil)
+        v.liveSource = .cloud
+        let c = try XCTUnwrap(MetricHoverContent.make(vm: v, metric: .cpu))
+        XCTAssertEqual(c.procs, .note("Loading processes…"))
+    }
+
     func testSkippedNote() throws {
         let c = try XCTUnwrap(MetricHoverContent.make(vm: vm(items: [], skipped: true), metric: .cpu))
         XCTAssertEqual(c.procs, .note("Too many processes to list (4000)."))
