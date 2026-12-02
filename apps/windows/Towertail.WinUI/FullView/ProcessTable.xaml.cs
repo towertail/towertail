@@ -123,7 +123,7 @@ public sealed partial class ProcessTable : UserControl
 
         var maxCpu = Math.Max(100, snap.Rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
         var labels = _vm.Agents.Labels(snap.T);
-        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, _vm.Node is not null, labels)).ToList();
+        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, _vm.Node is { IsCloud: false }, labels)).ToList();
         Replace(next);
     }
 
@@ -159,7 +159,7 @@ public sealed partial class ProcessTable : UserControl
         var rows = loader.Rows;
         var maxCpu = Math.Max(100, rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
         var labels = _vm!.Agents.Labels(snap?.Ts);
-        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, _vm.Node is not null, labels)).ToList());
+        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, _vm.Node is { IsCloud: false }, labels)).ToList());
     }
 
     private void Replace(IReadOnlyList<ProcessRow> next)
