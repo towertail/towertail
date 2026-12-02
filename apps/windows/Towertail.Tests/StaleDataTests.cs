@@ -279,4 +279,13 @@ public sealed class StaleDataTests : IAsyncLifetime
         ShortDuration.Text(TimeSpan.FromHours(68)).Should().Be("68h");
         ShortDuration.Age(TimeSpan.FromHours(68)).Should().Be("2d");
     }
+
+    [Fact]
+    public void ShortDurationLong()
+    {
+        ShortDuration.Long(TimeSpan.FromMinutes(45)).Should().Be("45m");
+        ShortDuration.Long(TimeSpan.FromMinutes(190)).Should().Be("3h 10m");
+        ShortDuration.Long(TimeSpan.FromHours(9)).Should().Be("9h");
+        ShortDuration.Long(TimeSpan.FromHours(52)).Should().Be("2d 4h");
+    }
 }

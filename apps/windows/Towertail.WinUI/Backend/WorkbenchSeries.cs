@@ -41,6 +41,7 @@ public sealed class WorkbenchSeries
             HostTab.Overview => RailMetrics.Concat(HealthMetrics).Concat(pressure).ToList(),
             HostTab.Health => new[] { "cpu", "mem", "disk" }.Concat(HealthMetrics).Concat(pressure).ToList(),
             HostTab.Disks => new[] { "disk", "inodes", "disk_read", "disk_write" },
+            HostTab.Agents => new[] { "agent_cpu" },
             _ => Array.Empty<string>(),
         };
     }

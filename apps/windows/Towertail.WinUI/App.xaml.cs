@@ -153,6 +153,7 @@ public partial class App : Application
         for (var i = 0; cloud && i < 100 && !Environment.Servers.Servers.Any(x => x.Node.IsCloud && x.Procs.Latest is not null); i++) await Task.Delay(300);
         var vm = Environment.Servers.Servers.FirstOrDefault(x => !cloud || x.Node.IsCloud);
         if (vm is null) return;
+        if (System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_AGENTS") is { Length: > 0 } agentsFile) FeedAgentsForDebug(vm, agentsFile);
         var win = FullViewRegistry.Open(vm);
         var tab = Enum.TryParse<HostTab>(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_TAB"), true, out var t) ? t : HostTab.Overview;
         RailMetric? rail = Enum.TryParse<RailMetric>(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_RAIL"), true, out var r) ? r : null;
@@ -169,6 +170,27 @@ public partial class App : Application
                 win.Cursor.OpenProcess = vm.Procs.Latest?.Items.OrderByDescending(p => p.CpuPct).Select(ProcessRef.Local).FirstOrDefault();
                 break;
         }
+    }
+
+    /// <summary>
+    /// <c>TOWERTAIL_DEBUG_AGENTS</c> is a sample JSON file with an <c>agents</c> block. Each second its sample goes
+    /// into the host, with the time of now, and the first session is over its limit. The 10 min before now get a CPU history.
+    /// </summary>
+    private void FeedAgentsForDebug(ServerViewModel vm, string file)
+    {
+        var sample = SampleCodec.Decode(File.ReadAllText(file));
+        var first = sample.Agents!.Items[0];
+        var over = new AgentOver(first.Pid, first.StartTs, "sessionCpu", "critical", DateTime.UtcNow.AddMinutes(-6));
+        var list = sample.Agents with { Over = [over] };
+        var now = DateTime.UtcNow;
+        for (var s = 600; s > 0; s -= 5)
+            vm.Agents.Append(new AgentSeries.Snapshot(now.AddSeconds(-s), list with { CpuPct = s > 360 ? 40 + s % 13 : 480 + s % 30 }));
+        void Feed() => vm.Ingest(sample with { Ts = DateTime.UtcNow, Agents = list });
+        var timer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(1);
+        timer.Tick += (_, _) => Feed();
+        timer.Start();
+        Feed();
     }
 
     /// <summary>Opens a window at launch, for renders: <c>TOWERTAIL_DEBUG_OPEN</c> is <c>account</c>, <c>servers</c>, <c>thresholds</c>, <c>serveredit</c> or <c>popover</c>. <c>TOWERTAIL_DEBUG_EMAIL</c> asks for a sign-in code.</summary>

@@ -2,8 +2,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace Towertail.WinUI.State;
 
-/// <summary>The six tabs of the host workbench.</summary>
-public enum HostTab { Overview, Processes, Health, Disks, Alerts, Settings }
+/// <summary>The seven tabs of the host workbench.</summary>
+public enum HostTab { Overview, Processes, Agents, Health, Disks, Alerts, Settings }
 
 /// <summary>The metrics of the rail. The chart of the Overview tab shows the selected one.</summary>
 public enum RailMetric { Cpu, Mem, Load, Disk, Net, Io, Health }

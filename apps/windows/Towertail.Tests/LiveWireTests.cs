@@ -73,6 +73,14 @@ public sealed class LiveWireTests
         => DetailTabMap.For(tag, ports, usage).Should().Be(expected);
 
     [Fact]
+    public void DetailTabMapAgentsTab()
+    {
+        DetailTabMap.For(HostTab.Agents, false, false).Should().Be(DetailTab.Agents);
+        HostTab.Agents.Title().Should().Be("AGENTS");
+        Enum.GetValues<HostTab>().Should().Equal(HostTab.Overview, HostTab.Processes, HostTab.Agents, HostTab.Health, HostTab.Disks, HostTab.Alerts, HostTab.Settings);
+    }
+
+    [Fact]
     public void LeaseNoticeKnowsTheLimit()
     {
         new LeaseNotice("ended", "limit").IsLimit.Should().BeTrue();

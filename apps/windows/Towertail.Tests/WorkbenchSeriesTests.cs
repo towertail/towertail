@@ -24,6 +24,7 @@ public sealed class WorkbenchSeriesTests
     [InlineData(HostTab.Health, true, 11)]
     [InlineData(HostTab.Disks, true, 4)]
     [InlineData(HostTab.Processes, true, 0)]
+    [InlineData(HostTab.Agents, true, 1)]
     public void MetricsPerTab(HostTab tab, bool linux, int count)
     {
         var names = WorkbenchSeries.Metrics(tab, linux);

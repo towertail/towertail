@@ -41,6 +41,7 @@ public static class NotificationTapRouter
             {
                 "disk" => (HostTab.Disks, (RailMetric?)null),
                 "health" => (HostTab.Health, null),
+                "ai_session" => (HostTab.Agents, null),
                 "mem" => (HostTab.Overview, RailMetric.Mem),
                 "net" => (HostTab.Overview, RailMetric.Net),
                 _ => (HostTab.Overview, RailMetric.Cpu),

@@ -164,6 +164,7 @@ public static class DetailTabMap
     {
         HostTab.Overview or HostTab.Alerts or HostTab.Settings => DetailTab.Processes,
         HostTab.Processes => portsShown ? DetailTab.Ports : DetailTab.Processes,
+        HostTab.Agents => DetailTab.Agents,
         HostTab.Health => DetailTab.Health,
         HostTab.Disks => usageShown ? null : DetailTab.Disks,
         _ => null,

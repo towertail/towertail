@@ -131,6 +131,16 @@ public sealed class Segmented : UserControl
         if (notify) SelectionChanged?.Invoke(index);
     }
 
+    /// <summary>Changes the text of an item. A badge shows after it in the critical color.</summary>
+    public void SetTitle(int index, string title, string? badge = null, bool dark = false)
+    {
+        if (index >= _buttons.Count || _buttons[index].Content is not TextBlock t) return;
+        t.Inlines.Clear();
+        t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = title });
+        if (badge is null) return;
+        t.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = " " + badge, Foreground = WB.Brush(WB.Critical(dark)) });
+    }
+
     public void SetEnabled(int index, bool enabled)
     {
         if (index < _buttons.Count && _buttons[index].IsEnabled != enabled) _buttons[index].IsEnabled = enabled;

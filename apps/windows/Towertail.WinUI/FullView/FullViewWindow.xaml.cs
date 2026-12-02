@@ -9,7 +9,7 @@ using Windows.System;
 namespace Towertail.WinUI.FullView;
 
 /// <summary>
-/// The host workbench: a header, six tabs, a range control, a live badge and a process panel.
+/// The host workbench: a header, seven tabs, a range control, a live badge and a process panel.
 /// The cursor of the window is shared by the charts, the rail and the tables.
 /// </summary>
 public sealed partial class FullViewWindow : Window
@@ -25,6 +25,7 @@ public sealed partial class FullViewWindow : Window
     private readonly Segmented _tabBar = new(Tabs.Select(t => t.Title()), mono: true);
     private readonly Segmented _rangeBar = new(Enum.GetValues<HostRange>().Select(r => r.Label()), mono: true);
     private readonly Dictionary<HostTab, UIElement> _built = new();
+    private readonly AgentsModel _agents = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private HostTab _tab = HostTab.Overview;
 
@@ -127,6 +128,9 @@ public sealed partial class FullViewWindow : Window
                 p.PortsShown += shown => { _portsShown = shown; ReportLease(); };
                 view = p;
                 break;
+            case HostTab.Agents:
+                view = new AgentsTab(vm, _agents, _cursor, vm.Node, _cache);
+                break;
             case HostTab.Health:
                 var h = new HealthTab();
                 h.Bind(vm, _cursor, data);
@@ -171,7 +175,7 @@ public sealed partial class FullViewWindow : Window
 
     private void UpdatePanel()
     {
-        var show = _cursor.OpenProcess is not null && _tab is not (HostTab.Alerts or HostTab.Settings);
+        var show = _cursor.OpenProcess is not null && _tab is not (HostTab.Alerts or HostTab.Settings or HostTab.Agents);
         Panel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -267,7 +271,15 @@ public sealed partial class FullViewWindow : Window
         foreach (var r in Enum.GetValues<HostRange>())
             _rangeBar.SetEnabled((int)r, _series is not null || WorkbenchCursor.IsAvailable(r, oldest, now));
         UpdateHistoryNote();
+        var over = AgentsModel.OverCount(_vm);
+        if (over != _agentsOver)
+        {
+            _agentsOver = over;
+            _tabBar.SetTitle((int)HostTab.Agents, HostTab.Agents.Title(), over > 0 ? over.ToString() : null, dark);
+        }
     }
+
+    private int _agentsOver;
 
     private void AddAccelerators()
     {
@@ -277,11 +289,21 @@ public sealed partial class FullViewWindow : Window
             acc.Invoked += (_, args) =>
             {
                 if (TextInputFocused()) return;
+                // The tree keys and the pin keys are the same keys (D22).
+                if ((key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Space) && AgentTreeHasFocus()) return;
                 args.Handled = act();
             };
             Root.KeyboardAccelerators.Add(acc);
         }
-        Add(VirtualKey.Escape, () => _cursor.HandleEscape());
+        Add(VirtualKey.Escape, () =>
+        {
+            if (_tab == HostTab.Agents && _agents.ConfirmStop is not null)
+            {
+                _agents.ConfirmStop = null;
+                return true;
+            }
+            return _cursor.HandleEscape();
+        });
         Add(VirtualKey.Left, () => _cursor.StepPin(-1, _cursor.HistoryStep(DateTime.UtcNow), DateTime.UtcNow));
         Add(VirtualKey.Right, () => _cursor.StepPin(1, _cursor.HistoryStep(DateTime.UtcNow), DateTime.UtcNow));
         Add(VirtualKey.Space, () =>
@@ -290,6 +312,9 @@ public sealed partial class FullViewWindow : Window
             return true;
         });
     }
+
+    private bool AgentTreeHasFocus()
+        => _tab == HostTab.Agents && _built.GetValueOrDefault(HostTab.Agents) is AgentsTab tab && tab.TreeHasFocus;
 
     private bool TextInputFocused()
         => Root.XamlRoot is { } xr && FocusManager.GetFocusedElement(xr) is TextBox or PasswordBox or NumberBox or ComboBox or RichEditBox;

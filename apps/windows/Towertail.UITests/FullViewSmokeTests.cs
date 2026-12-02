@@ -31,7 +31,7 @@ public sealed class FullViewSmokeTests
         var fullView = app.WaitForWindow(title => title.StartsWith("Towertail — ", StringComparison.Ordinal), TimeSpan.FromSeconds(10));
         Assert.NotNull(fullView);
 
-        foreach (var tabName in new[] { "OVERVIEW", "PROCESSES", "HEALTH", "DISKS", "ALERTS", "SETTINGS" })
+        foreach (var tabName in new[] { "OVERVIEW", "PROCESSES", "AGENTS", "HEALTH", "DISKS", "ALERTS", "SETTINGS" })
         {
             var tab = fullView!.FindFirstDescendant(cf => cf.ByName(tabName));
             Assert.NotNull(tab);
