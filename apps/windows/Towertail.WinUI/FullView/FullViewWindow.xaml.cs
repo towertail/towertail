@@ -140,6 +140,7 @@ public sealed partial class FullViewWindow : Window
                 var p = new ProcessesTab();
                 p.Bind(vm, _cursor, _cache);
                 p.PortsShown += shown => { _portsShown = shown; ReportLease(); };
+                p.SessionOpened += key => { FocusAgent(key); SelectTab(HostTab.Agents); };
                 view = p;
                 break;
             case HostTab.Agents:

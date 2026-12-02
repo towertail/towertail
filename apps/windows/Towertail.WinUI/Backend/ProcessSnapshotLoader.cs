@@ -6,7 +6,8 @@ namespace Towertail.WinUI.Backend;
 
 /// <summary>One row of the process table of a cloud host. Raw rows have a PID. Rollup rows have a peak.</summary>
 public sealed record ProcessSnapshotRow(
-    ProcessRef Ref, string? User, double CpuPct, double? CpuPctMax, long Rss, double? IoBps, int? Threads, DateTime? Started);
+    ProcessRef Ref, string? User, double CpuPct, double? CpuPctMax, long Rss, double? IoBps, int? Threads, DateTime? Started,
+    int? AgentPid = null);
 
 /// <summary>
 /// The process snapshot of a cloud host at the cursor. It waits for the cursor to rest, keeps the
@@ -151,7 +152,7 @@ public sealed partial class ProcessSnapshotLoader : ObservableObject
     /// <summary>The rows of the snapshot.</summary>
     public IReadOnlyList<ProcessSnapshotRow> Rows => (Snapshot?.Processes ?? new()).Select(p => new ProcessSnapshotRow(
         new ProcessRef(p.Key, p.Pid, p.Name, p.Cmd), p.User, p.CpuPct, p.CpuPctMax, (long)Math.Min(p.Rss, long.MaxValue),
-        p.IoBps, p.Threads, p.StartTs)).ToList();
+        p.IoBps, p.Threads, p.StartTs, p.AgentPid)).ToList();
 
     /// <summary>"14:02:11 · now", "minute Mar 3 14:02 · 3m ago" or "hour Mar 3 14:00 · 5h ago".</summary>
     public string WhenLabel(DateTime now)

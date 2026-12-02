@@ -84,6 +84,8 @@ public sealed record RemoteSnapshotProcess
     [JsonPropertyName("threads")] public int? Threads { get; init; }
     [JsonPropertyName("state")] public string? State { get; init; }
     [JsonPropertyName("start_ts")] public DateTime? StartTs { get; init; }
+    /// <summary>The pid of the AI session that owns the process. Raw rows only.</summary>
+    [JsonPropertyName("agent_pid")] public int? AgentPid { get; init; }
 }
 
 /// <summary><c>NodeProcessesResponse</c>. Point i of a series is at <c>series_from + i * series_step_s</c>.</summary>

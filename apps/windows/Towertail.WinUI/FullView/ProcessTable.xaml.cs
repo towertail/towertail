@@ -122,7 +122,8 @@ public sealed partial class ProcessTable : UserControl
         _shownAt = snap.T;
 
         var maxCpu = Math.Max(100, snap.Rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
-        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, _vm.Node is not null)).ToList();
+        var labels = _vm.Agents.Labels(snap.T);
+        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, _vm.Node is not null, labels)).ToList();
         Replace(next);
     }
 
@@ -157,7 +158,8 @@ public sealed partial class ProcessTable : UserControl
         _shownSnapshot = snap;
         var rows = loader.Rows;
         var maxCpu = Math.Max(100, rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
-        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, _vm!.Node is not null)).ToList());
+        var labels = _vm!.Agents.Labels(snap?.Ts);
+        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, _vm.Node is not null, labels)).ToList());
     }
 
     private void Replace(IReadOnlyList<ProcessRow> next)
@@ -237,12 +239,18 @@ public sealed partial class ProcessTable : UserControl
 /// <summary>Display projection over <see cref="ProcSample"/> or a cloud row. Public so that <c>x:Bind</c> can read it.</summary>
 public sealed record ProcessRow(
     int Pid, bool HasPid, string Name, string Cmd, string User, double CpuPct, string CpuText, double BarWidth,
-    string RssText, string IoText, string ThreadsText, string StartedText, bool CanKill, ProcessRef Ref)
+    string RssText, string IoText, string ThreadsText, string StartedText, bool CanKill, ProcessRef Ref,
+    string? Session = null, string? SessionDriver = null)
 {
+    /// <summary>The title of the AI session of the process, or a dash.</summary>
+    public string SessionText => Session ?? "—";
+
+    public double SessionOpacity => Session is null ? 0.5 : 1;
+
     /// <summary>Rollup rows of the cloud have no PID.</summary>
     public Visibility PidVisibility => HasPid ? Visibility.Visible : Visibility.Collapsed;
 
-    public static ProcessRow From(ProcSample p, double maxCpu, bool canKill) => new(
+    public static ProcessRow From(ProcSample p, double maxCpu, bool canKill, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
         p.Pid,
         true,
         string.IsNullOrEmpty(p.Name) ? "—" : p.Name,
@@ -256,9 +264,11 @@ public sealed record ProcessRow(
         p.Threads?.ToString() ?? "—",
         p.StartTs is { } s ? ShortDuration.Age(DateTime.UtcNow - s) + " ago" : "—",
         canKill,
-        ProcessRef.Local(p));
+        ProcessRef.Local(p),
+        AgentLabels.For(p.AgentPid, labels)?.Title,
+        AgentLabels.DriverText(AgentLabels.For(p.AgentPid, labels)));
 
-    public static ProcessRow From(ProcessSnapshotRow r, double maxCpu, bool canKill) => new(
+    public static ProcessRow From(ProcessSnapshotRow r, double maxCpu, bool canKill, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
         r.Ref.Pid ?? 0,
         r.Ref.Pid is not null,
         string.IsNullOrEmpty(r.Ref.Name) ? "—" : r.Ref.Name,
@@ -272,5 +282,7 @@ public sealed record ProcessRow(
         r.Threads?.ToString() ?? "—",
         r.Started is { } s ? ShortDuration.Age(DateTime.UtcNow - s) + " ago" : "—",
         canKill && r.Ref.Pid is not null,
-        r.Ref);
+        r.Ref,
+        AgentLabels.For(r.AgentPid, labels)?.Title,
+        AgentLabels.DriverText(AgentLabels.For(r.AgentPid, labels)));
 }

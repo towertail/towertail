@@ -11,7 +11,7 @@ namespace Towertail.WinUI.FullView;
 /// <summary>The Processes tab: the worst processes of the window, and the ports of the host.</summary>
 public sealed class ProcessesTab : UserControl
 {
-    private static readonly double[] Widths = { 0, 90, 90, 100, 100, 130 };
+    private static readonly double[] Widths = { 0, 190, 90, 90, 100, 100, 130 };
 
     private readonly Segmented _mode = new(new[] { "Processes", "Ports" });
     private readonly Segmented _sortBar = new(Enum.GetValues<ProcSort>().Select(s => s.Title()));
@@ -30,6 +30,9 @@ public sealed class ProcessesTab : UserControl
 
     public event Action<bool>? PortsShown;
 
+    /// <summary>A click on the session of a row. The window opens it in the Agents tab.</summary>
+    public event Action<AgentKey>? SessionOpened;
+
     public bool ShowsPorts => _mode.Selected == 1;
 
     public ProcessesTab()
@@ -45,7 +48,7 @@ public sealed class ProcessesTab : UserControl
         header.Children.Add(_sortBar);
 
         var cols = Columns(Widths);
-        string[] heads = { "Process", "Average", "Peak", "Max memory", "High CPU for", "Window" };
+        string[] heads = { "Process", "Session", "Average", "Peak", "Max memory", "High CPU for", "Window" };
         for (var i = 0; i < heads.Length; i++)
         {
             var t = WB.Text(heads[i], 11, false, WB.Muted);
@@ -132,7 +135,7 @@ public sealed class ProcessesTab : UserControl
             LoadCloud(w);
             return;
         }
-        Show(new OffenderRanking(_vm.Procs.In(w), w, _sort).Top(50), "No process data in this window.");
+        Show(new OffenderRanking(_vm.Procs.In(w), w, _sort, sessions: _vm.Agents.Labels()).Top(50), "No process data in this window.");
     }
 
     /// <summary>The window rounds down to a minute, so a live window asks once a minute.</summary>
@@ -193,7 +196,7 @@ public sealed class ProcessesTab : UserControl
             avg.Children.Add(WB.Text(o.Avg.ToString("0.0"), 12, true));
             var cells = new UIElement[]
             {
-                name, avg, WB.Text(o.Peak.ToString("0.0"), 12, true), WB.Text(StringFormatters.Bytes(o.RssMax), 12, true),
+                name, SessionCell(o.Session), avg, WB.Text(o.Peak.ToString("0.0"), 12, true), WB.Text(StringFormatters.Bytes(o.RssMax), 12, true),
                 WB.Text(o.HighFor.TotalSeconds < 1 ? "—" : ShortDuration.Text(o.HighFor), 12, true, WB.Muted), Spark(o, green),
             };
             for (var i = 0; i < cells.Length; i++)
@@ -214,6 +217,21 @@ public sealed class ProcessesTab : UserControl
             button.Click += (_, _) => _cursor.OpenProcess = r;
             _rows.Children.Add(button);
         }
+    }
+
+    private FrameworkElement SessionCell(AgentLabel? s)
+    {
+        if (s is null) return WB.Text("—", 12, false, WB.Muted);
+        var cell = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var title = WB.Text(s.Title, 12);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.MaxWidth = 110;
+        cell.Children.Add(title);
+        if (AgentLabels.DriverText(s) is { } driver) cell.Children.Add(WB.Text(driver, 11, false, WB.Muted));
+        var link = new HyperlinkButton { Content = cell, Padding = new Thickness(0), MaxWidth = 190 };
+        ToolTipService.SetToolTip(link, "Open this session in the Agents tab");
+        link.Click += (_, _) => SessionOpened?.Invoke(s.Key);
+        return link;
     }
 
     private static FrameworkElement Spark(Offender o, Brush stroke)

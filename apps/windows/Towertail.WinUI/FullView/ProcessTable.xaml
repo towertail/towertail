@@ -35,6 +35,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="96" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="170" />
                     <ColumnDefinition Width="100" />
                     <ColumnDefinition Width="150" />
                     <ColumnDefinition Width="84" />
@@ -44,12 +45,13 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="PID" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Column="1" Text="Process" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="2" Text="User" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="3" Text="CPU %" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="4" Text="Memory" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="5" Text="I/O" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="6" Text="Threads" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Column="7" Text="Started" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="2" Text="Session" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="3" Text="User" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="4" Text="CPU %" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="5" Text="Memory" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="6" Text="I/O" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="7" Text="Threads" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="8" Text="Started" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
             <TextBlock Grid.Row="3" x:Name="SkippedText" Visibility="Collapsed"
                        Margin="16,12,16,12" TextWrapping="Wrap"
@@ -72,6 +74,7 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="96" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="170" />
                                 <ColumnDefinition Width="100" />
                                 <ColumnDefinition Width="150" />
                                 <ColumnDefinition Width="84" />
@@ -92,20 +95,31 @@
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </Grid>
-                            <TextBlock Grid.Column="2" Text="{x:Bind User}" TextTrimming="CharacterEllipsis"
+                            <Grid Grid.Column="2" ColumnSpacing="5" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind SessionText}" TextTrimming="CharacterEllipsis" MaxWidth="100"
+                                           Opacity="{x:Bind SessionOpacity}" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind SessionDriver}" TextTrimming="CharacterEllipsis"
+                                           FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Grid.Column="3" Text="{x:Bind User}" TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <Border Height="4" CornerRadius="2" Width="{x:Bind BarWidth}" VerticalAlignment="Center"
                                         Background="{ThemeResource SystemFillColorSuccessBrush}" />
                                 <TextBlock Text="{x:Bind CpuText}" FontFamily="{StaticResource MonoFont}" />
                             </StackPanel>
-                            <TextBlock Grid.Column="4" Text="{x:Bind RssText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="5" Text="{x:Bind IoText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="5" Text="{x:Bind RssText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="6" Text="{x:Bind IoText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock Grid.Column="6" Text="{x:Bind ThreadsText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="7" Text="{x:Bind ThreadsText}" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock Grid.Column="7" Text="{x:Bind StartedText}" VerticalAlignment="Center"
+                            <TextBlock Grid.Column="8" Text="{x:Bind StartedText}" VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Grid>
                     </DataTemplate>

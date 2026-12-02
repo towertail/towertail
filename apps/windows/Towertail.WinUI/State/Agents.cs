@@ -32,6 +32,16 @@ public sealed record AgentFocus(AgentKey? Key)
 /// <summary>Short label for the Session column of a process row.</summary>
 public sealed record AgentLabel(AgentKey Key, string Title, string Agent, string? Driver);
 
+public static class AgentLabels
+{
+    /// <summary>The label of the session that owns a process, or null.</summary>
+    public static AgentLabel? For(int? agentPid, IReadOnlyDictionary<int, AgentLabel>? labels)
+        => agentPid is int pid && labels is not null && labels.TryGetValue(pid, out var l) ? l : null;
+
+    /// <summary>The display name of the driver of a session, or null.</summary>
+    public static string? DriverText(AgentLabel? label) => label?.Driver is { } d ? AgentNames.Driver(d) : null;
+}
+
 public sealed record AgentList(
     [property: JsonPropertyName("total")] int Total,
     [property: JsonPropertyName("active")] int Active,

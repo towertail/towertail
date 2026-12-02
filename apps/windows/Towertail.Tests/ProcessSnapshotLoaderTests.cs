@@ -167,4 +167,23 @@ public sealed class ProcessSnapshotLoaderTests
 
         _source.SnapshotStarts.Should().BeEquivalentTo(new[] { -2, -1, 0 }.Select(n => latest.Shifted(n).Start));
     }
+
+    [Fact]
+    public void RowsCarryAgentPid()
+    {
+        _loader.Snapshot = new RemoteProcessSnapshot
+        {
+            NodeId = _host, Ts = Now,
+            Processes = [new RemoteSnapshotProcess { Key = "a", Pid = 5, AgentPid = 77 }, new RemoteSnapshotProcess { Key = "b" }],
+        };
+        _loader.Rows.Select(r => r.AgentPid).Should().Equal(77, null);
+    }
+
+    [Fact]
+    public void SnapshotProcessDecodesAgentPid()
+    {
+        var p = System.Text.Json.JsonSerializer.Deserialize<RemoteSnapshotProcess>("""{"key":"k","pid":5,"agent_pid":77}""")!;
+        p.AgentPid.Should().Be(77);
+        System.Text.Json.JsonSerializer.Deserialize<RemoteSnapshotProcess>("""{"key":"k"}""")!.AgentPid.Should().BeNull();
+    }
 }
