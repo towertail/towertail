@@ -134,6 +134,9 @@ public sealed partial class ServerStore : ObservableObject
         if (sample.Procs is { Skipped: not true } p)
             _history.AppendProcs(nodeId, sample.Ts, p.Root, p.Items);
 
+        if (sample.Agents is { } agents)
+            _history.AppendAgents(nodeId, sample.Ts, agents);
+
         // Cloud hosts alert by the server event `notify`, not by local rules.
         if (!vm.Node.IsCloud)
         {
@@ -282,9 +285,15 @@ public sealed partial class ServerStore : ObservableObject
 
         var vm = Find(nodeId);
         if (vm == null) return;
-        var rows = await Task.Run(() => _history.LoadRecentProcs(nodeId)).ConfigureAwait(false);
-        if (marshal is null) vm.HydrateProcs(rows);
-        else await marshal(() => vm.HydrateProcs(rows)).ConfigureAwait(false);
+        var (rows, agentRows) = await Task.Run(
+            () => (_history.LoadRecentProcs(nodeId), _history.LoadRecentAgents(nodeId))).ConfigureAwait(false);
+        void Apply()
+        {
+            vm.HydrateProcs(rows);
+            vm.HydrateAgents(agentRows);
+        }
+        if (marshal is null) Apply();
+        else await marshal(Apply).ConfigureAwait(false);
     }
 
     private ServerViewModel CreateVm(Node n)

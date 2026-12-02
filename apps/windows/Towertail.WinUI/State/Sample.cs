@@ -20,7 +20,8 @@ public sealed record Sample(
     [property: JsonPropertyName("procs")] ProcList? Procs,
     [property: JsonPropertyName("ports")] PortList? Ports,
     [property: JsonPropertyName("errors")] IReadOnlyList<string> Errors,
-    [property: JsonPropertyName("health")] HealthInfo? Health = null
+    [property: JsonPropertyName("health")] HealthInfo? Health = null,
+    [property: JsonPropertyName("agents")] AgentList? Agents = null
 );
 
 public sealed record HostInfo(
@@ -129,7 +130,9 @@ public sealed record ProcSample(
     [property: JsonPropertyName("read_bps")] long? ReadBps = null,
     [property: JsonPropertyName("write_bps")] long? WriteBps = null,
     // The process key of the cloud. Null for local and SSH hosts.
-    [property: JsonPropertyName("key")] string? Key = null
+    [property: JsonPropertyName("key")] string? Key = null,
+    // Pid of the AI agent that owns the row.
+    [property: JsonPropertyName("agent_pid")] int? AgentPid = null
 );
 
 /// <summary>

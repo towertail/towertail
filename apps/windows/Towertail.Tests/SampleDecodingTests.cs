@@ -81,4 +81,44 @@ public sealed class SampleDecodingTests
         SampleCodec.Decode(withFrac).Ts.Millisecond.Should().Be(500);
         SampleCodec.Decode(noFrac).V.Should().Be(1);
     }
+
+    [Fact]
+    public void DecodesAgentsBlock()
+    {
+        var sample = AgentFixtures.Sample();
+        var agents = sample.Agents!;
+        agents.Total.Should().Be(36);
+        agents.Active.Should().Be(5);
+        agents.Items.Should().HaveCount(5);
+        var first = agents.Items[0];
+        first.Pid.Should().Be(62092);
+        first.StartTs.Should().Be(new DateTime(2026, 12, 1, 14, 40, 8, DateTimeKind.Utc));
+        first.Session!.Title.Should().Be("Synthetic session alpha");
+        first.Session.Model.Should().Be("test-model-1");
+        first.PrimaryDriver!.Kind.Should().Be("orca");
+        first.PrimaryDriver.Label.Should().Be("demo-workspace");
+        first.Top!.Pid.Should().Be(69924);
+        first.IsSubAgent.Should().BeFalse();
+        agents.Items[1].IsSubAgent.Should().BeTrue();
+        agents.Items[1].Session!.Title.Should().BeNull();
+        agents.Items[1].DisplayTitle.Should().Be("claude 62300");
+        agents.Items[3].PrimaryDriver!.Kind.Should().Be("tmux");
+        agents.Items[3].Drivers![0].Label.Should().Be("deploy from 203.0.113.7");
+        agents.Over.Should().BeNull();
+        agents.Idle.Count.Should().Be(31);
+        agents.Idle.Items.Should().HaveCount(2);
+        agents.Idle.Items![0].Driver.Should().Be("orca");
+        agents.Idle.Items[1].ParentPid.Should().Be(40001);
+        sample.Procs!.Items.Single(p => p.Pid == 69924).AgentPid.Should().Be(62092);
+        sample.Procs.Items.Single(p => p.Pid == 1).AgentPid.Should().BeNull();
+    }
+
+    [Fact]
+    public void SampleWithoutAgentsDecodes()
+    {
+        var json = """{"v":1,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"linux","arch":"arm64","kernel":"6.6","uptime_s":1,"sampler":"x"},"cpu":{"pct":10,"load_1":0,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"procs":{"root":false,"top_n":1,"total":1,"visible":1,"items":[{"pid":5,"name":"a","cpu_pct":1,"rss":2}]},"errors":[]}""";
+        var sample = SampleCodec.Decode(json);
+        sample.Agents.Should().BeNull();
+        sample.Procs!.Items[0].AgentPid.Should().BeNull();
+    }
 }

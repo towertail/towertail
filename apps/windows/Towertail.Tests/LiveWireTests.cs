@@ -78,4 +78,32 @@ public sealed class LiveWireTests
         new LeaseNotice("ended", "limit").IsLimit.Should().BeTrue();
         new LeaseNotice("ended", null).IsLimit.Should().BeFalse();
     }
+
+    [Fact]
+    public void DetailWithAgentsDecodes()
+    {
+        var json = """
+            {"ts":"2026-10-17T12:00:00.000Z",
+             "agents":{"total":1,"active":1,"cpu_pct":50,"rss":10,"procs":2,
+               "idle":{"count":0,"cpu_pct":0,"rss":0},
+               "items":[{"pid":10,"start_ts":"2026-10-17T09:00:00.000Z","kind":"claude","cpu_pct":50,"rss":10,"procs":2}],
+               "over":[{"pid":10,"start_ts":"2026-10-17T09:00:00.000Z","limit":"sessionCpu","level":"warn","since":"2026-10-17T11:55:00Z"},
+                       {"pid":0,"limit":"totalCpu","level":"critical","since":"2026-10-17T11:56:00Z"}]},
+             "procs":{"root":false,"top_n":1,"total":1,"visible":1,
+               "items":[{"pid":11,"name":"node","cpu_pct":40,"rss":5,"agent_pid":10}]}}
+            """;
+        var d = JsonSerializer.Deserialize<LiveDetail>(json, SampleCodec.Options)!;
+        var agents = d.Agents!;
+        agents.Items[0].Pid.Should().Be(10);
+        agents.Over.Should().HaveCount(2);
+        agents.OverFor(agents.Items[0].Key)!.Limit.Should().Be("sessionCpu");
+        agents.Over![1].Pid.Should().Be(0);
+        agents.Over[1].StartTs.Should().BeNull();
+        d.Procs!.Items[0].AgentPid.Should().Be(10);
+        JsonSerializer.Deserialize<DetailTab>("\"agents\"", SampleCodec.Options).Should().Be(DetailTab.Agents);
+    }
+
+    [Fact]
+    public void ViewFrameWritesAgentsTab()
+        => new LiveView([A], new ViewDetail(A, DetailTab.Agents)).ToFrameJson().Should().Contain("\"tab\":\"agents\"");
 }

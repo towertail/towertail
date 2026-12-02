@@ -15,6 +15,7 @@ public enum DetailTab
     [JsonStringEnumMemberName("ports")] Ports,
     [JsonStringEnumMemberName("disks")] Disks,
     [JsonStringEnumMemberName("health")] Health,
+    [JsonStringEnumMemberName("agents")] Agents,
 }
 
 /// <summary>Slow facts of a host. The server sends them in the first summary of a lease and after a change.</summary>
@@ -75,7 +76,8 @@ public sealed record LiveDetail(
     [property: JsonPropertyName("ports")] PortList? Ports = null,
     [property: JsonPropertyName("disks")] IReadOnlyList<DiskSample>? Disks = null,
     [property: JsonPropertyName("disk_io")] DiskIoInfo? DiskIo = null,
-    [property: JsonPropertyName("health")] HealthInfo? Health = null);
+    [property: JsonPropertyName("health")] HealthInfo? Health = null,
+    [property: JsonPropertyName("agents")] AgentList? Agents = null);
 
 public sealed record ViewDetail(Guid Host, DetailTab Tab);
 

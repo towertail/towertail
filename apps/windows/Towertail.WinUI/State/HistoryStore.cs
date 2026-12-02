@@ -7,8 +7,8 @@ namespace Towertail.WinUI.State;
 
 /// <summary>
 /// SQLite-backed ring of recent samples so the popover can show history after an app restart.
-/// 4 tables mirror the Mac HistoryStore.swift schema verbatim — <c>samples</c>,
-/// <c>proc_snapshots</c>, <c>disk_capacity</c>, <c>disk_io</c>. Writes are non-blocking,
+/// 5 tables mirror the Mac HistoryStore.swift schema verbatim — <c>samples</c>,
+/// <c>proc_snapshots</c>, <c>agent_snapshots</c>, <c>disk_capacity</c>, <c>disk_io</c>. Writes are non-blocking,
 /// serialized onto a dedicated background thread.
 /// </summary>
 public sealed class HistoryStore : IAsyncDisposable
@@ -16,6 +16,7 @@ public sealed class HistoryStore : IAsyncDisposable
     public const int MaxRowsPerNode = 2000;
     public static readonly TimeSpan ProcRetention = TimeSpan.FromHours(2);
     public static readonly TimeSpan DiskRetention = TimeSpan.FromHours(2);
+    public static readonly TimeSpan AgentRetention = TimeSpan.FromHours(2);
     public static readonly TimeSpan PruneEvery = TimeSpan.FromMinutes(5);
     private const int BatchSize = 64;
 
@@ -78,6 +79,13 @@ public sealed class HistoryStore : IAsyncDisposable
             items_json BLOB NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_proc_snapshots_node_ts ON proc_snapshots(node_id, ts);
+
+        CREATE TABLE IF NOT EXISTS agent_snapshots (
+            node_id TEXT NOT NULL,
+            ts REAL NOT NULL,
+            list_json BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_snapshots_node_ts ON agent_snapshots(node_id, ts);
 
         CREATE TABLE IF NOT EXISTS disk_capacity (
             node_id TEXT NOT NULL,
@@ -285,6 +293,56 @@ public sealed class HistoryStore : IAsyncDisposable
         return tcs.Task.GetAwaiter().GetResult();
     }
 
+    /// <summary>Stores one <c>agents</c> block as JSON. Deletes the rows of the node that are older than <see cref="AgentRetention"/>.</summary>
+    public void AppendAgents(Guid nodeId, DateTime t, AgentList list)
+    {
+        var id = nodeId.ToString();
+        var ts = ToEpoch(t);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(list, ProcJson);
+        Enqueue(conn =>
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                INSERT INTO agent_snapshots (node_id, ts, list_json) VALUES ($id, $ts, $list);
+                DELETE FROM agent_snapshots WHERE node_id = $id AND ts < $cutoff;";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$ts", ts);
+            cmd.Parameters.AddWithValue("$list", payload);
+            cmd.Parameters.AddWithValue("$cutoff", ts - AgentRetention.TotalSeconds);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public sealed record AgentHistoryRow(DateTime T, AgentList List);
+
+    /// <summary>The agent snapshots of the last <see cref="AgentRetention"/>, oldest first.</summary>
+    public IReadOnlyList<AgentHistoryRow> LoadRecentAgents(Guid nodeId)
+    {
+        var tcs = new TaskCompletionSource<IReadOnlyList<AgentHistoryRow>>();
+        var cutoff = ToEpoch(DateTime.UtcNow) - AgentRetention.TotalSeconds;
+        Enqueue(conn =>
+        {
+            var list = new List<AgentHistoryRow>();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT ts, list_json FROM agent_snapshots WHERE node_id = $id AND ts >= $cutoff ORDER BY ts ASC";
+            cmd.Parameters.AddWithValue("$id", nodeId.ToString());
+            cmd.Parameters.AddWithValue("$cutoff", cutoff);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var bytes = (byte[])reader.GetValue(1);
+                try
+                {
+                    if (JsonSerializer.Deserialize<AgentList>(bytes, ProcJson) is { } a)
+                        list.Add(new AgentHistoryRow(DateTime.UnixEpoch.AddSeconds(reader.GetDouble(0)), a));
+                }
+                catch { }
+            }
+            tcs.TrySetResult(list);
+        });
+        return tcs.Task.GetAwaiter().GetResult();
+    }
+
     public void AppendDiskCapacity(Guid nodeId, DateTime t, IReadOnlyList<DiskSample> mounts)
     {
         if (mounts.Count == 0) return;
@@ -383,10 +441,12 @@ public sealed class HistoryStore : IAsyncDisposable
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 DELETE FROM proc_snapshots WHERE ts < $proc;
+                DELETE FROM agent_snapshots WHERE ts < $agent;
                 DELETE FROM disk_capacity WHERE ts < $disk;
                 DELETE FROM disk_io WHERE ts < $disk;";
             cmd.Parameters.AddWithValue("$proc", ToEpoch(now - ProcRetention));
             cmd.Parameters.AddWithValue("$disk", ToEpoch(now - DiskRetention));
+            cmd.Parameters.AddWithValue("$agent", ToEpoch(now - AgentRetention));
             cmd.ExecuteNonQuery();
         });
         return done.Task;

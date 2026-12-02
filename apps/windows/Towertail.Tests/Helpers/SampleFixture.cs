@@ -11,7 +11,8 @@ internal static class SampleFixture
     /// <param name="rxCum">Null gives no network block.</param>
     /// <param name="inodes">Used fraction of 1000 inodes. Null gives no inode counts.</param>
     internal static Sample Make(DateTime? ts = null, double cpu = 10, double memPct = 25, double? diskPct = 20,
-        long? rxCum = null, ProcList? procs = null, long? swapUsed = null, double? inodes = null, HealthInfo? health = null)
+        long? rxCum = null, ProcList? procs = null, long? swapUsed = null, double? inodes = null, HealthInfo? health = null,
+        AgentList? agents = null)
     {
         var disks = diskPct is double d
             ? new[] { new DiskSample("/", "ext4", (long)(d / 100 * DiskTotal), DiskTotal,
@@ -29,6 +30,7 @@ internal static class SampleFixture
             procs,
             null,
             Array.Empty<string>(),
-            health);
+            health,
+            agents);
     }
 }

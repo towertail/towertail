@@ -100,6 +100,9 @@ public sealed partial class ServerViewModel : ObservableObject
     public MetricSeries TxSeries { get; } = new();
     public DiskSeries Disk { get; } = new();
     public ProcSeries Procs { get; } = new();
+    public AgentSeries Agents { get; } = new();
+    /// <summary>True when a sample or detail frame had an <c>agents</c> block.</summary>
+    public bool AgentsAvailable { get; private set; }
     /// <summary>Raw process count per sample (not a percentage).</summary>
     public MetricSeries ProcCountSeries { get; } = new();
     /// <summary>The health score of each sample, 0 to 100.</summary>
@@ -207,6 +210,7 @@ public sealed partial class ServerViewModel : ObservableObject
             ProcsSkippedTotal = p.Skipped == true ? p.Total : null;
             if (p.Skipped != true) Procs.Append(now, p.Root, p.Items);
         }
+        if (s.Agents is { } agents) ApplyAgents(agents, now);
 
         if (s.Health is { } h)
             ProcCountSeries.Append(now, h.Procs);
@@ -275,13 +279,14 @@ public sealed partial class ServerViewModel : ObservableObject
     {
         var now = d.Ts;
         var rebuild = false;
-        if ((tab is DetailTab.Processes or DetailTab.Disks or DetailTab.Health) && d.Procs is { } p)
+        if ((tab is DetailTab.Processes or DetailTab.Disks or DetailTab.Health or DetailTab.Agents) && d.Procs is { } p)
         {
             LongProcs = _longProcTracker.Observe(p.Items, p.Skipped == true, now, LongProcRule, IgnoredProcs);
             ProcsSkippedTotal = p.Skipped == true ? p.Total : null;
             if (p.Skipped != true) Procs.Append(now, p.Root, p.Items);
             rebuild = true;
         }
+        if (d.Agents is { } agents) ApplyAgents(agents, now);
         switch (tab)
         {
             case DetailTab.Ports when d.Ports is { } pl:
@@ -299,6 +304,13 @@ public sealed partial class ServerViewModel : ObservableObject
                 break;
         }
         if (rebuild) RebuildHealth(now);
+    }
+
+    private void ApplyAgents(AgentList list, DateTime t)
+    {
+        Agents.Append(new AgentSeries.Snapshot(t, list));
+        AgentsAvailable = true;
+        OnPropertyChanged(nameof(Agents));
     }
 
     /// <summary>Follows a reachability event of the cloud.</summary>
@@ -416,6 +428,15 @@ public sealed partial class ServerViewModel : ObservableObject
         foreach (var r in rows)
             if (r.Items.Count > 0)
                 LongProcs = _longProcTracker.Observe(r.Items, false, r.T, LongProcRule, IgnoredProcs);
+    }
+
+    /// <summary>Replay stored agent snapshots (oldest first) from a prior session.</summary>
+    public void HydrateAgents(IEnumerable<HistoryStore.AgentHistoryRow> rows)
+    {
+        var snapshots = rows.Select(r => new AgentSeries.Snapshot(r.T, r.List)).ToList();
+        Agents.Replace(snapshots);
+        if (snapshots.Count > 0) AgentsAvailable = true;
+        OnPropertyChanged(nameof(Agents));
     }
 
     /// <summary>A failed poll: the host is offline with this reason.</summary>

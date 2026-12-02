@@ -140,4 +140,45 @@ public sealed class ServerViewModelTests
         new MemInfo(mem, 100),
         new MemInfo(0, 0),
         null, null, null, null, null, Array.Empty<string>());
+
+    [Fact]
+    public void IngestAppliesAgents()
+    {
+        var vm = new ServerViewModel(Node.LocalWindows("pc"));
+        vm.AgentsAvailable.Should().BeFalse();
+        var sample = SampleFixture.Make(DateTime.UtcNow, agents: AgentFixtures.Sample().Agents);
+        vm.Ingest(sample);
+
+        vm.AgentsAvailable.Should().BeTrue();
+        vm.Agents.Latest!.T.Should().Be(sample.Ts);
+        vm.Agents.Latest.List.Should().BeSameAs(sample.Agents);
+        vm.Ingest(SampleFixture.Make(sample.Ts.AddSeconds(2)));
+        vm.Agents.Count.Should().Be(1, "a sample without agents adds no snapshot");
+    }
+
+    [Fact]
+    public void ApplyDetailAgentsTabAppliesProcs()
+    {
+        var vm = new ServerViewModel(Node.CloudOnly(Guid.NewGuid(), "cloud"));
+        var t = DateTime.UtcNow;
+        var procs = new ProcList(false, 10, 1, 1, [new ProcSample(11, null, "node", null, null, 40, 5, null, null, null, null, null, AgentPid: 10)]);
+        var agents = AgentFixtures.List([AgentFixtures.Item(10)]);
+
+        vm.ApplyDetail(DetailTab.Agents, new LiveDetail(t, procs, Agents: agents));
+
+        vm.AgentsAvailable.Should().BeTrue();
+        vm.Agents.Latest!.List.Items.Should().HaveCount(1);
+        vm.Procs.Latest!.Items[0].AgentPid.Should().Be(10);
+    }
+
+    [Fact]
+    public void HydrateAgentsFillsSeries()
+    {
+        var vm = new ServerViewModel(Node.LocalWindows("pc"));
+        var list = AgentFixtures.Sample().Agents!;
+        var t = DateTime.UtcNow.AddMinutes(-5);
+        vm.HydrateAgents([new HistoryStore.AgentHistoryRow(t, list), new HistoryStore.AgentHistoryRow(t.AddSeconds(2), list)]);
+        vm.Agents.Count.Should().Be(2);
+        vm.AgentsAvailable.Should().BeTrue();
+    }
 }

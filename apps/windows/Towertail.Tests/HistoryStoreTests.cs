@@ -1,3 +1,4 @@
+using Towertail.Tests.Helpers;
 using FluentAssertions;
 using Towertail.WinUI.State;
 using Xunit;
@@ -125,5 +126,25 @@ public sealed class HistoryStoreTests : IAsyncLifetime
             cmd.CommandText = $"SELECT COUNT(*) FROM {table}";
             ((long)cmd.ExecuteScalar()!).Should().Be(1, table);
         }
+    }
+
+    [Fact]
+    public void AgentSnapshotsRoundTripAndPrune()
+    {
+        var node = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var list = AgentFixtures.Sample().Agents!;
+        var now = DateTime.UtcNow;
+        _store.AppendAgents(node, now.AddHours(-3), list);
+        _store.AppendAgents(node, now.AddMinutes(-1), list);
+        _store.AppendAgents(other, now.AddSeconds(-30), list);
+        // This write deletes the 3 h row.
+        _store.AppendAgents(node, now, list);
+
+        var rows = _store.LoadRecentAgents(node);
+        rows.Should().HaveCount(2);
+        rows[0].List.Should().BeEquivalentTo(list, "the block round-trips with dates and optional keys");
+        rows[0].T.Should().BeBefore(rows[1].T);
+        _store.LoadRecentAgents(other).Should().HaveCount(1);
     }
 }
