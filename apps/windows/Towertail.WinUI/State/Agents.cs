@@ -120,6 +120,19 @@ public sealed record AgentDriver(
         }
     }
 
+    /// <summary>One short line: the label, else the first useful field, else the pid.</summary>
+    [JsonIgnore]
+    public string ShortLabel
+    {
+        get
+        {
+            if (Label.Length > 0) return Label;
+            foreach (var k in new[] { "workspace", "tab", "job", "repo", "session", "from" })
+                if (Ctx is not null && Ctx.TryGetValue(k, out var v) && v.Length > 0) return v;
+            return Pid is int p ? $"pid {p}" : "";
+        }
+    }
+
     /// <summary>All <c>Ctx</c> pairs, sorted by key, with readable names.</summary>
     [JsonIgnore]
     public IReadOnlyList<(string Name, string Value)> Fields
