@@ -18,7 +18,7 @@ public sealed class AgentContextPanel : UserControl
     private bool _canStop;
     private bool _dark;
 
-    /// <summary>The user confirmed the stop. W4 runs it.</summary>
+    /// <summary>The user confirmed the stop. The tab runs it.</summary>
     public event Action<AgentRowId>? StopConfirmed;
     /// <summary>A path link or the "Heaviest" link. The tab selects the row and opens its parents.</summary>
     public event Action<AgentRowId>? Navigate;
@@ -231,9 +231,8 @@ public sealed class AgentContextPanel : UserControl
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             if (n.Kind is AgentRowKind.Session or AgentRowKind.Process)
             {
-                // Disabled until W4 gives the panel a host client.
                 var stop = PanelButton(StopLabel(n, count), danger: true);
-                stop.IsEnabled = _canStop && count is not null;
+                stop.IsEnabled = _canStop && count is not null && !model.Stopping;
                 stop.Click += (_, _) => model.ConfirmStop = n.Id;
                 row.Children.Add(stop);
             }
@@ -267,14 +266,23 @@ public sealed class AgentContextPanel : UserControl
         var t = WB.Text(text, 12, false, WB.Muted);
         t.TextWrapping = TextWrapping.Wrap;
         var go = PanelButton($"Stop {what}", danger: true, solid: true);
+        go.IsEnabled = !_model!.Stopping;
         go.Click += (_, _) => StopConfirmed?.Invoke(n.Id);
         var cancel = PanelButton("Cancel");
+        cancel.IsEnabled = !_model.Stopping;
         cancel.Click += (_, _) => _model!.ConfirmStop = null;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(go);
         row.Children.Add(cancel);
         var box = new StackPanel { Spacing = 8 };
         box.Children.Add(t);
+        if (AgentsModel.StopTarget(n.Id, _tree!) is { } target && _model.StopPreview(target) is { Length: > 0 } preview)
+        {
+            var cmd = WB.Text(preview, 10.5, true, WB.Faint);
+            cmd.TextWrapping = TextWrapping.Wrap;
+            cmd.IsTextSelectionEnabled = true;
+            box.Children.Add(cmd);
+        }
         box.Children.Add(row);
         return WB.Card(box, 8, new Thickness(10));
     }

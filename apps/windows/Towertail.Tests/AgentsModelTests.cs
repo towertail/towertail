@@ -207,4 +207,112 @@ public sealed class AgentsModelTests
         var tree = Tree();
         _model.TraceFor(Session(Alpha), tree).Should().StartWith("Orca (demo-workspace) > Claude Code 62092");
     }
+
+    // Detail and stop
+
+    [Fact]
+    public async Task LoadDetailFeedsProcessRows()
+    {
+        var client = new FakeAgentHostClient();
+        _model.Attach(client);
+        var key = Alpha.Key;
+        (await _model.LoadDetailAsync(key)).Should().BeTrue();
+        client.Details.Should().Equal(key);
+        _model.Details[key].Should().BeOfType<AgentDetailState.Loaded>();
+        var pid = AgentFixtures.Detail().Tree.First(p => p.Pid == 62098);
+        Tree().WithDetail(key, ((AgentDetailState.Loaded)_model.Details[key]).Detail)
+            .Find(AgentRowId.Process(pid.Pid, pid.StartTs)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task LoadDetailFailureKeepsMessage()
+    {
+        var client = new FakeAgentHostClient { Detail = _ => throw new AgentClientException(AgentClientError.Failed, "process is gone") };
+        _model.Attach(client);
+        (await _model.LoadDetailAsync(Alpha.Key)).Should().BeFalse();
+        _model.Details[Alpha.Key].Should().Be(new AgentDetailState.Failed("process is gone"));
+    }
+
+    [Fact]
+    public async Task FollowDropsOtherSessionsAndStopsOnCancel()
+    {
+        var client = new FakeAgentHostClient();
+        _model.Attach(client);
+        _model.DetailRefresh = TimeSpan.FromMilliseconds(10);
+        var other = _list.Items[1].Key;
+        _model.SetDetail(other, new AgentDetailState.Failed("x"));
+        using var cts = new CancellationTokenSource();
+        var task = _model.FollowAsync(Alpha.Key, cts.Token);
+        while (client.Details.Count < 2) await Task.Delay(5);
+        cts.Cancel();
+        await task;
+        _model.Details.Keys.Should().Equal(Alpha.Key);
+    }
+
+    [Fact]
+    public async Task StopRunsClientSelectsParentAndSetsResult()
+    {
+        var client = new FakeAgentHostClient { StopResult = new TreeStopOutcome.Stopped(3) };
+        _model.Attach(client);
+        var tree = Tree();
+        var id = Session(Alpha);
+        _model.Select(id);
+        _model.ConfirmStop = id;
+        await _model.StopAsync(id, tree);
+        client.Stops.Should().ContainSingle().Which.Should().Match<TreeStopTarget>(t => t.Pid == Alpha.Pid && t.Start == Alpha.StartTs);
+        _model.Selected.Should().Be(tree.ParentOf(id));
+        _model.StopResult.Should().Be("Stopped 3 processes.");
+        _model.ConfirmStop.Should().BeNull();
+        _model.Notice.Should().Be("Stopped 3 processes.");
+        _model.Stopping.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task StopFailureKeepsSelection()
+    {
+        _model.Attach(new FakeAgentHostClient { StopResult = new TreeStopOutcome.Failure("process was reused") });
+        var id = Session(Alpha);
+        _model.Select(id);
+        await _model.StopAsync(id, Tree());
+        _model.Selected.Should().Be(id);
+        _model.StopResult.Should().Be("process was reused");
+        _model.StopFailed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task StopNeedsStartTimeAndClient()
+    {
+        _model.CanStop.Should().BeFalse();
+        await _model.StopAsync(Session(Alpha), Tree());
+        _model.StopResult.Should().BeNull();
+        var tree = Tree();
+        AgentsModel.StopTarget(tree.Roots[0].Id, tree).Should().BeNull("a driver row has no stop");
+        AgentsModel.StopTarget(Session(Alpha), tree)!.Count.Should().Be(1 + tree.Find(Session(Alpha))!.DescendantCount);
+    }
+
+    [Theory]
+    [InlineData(0, "claude had already ended.")]
+    [InlineData(1, "Stopped 1 process.")]
+    [InlineData(3, "Stopped 3 processes.")]
+    public void StopTextForStopped(int count, string text)
+        => AgentsModel.StopText("claude", new TreeStopOutcome.Stopped(count)).Should().Be(text);
+
+    [Fact]
+    public void StopTextForSentAndFailure()
+    {
+        AgentsModel.StopText("c", new TreeStopOutcome.Sent(2)).Should().Be("Stop sent to 2 processes.");
+        AgentsModel.StopText("c", new TreeStopOutcome.Failure("no")).Should().Be("no");
+    }
+
+    [Fact]
+    public void AttachDropsClientState()
+    {
+        _model.Attach(new FakeAgentHostClient());
+        _model.ConfirmStop = AgentRowId.Idle;
+        _model.SetDetail(Alpha.Key, new AgentDetailState.Loading());
+        _model.Attach(null);
+        _model.CanStop.Should().BeFalse();
+        _model.ConfirmStop.Should().BeNull();
+        _model.Details.Should().BeEmpty();
+    }
 }

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Towertail.WinUI.Backend;
+using Towertail.WinUI.Collectors;
 using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
 using Windows.System;
@@ -84,6 +85,8 @@ public sealed partial class FullViewWindow : Window
         _series = _cache is null ? null : new WorkbenchSeries(_cache);
         _snapshots = _cache is null ? null : new ProcessSnapshotLoader(vm.Node.Id, _cache, hostLabel: vm.Node.DisplayName);
         _data = new WorkbenchData(vm, env.History, _cursor, _series);
+        _agents.Attach(AgentHostClientFactory.Create(vm.Node, null,
+            n => new SshSamplerSession(n, env.HostKeyPrompt, env.OnHostKeyTrust)));
         if (_series is not null) _series.Changed += () => DispatcherQueue.TryEnqueue(UpdateHistoryNote);
         Title = $"Towertail — {vm.Node.DisplayName}";
         SubtitleText.Text = vm.Node.DisplayName;
@@ -99,6 +102,11 @@ public sealed partial class FullViewWindow : Window
         _tabBar.Select((int)_tab);
         ShowTab(_tab);
     }
+
+#if DEBUG
+    /// <summary>Renders: opens the stop confirm of the selected AI session.</summary>
+    public void DebugConfirmStop() => _agents.ConfirmStop = _agents.Selected;
+#endif
 
     public void SelectTab(HostTab tab, RailMetric? rail = null)
     {

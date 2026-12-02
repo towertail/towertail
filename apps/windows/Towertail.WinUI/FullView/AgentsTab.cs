@@ -44,12 +44,8 @@ public sealed class AgentsTab : UserControl
     private AgentTree? _full;
     private bool _queued;
     private bool _binding;
-
-    /// <summary>W4 sets this when the host has a client. The stop button needs it.</summary>
-    public bool CanStop { get; set; }
-
-    /// <summary>The row to stop. W4 runs the stop and calls <see cref="AgentsModel.ApplyStop"/>.</summary>
-    public event Action<AgentRowId, AgentTree>? StopRequested;
+    private CancellationTokenSource? _followCts;
+    private AgentKey? _followKey;
 
     public AgentsTab(ServerViewModel vm, AgentsModel model, WorkbenchCursor cursor, Node? node, CloudHistoryCache? cache)
     {
@@ -72,7 +68,7 @@ public sealed class AgentsTab : UserControl
         _panel.Navigate += id => _model.Select(id, true, _full);
         _panel.StopConfirmed += id =>
         {
-            if (_full is not null) StopRequested?.Invoke(id, _full);
+            if (_full is not null) _ = _model.StopAsync(id, _full, log: App.Current.Environment.Logger);
         };
         _panel.CopyText += (text, notice) =>
         {
@@ -97,7 +93,11 @@ public sealed class AgentsTab : UserControl
             if (a.PropertyName == nameof(WorkbenchCursor.PinnedAt)) DispatcherQueue.TryEnqueue(() => Queue());
         };
         Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => _cloudCts?.Cancel();
+        Unloaded += (_, _) =>
+        {
+            _cloudCts?.Cancel();
+            Follow(null);
+        };
         Refresh();
     }
 
@@ -261,6 +261,7 @@ public sealed class AgentsTab : UserControl
             _full = full;
             _shown = shown;
             _panel.Live = at is null;
+            Follow(at is null ? AgentsModel.DetailKey(_model.Selected, full) : null);
             if (!_vm.AgentsAvailable)
             {
                 ShowMessage("This host sends no AI session data. Update the sampler.");
@@ -279,10 +280,22 @@ public sealed class AgentsTab : UserControl
             _tree.EmptyText = _model.FilterActive ? $"No row matches \"{_model.Filter}\"." : "No rows.";
             _tree.SetRows(_model.Rows(shown), _model.Selected, _vm.Cores);
             var node = _model.Selected is AgentRowId sel ? full.Find(sel) : null;
-            _panel.Show(node, full, _model, CanStop);
+            _panel.Show(node, full, _model, _model.CanStop);
             ShowToast();
         }
         finally { _binding = false; }
+    }
+
+    /// <summary>Reads the detail of the selected session now and every 15 s. A new session or a past sample ends the old read.</summary>
+    private void Follow(AgentKey? key)
+    {
+        if (key == _followKey) return;
+        _followCts?.Cancel();
+        _followCts = null;
+        _followKey = key;
+        if (key is not { } k || !_model.CanStop) return;
+        var cts = _followCts = new CancellationTokenSource();
+        _ = _model.FollowAsync(k, cts.Token);
     }
 
     private void ShowMessage(string text)

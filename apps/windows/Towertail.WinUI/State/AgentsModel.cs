@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using Towertail.WinUI.Collectors;
+using Towertail.WinUI.SystemServices;
 
 namespace Towertail.WinUI.State;
 
-/// <summary>The detail read of one session. W4 fills it.</summary>
+/// <summary>The detail read of one session.</summary>
 public abstract record AgentDetailState
 {
     public sealed record Loading : AgentDetailState;
@@ -30,6 +32,13 @@ public sealed class AgentsModel : INotifyPropertyChanged
     private string? _notice;
     private AgentKey? _pendingFocus;
     private bool _seeded;
+    private bool _stopping;
+
+    /// <summary>The host client. Null when the app cannot read the detail or stop on this host.</summary>
+    public IAgentHostClient? Client { get; private set; }
+
+    /// <summary>Time between two reads of the detail of the followed session.</summary>
+    public TimeSpan DetailRefresh { get; set; } = TimeSpan.FromSeconds(15);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -242,7 +251,92 @@ public sealed class AgentsModel : INotifyPropertyChanged
         Toggle(id);
     }
 
-    // Detail and stop: W4 calls these after the host client answers.
+    // Host client, detail and stop
+
+    /// <summary>Sets the client of the host. It drops the detail and the confirm.</summary>
+    public void Attach(IAgentHostClient? client)
+    {
+        Client = client;
+        _details.Clear();
+        _confirmStop = null;
+        _stopResult = null;
+        _stopFailed = false;
+        Raise(nameof(Client));
+        Raise(nameof(Details));
+    }
+
+    public bool CanStop => Client is not null;
+
+    /// <summary>True while a stop runs.</summary>
+    public bool Stopping => _stopping;
+
+    /// <summary>
+    /// Reads the detail of the session one time. Returns false when the read fails: the state is then
+    /// <see cref="AgentDetailState.Failed"/>.
+    /// </summary>
+    public async Task<bool> LoadDetailAsync(AgentKey key, CancellationToken ct = default)
+    {
+        if (Client is not { } client) return false;
+        if (!_details.ContainsKey(key)) SetDetail(key, new AgentDetailState.Loading());
+        try
+        {
+            var detail = await client.DetailAsync(key, ct);
+            if (ct.IsCancellationRequested) return false;
+            SetDetail(key, new AgentDetailState.Loaded(detail));
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            SetDetail(key, new AgentDetailState.Failed(ex.Message));
+            return false;
+        }
+    }
+
+    /// <summary>Reads the detail now and again each <see cref="DetailRefresh"/>, until the token ends or a read fails.</summary>
+    public async Task FollowAsync(AgentKey key, CancellationToken ct)
+    {
+        if (Client is null) return;
+        foreach (var other in _details.Keys.Where(k => k != key).ToList()) _details.Remove(other);
+        while (await LoadDetailAsync(key, ct))
+        {
+            try { await Task.Delay(DetailRefresh, ct); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    /// <summary>The process or session of the row. Null for a row with no pid or start time: the stop needs the start check.</summary>
+    public static TreeStopTarget? StopTarget(AgentRowId id, AgentTree tree)
+        => tree.Find(id) is { } n && StopCount(n) is int count
+            ? new TreeStopTarget(n.Pid!.Value, n.Started!.Value, n.Title, count)
+            : null;
+
+    public string StopPreview(TreeStopTarget target) => Client?.StopPreview(target) ?? "";
+
+    /// <summary>Stops the row and all rows under it. A good stop selects the parent row.</summary>
+    public async Task StopAsync(AgentRowId id, AgentTree tree, CancellationToken ct = default, Logger? log = null)
+    {
+        if (Client is not { } client || _stopping || StopTarget(id, tree) is not { } target) return;
+        _stopping = true;
+        Raise(nameof(Stopping));
+        TreeStopOutcome outcome;
+        try { outcome = await ProcessKiller.StopTreeAsync(target, client, ct, log); }
+        catch (OperationCanceledException) { outcome = new TreeStopOutcome.Failure("The stop did not finish."); }
+        _stopping = false;
+        Raise(nameof(Stopping));
+        ApplyStop(id, tree, StopText(target.Name, outcome), outcome is not TreeStopOutcome.Failure);
+    }
+
+    public static string StopText(string name, TreeStopOutcome outcome) => outcome switch
+    {
+        TreeStopOutcome.Stopped { Count: 0 } => $"{name} had already ended.",
+        TreeStopOutcome.Stopped s => $"Stopped {Processes(s.Count)}.",
+        TreeStopOutcome.Sent s => $"Stop sent to {Processes(s.Count)}.",
+        TreeStopOutcome.Failure f => f.Message,
+        _ => "",
+    };
+
+    public static string Processes(int n) => $"{n} {(n == 1 ? "process" : "processes")}";
 
     /// <summary>The session that owns the row. Its detail feeds the process rows.</summary>
     public static AgentKey? DetailKey(AgentRowId? id, AgentTree tree)

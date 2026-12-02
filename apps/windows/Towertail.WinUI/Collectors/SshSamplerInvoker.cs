@@ -16,6 +16,8 @@ public sealed class SshSamplerInvoker : ISamplerInvoker
     private readonly HostKeyPrompt? _hostKeyPrompt;
     private readonly Action<Guid, string>? _onTrust;
 
+    public const string DefaultRemotePath = "~/.towertail/towertail-sampler";
+
     public SshSamplerInvoker(
         Node node,
         string? remotePath = null,
@@ -23,7 +25,7 @@ public sealed class SshSamplerInvoker : ISamplerInvoker
         Action<Guid, string>? onTrust = null)
     {
         _node = node;
-        _remotePath = remotePath ?? "~/.towertail/towertail-sampler";
+        _remotePath = remotePath ?? DefaultRemotePath;
         _hostKeyPrompt = hostKeyPrompt;
         _onTrust = onTrust;
     }

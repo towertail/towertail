@@ -1,4 +1,5 @@
 using Towertail.WinUI.State;
+using Towertail.WinUI.SystemServices;
 
 namespace Towertail.WinUI.Collectors;
 
@@ -32,6 +33,13 @@ public static class ProcessKiller
             NodeKind.Ssh => KillSshAsync(pid, node, ct),
             _ => Task.FromResult<KillResult>(new KillResult.Failure($"Unsupported node kind: {node.Kind}")),
         };
+
+    /// <summary>Stops the process and all its children through the sampler. The start time guards against a reused pid.</summary>
+    public static Task<TreeStopOutcome> StopTreeAsync(TreeStopTarget target, IAgentHostClient client, CancellationToken ct = default, Logger? log = null)
+    {
+        log?.Info($"kill: stop tree {target.Name} pid {target.Pid}, {target.Count} processes");
+        return client.StopAsync(target, ct);
+    }
 
     /// <summary>
     /// Shell preview shown in the confirmation dialog. Matches the actual

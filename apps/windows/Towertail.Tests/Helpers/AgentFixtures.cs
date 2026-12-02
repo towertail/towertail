@@ -10,6 +10,12 @@ internal static class AgentFixtures
     public static Sample Sample()
         => SampleCodec.Decode(File.ReadAllText(Path.Combine("TestData", "agents-sample.json")));
 
+    public static AgentDetail Detail()
+        => System.Text.Json.JsonSerializer.Deserialize<AgentDetail>(
+            File.ReadAllText(Path.Combine("TestData", "agents-detail.json")), SampleCodec.Options)!;
+
+    public static string Text(string name) => File.ReadAllText(Path.Combine("TestData", name + ".json"));
+
     public static DateTime Start(long epoch) => DateTime.UnixEpoch.AddSeconds(epoch);
 
     public static AgentItem Item(int pid, long start = 1_800_000_000, string? title = null, double cpu = 1,

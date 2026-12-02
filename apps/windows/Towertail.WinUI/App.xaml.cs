@@ -158,6 +158,11 @@ public partial class App : Application
         var tab = Enum.TryParse<HostTab>(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_TAB"), true, out var t) ? t : HostTab.Overview;
         RailMetric? rail = Enum.TryParse<RailMetric>(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_RAIL"), true, out var r) ? r : null;
         win.SelectTab(tab, rail);
+        if (System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_STOP") is { Length: > 0 })
+        {
+            await Task.Delay(1500);
+            win.DebugConfirmStop();
+        }
         if (Enum.TryParse<HostRange>(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_RANGE"), true, out var range)) win.Cursor.Range = range;
         var at = (vm.Procs.Latest?.T ?? DateTime.UtcNow).AddSeconds(-Math.Min(60, seconds / 2));
         if (double.TryParse(System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_AGE"), out var age)) at = at.AddMinutes(-age);
