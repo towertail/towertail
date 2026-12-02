@@ -120,6 +120,10 @@ public sealed class AppEnvironment
             };
         }
 
+        servers.TraceRecorder = new AgentTraceRecorder(
+            id => AgentHostClientFactory.Create(nodes.ById(id), null, n => new SshSamplerSession(n, hostKeyPrompt, onTrust)),
+            collector.UiMarshaller, logger);
+
         var cloudPrefs = new CloudPrefs(TowertailApp.AppDataPath(CloudFileName), logger);
         var account = new CloudAccount(
             cloudPrefs.Endpoint,

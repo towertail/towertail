@@ -86,6 +86,7 @@ public sealed class AgentsModel : INotifyPropertyChanged
     /// </summary>
     public AgentTree Tree(ServerViewModel vm, DateTime? at, IReadOnlyDictionary<AgentKey, AgentOver>? local = null)
     {
+        local ??= LocalOver(vm.AgentOffenders);
         var snap = at is DateTime t ? vm.Agents.At(t) : vm.Agents.Latest;
         var procs = (at is DateTime t2 ? vm.Procs.At(t2) : vm.Procs.Latest)?.Items ?? Array.Empty<ProcSample>();
         var list = snap?.List ?? EmptyList;
@@ -132,9 +133,19 @@ public sealed class AgentsModel : INotifyPropertyChanged
         return map;
     }
 
+    /// <summary>The over-limit rows of the offenders of a local or SSH host. The "all AI" limit has no row.</summary>
+    public static IReadOnlyDictionary<AgentKey, AgentOver> LocalOver(IReadOnlyList<AgentOffender> offenders)
+    {
+        var map = new Dictionary<AgentKey, AgentOver>();
+        foreach (var o in offenders)
+            if (o.Key is { } key && o.AsOver is { } over && (!map.TryGetValue(key, out var old) || (o.Critical && old.Level != "critical")))
+                map[key] = over;
+        return map;
+    }
+
     /// <summary>The count on the tab label.</summary>
     public static int OverCount(ServerViewModel vm, IReadOnlyDictionary<AgentKey, AgentOver>? local = null)
-        => vm.Agents.Latest is { } s ? Offenders(s.List, local).Count : 0;
+        => vm.Agents.Latest is { } s ? Offenders(s.List, local ?? LocalOver(vm.AgentOffenders)).Count : 0;
 
     /// <summary>Opens each new driver row once, and selects the first over-limit session on the first call.</summary>
     public void Sync(AgentTree tree)

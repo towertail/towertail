@@ -108,6 +108,12 @@ public sealed partial class FullViewWindow : Window
     public void DebugConfirmStop() => _agents.ConfirmStop = _agents.Selected;
 #endif
 
+    /// <summary>Selects the session in the Agents tab as soon as its row exists. Call it before <see cref="SelectTab"/>.</summary>
+    public void FocusAgent(AgentKey? key)
+    {
+        if (key is { } k) _agents.SelectSession(k);
+    }
+
     public void SelectTab(HostTab tab, RailMetric? rail = null)
     {
         _tabBar.Select((int)tab);
@@ -152,7 +158,11 @@ public sealed partial class FullViewWindow : Window
                 break;
             case HostTab.Alerts:
                 var a = new AlertsTab();
-                a.Bind(vm);
+                a.Bind(vm, key =>
+                {
+                    FocusAgent(key);
+                    SelectTab(HostTab.Agents);
+                });
                 view = a;
                 break;
             default:

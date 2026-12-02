@@ -2,6 +2,7 @@ using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 using Towertail.WinUI.Backend;
 using Towertail.WinUI.Cloud;
+using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.SystemServices;
 
@@ -23,16 +24,18 @@ public sealed class AppNotifier(Logger? log = null) : INotificationSink, ICloudA
         _registered = true;
     }
 
-    public void Notify(string title, string body, Guid hostId, string metric)
+    public void Notify(string title, string body, Guid hostId, string metric, AgentFocus? focus = null)
     {
-        var n = new AppNotificationBuilder()
+        var builder = new AppNotificationBuilder()
             .AddText(title)
             .AddText(body)
-            .SetTag(hostId.ToString())
+            // Each session has its own tag, so a new toast does not replace the toast of another session.
+            .SetTag(focus?.Key is { } k ? $"{hostId}.{k.Pid}" : hostId.ToString())
             .AddArgument("host", hostId.ToString())
-            .AddArgument("metric", metric)
-            .BuildNotification();
-        Show(n);
+            .AddArgument("metric", metric);
+        foreach (var (name, value) in focus?.Args() ?? [])
+            builder.AddArgument(name, value);
+        Show(builder.BuildNotification());
     }
 
     /// <summary>

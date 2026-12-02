@@ -14,6 +14,12 @@ public sealed partial class ThresholdsPane : UserControl
     private readonly (ToggleButton Box, AlertSignal Signal)[] _mutes;
     private readonly List<HealthLimitRow> _limitRows = new();
 
+    private sealed record AiLimitRow(AiSessionLimitKind Kind, CheckBox On, NumberBox Pct, NumberBox Minutes, ComboBox Level);
+
+    private readonly List<AiLimitRow> _aiRows = new();
+    private readonly ToggleSwitch _aiDetect = new() { Header = "Detect", OnContent = "On", OffContent = "Off" };
+    private readonly ComboBox _aiNotify = new() { Width = 170 };
+
     private sealed record HealthLimitRow(
         double Scale,
         Func<HealthLimits, ThresholdPair> Get, Func<HealthLimits, ThresholdPair, HealthLimits> Set,
@@ -36,6 +42,7 @@ public sealed partial class ThresholdsPane : UserControl
         AddLimitRow("Memory pressure · Linux", "\uEEA0", 1, l => l.MemPressure, (l, p) => l with { MemPressure = p });
         AddLimitRow("Memory pressure · macOS", "\uEEA0", 1, l => l.MacMemPressure, (l, p) => l with { MacMemPressure = p });
         AddLimitRow("I/O pressure", "\uE950", 1, l => l.IoPressure, (l, p) => l with { IoPressure = p });
+        BuildAiRows();
         var remote = env.Backend is RemoteBackend;
         foreach (var (box, signal) in _mutes)
         {
@@ -45,6 +52,7 @@ public sealed partial class ThresholdsPane : UserControl
         }
         if (remote) MuteNote.Text = "Mute: Not supported by this server.";
         Show(env.ServerSettings.Thresholds, env.ServerSettings.Alerts);
+        ShowAi(env.ServerSettings.AiSessions);
         BuildOrgSummary();
         Action rebuild = () => DispatcherQueue.TryEnqueue(BuildOrgSummary);
         env.Cloud.RulesChanged += rebuild;
@@ -135,6 +143,90 @@ public sealed partial class ThresholdsPane : UserControl
         _limitRows.Add(new HealthLimitRow(scale, get, set, warn, critical));
     }
 
+    private void BuildAiRows()
+    {
+        var caption = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
+        var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        var number = (Style)Resources["ThresholdNumberBox"];
+        _aiDetect.Toggled += (_, _) => AiEnabled(_aiDetect.IsOn);
+        AiRows.Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Padding = new Thickness(16, 8, 16, 8), Child = _aiDetect });
+        foreach (var (kind, title, unit, max) in new (AiSessionLimitKind, string, string, double)[]
+        {
+            (AiSessionLimitKind.SessionCpu, "Session CPU", "% of one core", AiSessionLimit.MaxPct),
+            (AiSessionLimitKind.SessionHostShare, "Session CPU of host", "% of host", 100),
+            (AiSessionLimitKind.SessionMemory, "Session memory", "% of host", 100),
+            (AiSessionLimitKind.AllAi, "All AI sessions", "% of host CPU", 100),
+        })
+        {
+            var on = new CheckBox { Content = title, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+            var pct = new NumberBox { Style = number, Width = 110, Minimum = AiSessionLimit.MinPct, Maximum = max };
+            var minutes = new NumberBox { Style = number, Width = 110, Minimum = AiSessionLimit.MinSustainSeconds / 60, Maximum = AiSessionLimit.MaxSustainSeconds / 60, SmallChange = 1, LargeChange = 5 };
+            var level = new ComboBox { Width = 110, ItemsSource = new[] { "Warn", "Critical" }, VerticalAlignment = VerticalAlignment.Center };
+            var grid = new Grid { Style = (Style)Resources["SettingsRowGrid"], ColumnSpacing = 12 };
+            foreach (var w in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            grid.Children.Add(on);
+            grid.Children.Add(Placed(LabeledBox(unit, pct, caption, secondary, 0), 1));
+            grid.Children.Add(Placed(LabeledBox("for min", minutes, caption, secondary, 0), 2));
+            grid.Children.Add(Placed(level, 3));
+            AiRows.Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Child = grid });
+            _aiRows.Add(new AiLimitRow(kind, on, pct, minutes, level));
+        }
+        _aiNotify.ItemsSource = new[] { AlertNotify.All, AlertNotify.Critical, AlertNotify.Off }.Select(AlertText.Notify).ToList();
+        var notify = new Grid { Style = (Style)Resources["SettingsRowGrid"], ColumnSpacing = 12 };
+        notify.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        notify.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        notify.Children.Add(new TextBlock { Text = "Notify", VerticalAlignment = VerticalAlignment.Center, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        notify.Children.Add(Placed(_aiNotify, 1));
+        AiRows.Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Child = notify });
+    }
+
+    private static readonly AlertNotify[] NotifyOrder = [AlertNotify.All, AlertNotify.Critical, AlertNotify.Off];
+
+    private void AiEnabled(bool on)
+    {
+        foreach (var r in _aiRows)
+        {
+            r.On.IsEnabled = r.Pct.IsEnabled = r.Minutes.IsEnabled = r.Level.IsEnabled = on;
+        }
+        _aiNotify.IsEnabled = on;
+    }
+
+    private void ShowAi(AiSessionRule rule)
+    {
+        _aiDetect.IsOn = rule.Enabled;
+        foreach (var r in _aiRows)
+        {
+            var l = rule.Limit(r.Kind);
+            r.On.IsChecked = l.Enabled;
+            r.Pct.Value = l.Pct;
+            r.Minutes.Value = l.SustainSeconds / 60;
+            r.Level.SelectedIndex = l.Critical ? 1 : 0;
+        }
+        _aiNotify.SelectedIndex = Array.IndexOf(NotifyOrder, rule.Notify);
+        AiEnabled(rule.Enabled);
+    }
+
+    private AiSessionRule ReadAi()
+    {
+        var current = _env.ServerSettings.AiSessions;
+        var rule = current with
+        {
+            Enabled = _aiDetect.IsOn,
+            Notify = _aiNotify.SelectedIndex is >= 0 and var i ? NotifyOrder[i] : current.Notify,
+        };
+        foreach (var r in _aiRows)
+        {
+            var old = rule.Limit(r.Kind);
+            rule = rule.With(r.Kind, new AiSessionLimit(
+                r.On.IsChecked == true,
+                double.IsNaN(r.Pct.Value) ? old.Pct : r.Pct.Value,
+                double.IsNaN(r.Minutes.Value) ? old.SustainSeconds : (int)Math.Round(r.Minutes.Value) * 60,
+                r.Level.SelectedIndex == 1));
+        }
+        return rule;
+    }
+
     private static StackPanel LabeledBox(string label, NumberBox box, Style caption, Brush secondary, double left)
     {
         var panel = new StackPanel
@@ -197,7 +289,10 @@ public sealed partial class ThresholdsPane : UserControl
     }
 
     private void OnResetClick(object sender, RoutedEventArgs e)
-        => Show(MetricThresholds.Defaults, AlertRules.Defaults);
+    {
+        Show(MetricThresholds.Defaults, AlertRules.Defaults);
+        ShowAi(AiSessionRule.Defaults);
+    }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
@@ -212,6 +307,7 @@ public sealed partial class ThresholdsPane : UserControl
                 FromCount(ZombiesCritBox.Value, MetricThresholds.DefaultZombiesCritical))
             with { Health = ReadLimits() };
         _env.ServerSettings.Alerts = AlertsEditor.Rules;
+        _env.ServerSettings.AiSessions = ReadAi();
         _env.ServerSettings.MutedSignals = SelectedMutes();
         _env.ServerSettings.Persist();
     }

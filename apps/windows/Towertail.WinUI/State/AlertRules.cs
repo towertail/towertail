@@ -242,6 +242,126 @@ public sealed class LongProcRuleJsonConverter : JsonConverter<LongProcRule>
 }
 
 /// <summary>
+/// One limit of <see cref="AiSessionRule"/>. <c>Pct</c> is a percent of one core for the session CPU
+/// limit, and a percent of the host for the other limits.
+/// </summary>
+public sealed record AiSessionLimit(bool Enabled, double Pct, int SustainSeconds, bool Critical)
+{
+    public const double MinPct = 1, MaxPct = 800;
+    public const int MinSustainSeconds = 60, MaxSustainSeconds = 86_400;
+
+    public AiSessionLimit Clamped() => this with
+    {
+        Pct = Math.Clamp(Pct, MinPct, MaxPct),
+        SustainSeconds = Math.Clamp(SustainSeconds, MinSustainSeconds, MaxSustainSeconds),
+    };
+
+    public string LogValue => Enabled ? $"{(int)Pct}%/{SustainSeconds}s/{(Critical ? "critical" : "warn")}" : "off";
+}
+
+/// <summary>
+/// Finds an AI session that uses too much of a host. One global rule for the local PC and all SSH hosts
+/// (settings.json <c>aiSessions</c>). Mirrors AISessionRule in the Mac app.
+/// </summary>
+[JsonConverter(typeof(AiSessionRuleJsonConverter))]
+public sealed record AiSessionRule(
+    bool Enabled, AiSessionLimit SessionCpu, AiSessionLimit SessionHostShare, AiSessionLimit SessionMemory,
+    AiSessionLimit AllAi, AlertNotify Notify)
+{
+    /// <summary>The same fraction as the long-running rule and the server.</summary>
+    public const double Tolerance = LongProcRule.Tolerance;
+
+    public static AiSessionRule Defaults { get; } = new(
+        true,
+        new AiSessionLimit(true, 100, 300, false),
+        new AiSessionLimit(true, 50, 120, true),
+        new AiSessionLimit(true, 25, 120, false),
+        new AiSessionLimit(true, 80, 300, false),
+        AlertNotify.All);
+
+    public bool Notifies => Notify != AlertNotify.Off;
+
+    /// <summary>Whether an offender of this level notifies.</summary>
+    public bool Allows(bool critical) => critical ? Notify != AlertNotify.Off : Notify == AlertNotify.All;
+
+    public AiSessionLimit Limit(AiSessionLimitKind kind) => kind switch
+    {
+        AiSessionLimitKind.SessionCpu => SessionCpu,
+        AiSessionLimitKind.SessionHostShare => SessionHostShare,
+        AiSessionLimitKind.SessionMemory => SessionMemory,
+        _ => AllAi,
+    };
+
+    public AiSessionRule With(AiSessionLimitKind kind, AiSessionLimit limit) => kind switch
+    {
+        AiSessionLimitKind.SessionCpu => this with { SessionCpu = limit.Clamped() },
+        AiSessionLimitKind.SessionHostShare => this with { SessionHostShare = limit.Clamped() },
+        AiSessionLimitKind.SessionMemory => this with { SessionMemory = limit.Clamped() },
+        _ => this with { AllAi = limit.Clamped() },
+    };
+
+    public AiSessionRule Clamped() => this with
+    {
+        SessionCpu = SessionCpu.Clamped(), SessionHostShare = SessionHostShare.Clamped(),
+        SessionMemory = SessionMemory.Clamped(), AllAi = AllAi.Clamped(),
+    };
+
+    public string LogValue => Enabled
+        ? string.Join(",", Enum.GetValues<AiSessionLimitKind>().Select(k => $"{k}={Limit(k).LogValue}")
+            .Append(AlertRulesJsonConverter.NotifyName(Notify)))
+        : "off";
+}
+
+/// <summary>Each field decodes on its own, so a missing or bad value keeps the default of that field.</summary>
+public sealed class AiSessionRuleJsonConverter : JsonConverter<AiSessionRule>
+{
+    private static readonly (AiSessionLimitKind Kind, string Key)[] Keys =
+    [
+        (AiSessionLimitKind.SessionCpu, "sessionCPU"), (AiSessionLimitKind.SessionHostShare, "sessionHostShare"),
+        (AiSessionLimitKind.SessionMemory, "sessionMemory"), (AiSessionLimitKind.AllAi, "allAI"),
+    ];
+
+    public override AiSessionRule Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (JsonNode.Parse(ref reader) is not JsonObject obj) return AiSessionRule.Defaults;
+        var d = AiSessionRule.Defaults;
+        var rule = d with
+        {
+            Enabled = obj["enabled"] is JsonValue e && e.TryGetValue<bool>(out var b) ? b : d.Enabled,
+            Notify = AlertRulesJsonConverter.ParseNotify(AlertRulesJsonConverter.TryString(obj["notify"])) ?? d.Notify,
+        };
+        foreach (var (kind, key) in Keys)
+            if (obj[key] is JsonObject l)
+                rule = rule.With(kind, ReadLimit(l, d.Limit(kind)));
+        return rule;
+    }
+
+    private static AiSessionLimit ReadLimit(JsonObject l, AiSessionLimit d) => new(
+        l["enabled"] is JsonValue e && e.TryGetValue<bool>(out var b) ? b : d.Enabled,
+        AlertRulesJsonConverter.TryDouble(l["pct"]) ?? d.Pct,
+        AlertRulesJsonConverter.TryInt(l["sustainSeconds"]) ?? d.SustainSeconds,
+        l["critical"] is JsonValue c && c.TryGetValue<bool>(out var cb) ? cb : d.Critical);
+
+    public override void Write(Utf8JsonWriter writer, AiSessionRule value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteBoolean("enabled", value.Enabled);
+        foreach (var (kind, key) in Keys)
+        {
+            var l = value.Limit(kind);
+            writer.WriteStartObject(key);
+            writer.WriteBoolean("enabled", l.Enabled);
+            writer.WriteNumber("pct", l.Pct);
+            writer.WriteNumber("sustainSeconds", l.SustainSeconds);
+            writer.WriteBoolean("critical", l.Critical);
+            writer.WriteEndObject();
+        }
+        writer.WriteString("notify", AlertRulesJsonConverter.NotifyName(value.Notify));
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>
 /// Time-based sustain gate for one metric. Each point holds its level until the next point
 /// (sample-and-hold). The alert level is the highest level held for at least
 /// <c>tolerance</c> of the sustain window. Mirrors SustainWindow in the Mac client.

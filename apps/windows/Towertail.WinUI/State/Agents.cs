@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace Towertail.WinUI.State;
@@ -6,6 +7,27 @@ namespace Towertail.WinUI.State;
 
 /// <summary>Identity of one agent process. A reused pid has a new start time, so a new key.</summary>
 public readonly record struct AgentKey(int Pid, DateTime Start);
+
+/// <summary>Opens the Agents tab, and selects the session when <c>Key</c> is set. A toast carries it as two arguments.</summary>
+public sealed record AgentFocus(AgentKey? Key)
+{
+    public const string PidArg = "agentPid", StartArg = "agentStart";
+
+    /// <summary>The toast arguments. Empty without a key.</summary>
+    public IEnumerable<KeyValuePair<string, string>> Args()
+    {
+        if (Key is not { } k) yield break;
+        yield return new(PidArg, k.Pid.ToString(CultureInfo.InvariantCulture));
+        yield return new(StartArg, k.Start.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>The focus of the toast arguments. A missing or bad key gives a focus on the tab only.</summary>
+    public static AgentFocus FromArgs(IDictionary<string, string> args)
+        => args.TryGetValue(PidArg, out var pid) && int.TryParse(pid, NumberStyles.Integer, CultureInfo.InvariantCulture, out var p)
+           && args.TryGetValue(StartArg, out var start) && long.TryParse(start, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ticks)
+            ? new AgentFocus(new AgentKey(p, new DateTime(ticks, DateTimeKind.Utc)))
+            : new AgentFocus((AgentKey?)null);
+}
 
 /// <summary>Short label for the Session column of a process row.</summary>
 public sealed record AgentLabel(AgentKey Key, string Title, string Agent, string? Driver);

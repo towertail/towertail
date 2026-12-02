@@ -181,6 +181,13 @@
                 <local:AlertRulesEditor x:Name="AlertsEditor" />
             </Border>
 
+            <TextBlock Text="AI sessions" Style="{StaticResource SettingsSectionHeaderTextBlockStyle}" Margin="1,24,0,6" />
+            <TextBlock Text="One AI session, or all of them, that uses a lot of the host for a long time. Applies to this PC and all SSH servers."
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       TextWrapping="Wrap" Margin="1,0,0,8" />
+            <StackPanel x:Name="AiRows" Spacing="4" />
+
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
                 <Button x:Name="SaveBtn" Content="Save" Click="OnSaveClick"
                         Style="{ThemeResource AccentButtonStyle}" />

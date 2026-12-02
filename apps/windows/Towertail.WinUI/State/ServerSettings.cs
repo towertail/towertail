@@ -21,6 +21,8 @@ public sealed partial class ServerSettings : ObservableObject
     [ObservableProperty] private bool _autoUpdateSamplersEnabled;
     [ObservableProperty] private int _postWakeGraceSeconds = 15;
     [ObservableProperty] private LongProcRule _longProc = LongProcRule.Defaults;
+    /// <summary>The rule for AI sessions on the local PC and all SSH hosts.</summary>
+    [ObservableProperty] private AiSessionRule _aiSessions = AiSessionRule.Defaults;
     [ObservableProperty] private MutedSignals _mutedSignals = MutedSignals.None;
 
     private readonly string _path;
@@ -73,6 +75,7 @@ public sealed partial class ServerSettings : ObservableObject
         p.AutoUpdateSamplersEnabled = AutoUpdateSamplersEnabled;
         p.PostWakeGraceSeconds = PostWakeGraceSeconds;
         p.LongProc = LongProc;
+        p.AiSessions = AiSessions;
         SettingsPersistence.Save(p, _path);
     }
 
@@ -95,6 +98,7 @@ public sealed partial class ServerSettings : ObservableObject
         AutoUpdateSamplersEnabled = p.AutoUpdateSamplersEnabled;
         PostWakeGraceSeconds = Math.Clamp(p.PostWakeGraceSeconds, 0, 300);
         LongProc = p.LongProc;
+        AiSessions = p.AiSessions ?? AiSessionRule.Defaults;
         MutedSignals = p.Thresholds.Muted ?? MutedSignals.None;
     }
 }

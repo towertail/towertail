@@ -26,6 +26,8 @@ public sealed class PersistedSettings
     public int PostWakeGraceSeconds { get; set; } = 15;
     /// <summary>Global long-running process rule. Same key as the Mac.</summary>
     public LongProcRule LongProc { get; set; } = LongProcRule.Defaults;
+    /// <summary>Global AI session rule. Same key as the Mac. Null reads as the defaults.</summary>
+    public AiSessionRule? AiSessions { get; set; } = AiSessionRule.Defaults;
 
     /// <summary>
     /// Per-OS sub-objects. We read our own (<c>windows</c>) and preserve all others verbatim

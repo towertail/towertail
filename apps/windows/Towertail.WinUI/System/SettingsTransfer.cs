@@ -21,6 +21,9 @@ public sealed class SettingsExport
     /// <summary>Imported with <c>globalThresholds</c>. Null in files from older builds.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LongProcRule? LongProc { get; set; }
+    /// <summary>Imported with <c>globalThresholds</c>. Null in files from older builds.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AiSessionRule? AiSessions { get; set; }
     public NotificationsBlock Notifications { get; set; } = new();
     public List<Node> Nodes { get; set; } = new();
 
@@ -103,6 +106,7 @@ public static class SettingsTransfer
             },
             GlobalThresholds = p.Thresholds,
             LongProc = p.LongProc,
+            AiSessions = p.AiSessions,
             Notifications = new SettingsExport.NotificationsBlock
             {
                 NotificationsEnabled = p.NotificationsEnabled,
@@ -138,6 +142,7 @@ public static class SettingsTransfer
             p.Thresholds.Alerts = alerts;
             p.Thresholds.Muted = muted;
             if (export.LongProc is { } rule) p.LongProc = rule;
+            if (export.AiSessions is { } ai) p.AiSessions = ai;
         }
         if (options.ImportNotifications)
         {

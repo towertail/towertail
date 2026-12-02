@@ -46,6 +46,13 @@ public sealed partial class ServerViewModel : ObservableObject
     public IReadOnlySet<string> IgnoredProcs { get; private set; } = new HashSet<string>();
     private readonly LongProcTracker _longProcTracker = new();
 
+    /// <summary>AI sessions over a limit of the rule. Local and SSH hosts only: a cloud host gets <c>over</c> from the server.</summary>
+    [ObservableProperty] private IReadOnlyList<AgentOffender> _agentOffenders = Array.Empty<AgentOffender>();
+    /// <summary>The global rule for AI sessions. Set by <see cref="ApplyAiSessionRule"/>.</summary>
+    public AiSessionRule AiRule { get; private set; } = AiSessionRule.Defaults;
+    private readonly AgentOffenderTracker _agentTracker = new();
+    private readonly Dictionary<string, AgentDetail> _agentTraces = new();
+
     /// <summary>Local clock (UTC) at the last ingest. The host clock can be wrong, so the stale check does not use <c>sample.ts</c>.</summary>
     public DateTime? LastIngestAt { get; private set; }
     /// <summary>
@@ -310,7 +317,40 @@ public sealed partial class ServerViewModel : ObservableObject
     {
         Agents.Append(new AgentSeries.Snapshot(t, list));
         AgentsAvailable = true;
+        if (LiveSource != LiveSource.Cloud)
+            PublishOffenders(_agentTracker.Observe(list, t, Cores, MemTotal, AiRule));
         OnPropertyChanged(nameof(Agents));
+    }
+
+    private void PublishOffenders(IReadOnlyList<AgentOffender> found)
+    {
+        if (found.Count == 0 && AgentOffenders.Count == 0) return;
+        var ids = found.Select(o => o.Id).ToHashSet();
+        foreach (var id in _agentTraces.Keys.Where(id => !ids.Contains(id)).ToList()) _agentTraces.Remove(id);
+        AgentOffenders = found.Select(o => _agentTraces.TryGetValue(o.Id, out var d) ? o with { Trace = d } : o).ToList();
+    }
+
+    /// <summary>Keeps the trace of an offender until the alert closes.</summary>
+    public void SetTrace(string offenderId, AgentDetail detail)
+    {
+        var i = -1;
+        for (var n = 0; n < AgentOffenders.Count; n++)
+            if (AgentOffenders[n].Id == offenderId) { i = n; break; }
+        if (i < 0) return;
+        _agentTraces[offenderId] = detail;
+        var next = AgentOffenders.ToList();
+        next[i] = next[i] with { Trace = detail };
+        AgentOffenders = next;
+    }
+
+    /// <summary>Pushes the global rule for AI sessions. Turning it off clears the offenders at once.</summary>
+    public void ApplyAiSessionRule(AiSessionRule rule)
+    {
+        if (rule == AiRule) return;
+        AiRule = rule;
+        if (rule.Enabled) return;
+        _agentTracker.Reset();
+        PublishOffenders([]);
     }
 
     /// <summary>Follows a reachability event of the cloud.</summary>
@@ -478,6 +518,8 @@ public sealed partial class ServerViewModel : ObservableObject
         _lastSwapUsed = null;
         _longProcTracker.Reset();
         LongProcs = Array.Empty<LongProc>();
+        _agentTracker.Reset();
+        PublishOffenders([]);
     }
 
     private static HealthLevel Level(double? pct, double warn, double critical)

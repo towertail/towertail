@@ -44,6 +44,8 @@ public sealed partial class ServerStore : ObservableObject
         foreach (var n in nodes.Nodes) Servers.Add(CreateVm(n));
         settings.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(ServerSettings.AiSessions))
+                foreach (var vm in Servers) vm.ApplyAiSessionRule(_settings.AiSessions);
             if (e.PropertyName != nameof(ServerSettings.LongProc)) return;
             foreach (var vm in Servers) vm.ApplyLongProc(vm.Node, _settings.LongProc);
             UpdateAggregateLevel();
@@ -68,6 +70,7 @@ public sealed partial class ServerStore : ObservableObject
             {
                 vm.UpdateNode(n);
                 vm.ApplyLongProc(n, _settings.LongProc);
+                vm.ApplyAiSessionRule(_settings.AiSessions);
             }
             UpdateAggregateLevel();
         };
@@ -85,6 +88,9 @@ public sealed partial class ServerStore : ObservableObject
 
     public void AttachNotifier(ThresholdNotifier notifier) => _notifier = notifier;
     public void AttachLogger(Logger logger) => _logger = logger;
+
+    /// <summary>Reads the trace of each new AI session offender of a local or SSH host.</summary>
+    public AgentTraceRecorder? TraceRecorder { get; set; }
 
     public ServerViewModel? Find(Guid id)
     {
@@ -142,6 +148,8 @@ public sealed partial class ServerStore : ObservableObject
         {
             _notifier?.Evaluate(vm);
             _notifier?.EvaluateLongProcs(vm);
+            _notifier?.EvaluateAgents(vm);
+            TraceRecorder?.Sync(nodeId, vm);
         }
         UpdateAggregateLevel();
     }
@@ -184,6 +192,7 @@ public sealed partial class ServerStore : ObservableObject
         vm.MemPressureOverridden = vm.Node.ThresholdOverrides?.MemPressure is not null;
         vm.AlertRules = vm.Node.EffectiveAlerts(_settings.Alerts);
         vm.ApplyLongProc(vm.Node, _settings.LongProc);
+        vm.ApplyAiSessionRule(_settings.AiSessions);
         vm.Muted = MutedSignals.Effective(_settings.MutedSignals, vm.Node.MutedSignals);
     }
 
@@ -300,6 +309,7 @@ public sealed partial class ServerStore : ObservableObject
     {
         var vm = new ServerViewModel(n);
         vm.ApplyLongProc(n, _settings.LongProc);
+        vm.ApplyAiSessionRule(_settings.AiSessions);
         // Rehydrate metric series from disk so a restart doesn't look "cold".
         var points = _history.LoadRecent(n.Id);
         // A host with history counts as connected, so the watchdog checks it after a restart.

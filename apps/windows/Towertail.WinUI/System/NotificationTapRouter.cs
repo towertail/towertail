@@ -46,6 +46,7 @@ public static class NotificationTapRouter
                 "net" => (HostTab.Overview, RailMetric.Net),
                 _ => (HostTab.Overview, RailMetric.Cpu),
             };
+            if (metric == "ai_session") win.FocusAgent(AgentFocus.FromArgs(map).Key);
             win.SelectTab(tab, rail);
         });
     }

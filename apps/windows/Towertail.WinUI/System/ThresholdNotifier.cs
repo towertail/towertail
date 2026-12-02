@@ -1,3 +1,4 @@
+using System.Globalization;
 using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.SystemServices;
@@ -5,7 +6,8 @@ namespace Towertail.WinUI.SystemServices;
 /// <summary>Receives one toast.</summary>
 public interface INotificationSink
 {
-    void Notify(string title, string body, Guid hostId, string metric);
+    /// <param name="focus">The session that a tap selects in the Agents tab. Null for other toasts.</param>
+    void Notify(string title, string body, Guid hostId, string metric, AgentFocus? focus = null);
 }
 
 /// <summary>
@@ -15,7 +17,7 @@ public interface INotificationSink
 public sealed class ThresholdNotifier
 {
     public enum Severity { Nominal, Warn, Critical }
-    public enum Metric { Cpu, Mem, Disk, Health, NoData, LongProc }
+    public enum Metric { Cpu, Mem, Disk, Health, NoData, LongProc, AiSession }
 
     private readonly ServerSettings _settings;
     private readonly NodeStore _nodes;
@@ -27,6 +29,9 @@ public sealed class ThresholdNotifier
     /// <summary>Keys flagged at the last evaluation, so each process notifies one time.</summary>
     private readonly Dictionary<Guid, HashSet<LongProcKey>> _longProcSeen = new();
     private readonly Dictionary<(Guid, LongProcKey), DateTime> _longProcFired = new();
+    /// <summary>The same for AI session offenders. The key is the host and <see cref="AgentOffender.Id"/>.</summary>
+    private readonly Dictionary<Guid, HashSet<string>> _agentSeen = new();
+    private readonly Dictionary<(Guid, string), DateTime> _agentFired = new();
 
     public event EventHandler<NotifyPayload>? Raised;
 
@@ -38,7 +43,7 @@ public sealed class ThresholdNotifier
 
     /// <summary>Sends each raised notification to the sink as a toast.</summary>
     public void Forward(INotificationSink sink)
-        => Raised += (_, p) => sink.Notify(p.Title(_nodes.ById(p.NodeId)?.DisplayName ?? ""), p.Text, p.NodeId, p.Tab);
+        => Raised += (_, p) => sink.Notify(p.Title(_nodes.ById(p.NodeId)?.DisplayName ?? ""), p.Text, p.NodeId, p.Tab, p.Focus);
 
     /// <summary>
     /// Fires on escalation of the sustain-gated alert level. A downgrade only updates
@@ -142,6 +147,64 @@ public sealed class ThresholdNotifier
         }
     }
 
+    /// <summary>One notification for each new AI session offender. The rule level picks warn or critical.</summary>
+    public void EvaluateAgents(ServerViewModel vm, DateTime? at = null)
+    {
+        var now = at ?? DateTime.UtcNow;
+        var node = vm.Node;
+        var offenders = vm.AgentOffenders;
+        var current = offenders.Select(o => o.Id).ToHashSet();
+        List<AgentOffender> fresh;
+        lock (_lock)
+        {
+            var previous = _agentSeen.GetValueOrDefault(node.Id) ?? new HashSet<string>();
+            _agentSeen[node.Id] = current;
+            foreach (var key in _agentFired.Keys.ToList())
+                if (key.Item1 == node.Id && !current.Contains(key.Item2)
+                    && (now - _agentFired[key]).TotalSeconds >= _settings.NotifyDebounceSeconds)
+                    _agentFired.Remove(key);
+            fresh = offenders.Where(o => !previous.Contains(o.Id)).ToList();
+        }
+        if (fresh.Count == 0 || !_settings.NotificationsEnabled || node.IsSnoozed) return;
+        foreach (var o in fresh)
+        {
+            if (!vm.AiRule.Allows(o.Critical)) continue;
+            var allowed = o.Critical
+                ? _settings.NotifyCritical && node.NotifyOnCritical
+                : _settings.NotifyWarn && node.NotifyOnWarn;
+            if (!allowed) continue;
+            lock (_lock)
+            {
+                if (_agentFired.TryGetValue((node.Id, o.Id), out var last)
+                    && (now - last).TotalSeconds < _settings.NotifyDebounceSeconds)
+                    continue;
+                _agentFired[(node.Id, o.Id)] = now;
+            }
+            Raised?.Invoke(this, new NotifyPayload(node.Id, Metric.AiSession, o.Critical ? Severity.Critical : Severity.Warn,
+                o.Value, AgentBody(o, now), new AgentFocus(o.Key)));
+        }
+    }
+
+    /// <summary>"Slack thread" (Claude Code in Orca) uses 4.8 cores for 6m. swift-test › swiftpm-testing-helper 481%.</summary>
+    /// <remarks>Before the trace is read, the path is the <c>top</c> process of the session.</remarks>
+    public static string AgentBody(AgentOffender o, DateTime now)
+    {
+        var time = ShortDuration.Text(now - o.Since);
+        var cores = $"{(o.CpuPct / 100).ToString("0.0", CultureInfo.InvariantCulture)} cores";
+        string s;
+        if (o.Key is null) s = $"All AI sessions use {cores} for {time}.";
+        else
+        {
+            var title = o.Title.Length > 40 ? o.Title[..39] + "…" : o.Title;
+            var place = o.Driver is { } d ? $" in {AgentNames.Driver(d)}" : "";
+            var uses = o.Limit == AiSessionLimitKind.SessionMemory ? $"{DiskSize.Format(o.Rss)} of memory" : cores;
+            s = $"\"{title}\" ({o.Agent}{place}) uses {uses} for {time}.";
+        }
+        if (o.HeaviestPath is { } path && o.HeaviestCpu is double cpu)
+            s += $" {path} {Math.Round(cpu):0}%.";
+        return s;
+    }
+
     /// <summary>"OrbStack Helper (pid 812) at 85% CPU for 32m. Started 3d ago."</summary>
     public static string LongProcBody(LongProc p, DateTime now)
     {
@@ -158,13 +221,14 @@ public sealed class ThresholdNotifier
         return s;
     }
 
-    public sealed record NotifyPayload(Guid NodeId, Metric Metric, Severity Severity, double Value, string? Body = null)
+    public sealed record NotifyPayload(Guid NodeId, Metric Metric, Severity Severity, double Value, string? Body = null, AgentFocus? Focus = null)
     {
         /// <summary>"web1: CPU Critical", "web1: no data", "web1: long-running process".</summary>
         public string Title(string host) => Metric switch
         {
             Metric.NoData => $"{host}: no data",
             Metric.LongProc => $"{host}: long-running process",
+            Metric.AiSession => $"{host}: AI session over limit",
             _ => $"{host}: {Metric.ToString().ToUpperInvariant()} {(Severity == Severity.Critical ? "Critical" : "Warning")}",
         };
 
@@ -182,6 +246,7 @@ public sealed class ThresholdNotifier
             Metric.Mem => "mem",
             Metric.Disk => "disk",
             Metric.Health => "health",
+            Metric.AiSession => "ai_session",
             _ => "cpu",
         };
     }
