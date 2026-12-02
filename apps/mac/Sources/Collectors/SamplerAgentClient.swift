@@ -98,9 +98,10 @@ final class SamplerAgentClient: AgentHostClient {
 }
 
 /// The client of a host, or nil when the app cannot stop or inspect on it.
-/// Cloud hosts get their client in a later change.
 @MainActor
 func makeAgentHostClient(for node: Node?, cloud: (any CloudHistoryLoader)?) -> (any AgentHostClient)? {
-    guard let node, let runner = makeSamplerCommandRunner(for: node) else { return nil }
+    guard let node else { return nil }
+    if node.kind == .cloud { return cloud.map { CloudAgentClient(host: node.id, loader: $0) } }
+    guard let runner = makeSamplerCommandRunner(for: node) else { return nil }
     return SamplerAgentClient(node: node, runner: runner)
 }

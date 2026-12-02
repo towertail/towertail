@@ -292,13 +292,73 @@ final class RemoteClient {
         return r
     }
 
+    // MARK: - AI sessions
+
+    /// Asks the sampler of the node for the detail of one session. The server gives a job (202).
+    func requestAgentDetail(nodeID: UUID, pid: Int32, start: Date) async throws -> AgentDetailJob {
+        let data = try await agentCall("POST", "/v1/nodes/\(nodeID.uuidString)/agents/detail", query: Self.agentQuery(pid, start))
+        return try decodeJob(data)
+    }
+
+    func agentDetailJob(id: UUID) async throws -> AgentDetailJob {
+        try decodeJob(try await agentCall("GET", "/v1/agents/details/\(id.uuidString)"))
+    }
+
+    /// Asks the sampler to stop a process. With `tree`, it stops the children too.
+    /// The server gives no result (202).
+    func killProcess(nodeID: UUID, pid: Int32, start: Date, tree: Bool, graceS: Int) async throws {
+        var query = Self.agentQuery(pid, start)
+        if tree {
+            query += [URLQueryItem(name: "tree", value: "1"), URLQueryItem(name: "grace_s", value: String(graceS))]
+        }
+        _ = try await agentCall("POST", "/v1/nodes/\(nodeID.uuidString)/kill-process", query: query)
+    }
+
+    private static func agentQuery(_ pid: Int32, _ start: Date) -> [URLQueryItem] {
+        [
+            URLQueryItem(name: "pid", value: String(pid)),
+            URLQueryItem(name: "start_ts", value: SampleCodec.formatRFC3339UTC(start)),
+        ]
+    }
+
+    private func decodeJob(_ data: Data) throws -> AgentDetailJob {
+        try decode(AgentDetailJob.self, data, using: SampleCodec.decoder())
+    }
+
+    /// A 403 gives `AgentClientError.notAllowed` with the text of the server.
+    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`.
+    private func agentCall(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        var full = path
+        if !query.isEmpty {
+            var c = URLComponents()
+            c.queryItems = query
+            full += "?" + (c.percentEncodedQuery ?? "")
+        }
+        let (data, http) = try await response(method, full)
+        switch http.statusCode {
+        case 200..<300:
+            return data
+        case 403:
+            throw AgentClientError.notAllowed(Self.errorMessage(data) ?? "Your role does not allow this.")
+        case 409 where Self.errorCode(data) == "sampler_too_old":
+            throw AgentClientError.samplerTooOld
+        default:
+            throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        }
+    }
+
+    private struct ErrorEnvelope: Decodable {
+        struct Err: Decodable { let code: String?; let message: String? }
+        let error: Err
+    }
+
     /// The message of a wire.md error envelope.
     static func errorMessage(_ data: Data) -> String? {
-        struct Envelope: Decodable {
-            struct Err: Decodable { let message: String? }
-            let error: Err
-        }
-        return (try? JSONDecoder().decode(Envelope.self, from: data))?.error.message
+        (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.message
+    }
+
+    static func errorCode(_ data: Data) -> String? {
+        (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.code
     }
 
     /// "disk scans are off" → "Disk scans are off."
@@ -310,8 +370,8 @@ final class RemoteClient {
 
     // MARK: - Transport helpers
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
-        do { return try decoder.decode(T.self, from: data) }
+    private func decode<T: Decodable>(_ type: T.Type, _ data: Data, using custom: JSONDecoder? = nil) throws -> T {
+        do { return try (custom ?? decoder).decode(T.self, from: data) }
         catch { throw RemoteError.decode(String(describing: error)) }
     }
 

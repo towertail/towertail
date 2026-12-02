@@ -11,11 +11,14 @@ actor CloudHistoryCache {
     private let client: RemoteClient
     private let ttl: TimeInterval
     private let now: @Sendable () -> Date
+    private let clock: any Clock<Duration>
     private var entries: [String: Entry] = [:]
     private var inflight: [String: Task<any Sendable, Error>] = [:]
 
-    init(client: RemoteClient, ttl: Duration = .seconds(60), now: @escaping @Sendable () -> Date = { Date() }) {
+    init(client: RemoteClient, ttl: Duration = .seconds(60), now: @escaping @Sendable () -> Date = { Date() },
+         clock: any Clock<Duration> = ContinuousClock()) {
         self.client = client
+        self.clock = clock
         let c = ttl.components
         self.ttl = TimeInterval(c.seconds) + TimeInterval(c.attoseconds) / 1e18
         self.now = now
@@ -70,6 +73,33 @@ actor CloudHistoryCache {
         return try await cached(key) {
             try await client.process(nodeID: id, key: processKey, from: from, to: to, step: step)
         }
+    }
+
+    // MARK: AI sessions
+
+    /// The server fails a job after 45 s, so 50 polls of 1 s are enough.
+    private static let detailPolls = 50
+
+    /// Asks for the detail, then polls the job each second. No cache: each call is a new job.
+    func agentDetail(_ id: UUID, key: AgentKey) async throws -> AgentDetail {
+        var job = try await client.requestAgentDetail(nodeID: id, pid: key.pid, start: key.start)
+        for _ in 0..<Self.detailPolls {
+            switch job.state {
+            case "done":
+                guard let detail = job.detail else { throw AgentClientError.failed("The sampler gave no detail.") }
+                return detail
+            case "failed":
+                throw AgentClientError.failed(job.error ?? "The sampler could not read the session.")
+            default:
+                try await clock.sleep(for: .seconds(1))
+                job = try await client.agentDetailJob(id: job.id)
+            }
+        }
+        throw AgentClientError.unavailable
+    }
+
+    func stopTree(_ id: UUID, target: TreeStopTarget) async throws {
+        try await client.killProcess(nodeID: id, pid: target.pid, start: target.start, tree: true, graceS: Int(target.grace))
     }
 
     // MARK: Snapshots

@@ -457,6 +457,28 @@ struct RemoteDiskHistory: Decodable, Sendable {
     }
 }
 
+/// A request for the detail of one AI session. The sampler fills it.
+struct AgentDetailJob: Decodable, Sendable {
+    let id: UUID
+    let nodeID: UUID
+    let pid: Int32
+    let startTS: Date
+    /// `queued`, `done` or `failed`.
+    let state: String
+    let error: String?
+    let createdAt: Date
+    let doneAt: Date?
+    let detail: AgentDetail?
+
+    enum CodingKeys: String, CodingKey {
+        case id, pid, state, error, detail
+        case nodeID = "node_id"
+        case startTS = "start_ts"
+        case createdAt = "created_at"
+        case doneAt = "done_at"
+    }
+}
+
 // MARK: - Loader of the Mac app
 
 /// Fills the series of Cloud hosts from REST. Each call goes through the
@@ -509,6 +531,14 @@ final class RemoteHistoryLoader: CloudHistoryLoader {
 
     func process(host: UUID, key: String, window: ClosedRange<Date>, step: Duration) async throws -> RemoteProcessDetail {
         try await cache.process(host, key: key, from: window.lowerBound, to: window.upperBound, step: step)
+    }
+
+    func agentDetail(host: UUID, key: AgentKey) async throws -> AgentDetail {
+        try await cache.agentDetail(host, key: key)
+    }
+
+    func stopTree(host: UUID, target: TreeStopTarget) async throws {
+        try await cache.stopTree(host, target: target)
     }
 }
 

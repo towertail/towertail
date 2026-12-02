@@ -7,6 +7,9 @@ struct AgentsTab: View {
     let node: Node?
     let cloud: (any CloudHistoryLoader)?
 
+    /// REST points of the AI CPU chart of a Cloud host, in percent of one core.
+    @State private var cloudPoints: [MetricPoint] = []
+
     private var agents: AgentsModel { model.agents }
 
     private var at: Date? {
@@ -28,6 +31,7 @@ struct AgentsTab: View {
         .padding(.horizontal, 14).padding(.bottom, 12)
         .overlay(alignment: .bottom) { toast }
         .task(id: tree.roots.map(\.id)) { agents.sync(with: tree) }
+        .task(id: ChartKey(host: vm.id, end: Self.grid(at ?? Date()), cloud: cloud != nil)) { await loadCloudChart() }
         .task(id: FollowKey(host: vm.id, session: at == nil ? agents.detailKey(of: agents.selected, in: tree) : nil)) {
             agents.ensureClient(host: vm.id) { makeAgentHostClient(for: node, cloud: cloud) }
             if let key = agents.detailKey(of: agents.selected, in: tree), at == nil { await agents.follow(key) }
@@ -38,6 +42,41 @@ struct AgentsTab: View {
     private struct FollowKey: Hashable {
         let host: UUID
         let session: AgentKey?
+    }
+
+    private static let chartSpan: TimeInterval = 600
+
+    private struct ChartKey: Hashable {
+        let host: UUID
+        let end: Date
+        let cloud: Bool
+    }
+
+    private static func grid(_ d: Date) -> Date {
+        Date(timeIntervalSince1970: (d.timeIntervalSince1970 / 60).rounded(.down) * 60)
+    }
+
+    /// Reads `agent_cpu` (percent of the host) and keeps it in percent of one core.
+    private func loadCloudChart() async {
+        guard let cloud else {
+            cloudPoints = []
+            return
+        }
+        let end = Self.grid(at ?? Date())
+        let window = end.addingTimeInterval(-Self.chartSpan)...end
+        guard let r = try? await cloud.window(host: vm.id, metrics: ["agent_cpu"], window: window, step: .seconds(10)),
+              !Task.isCancelled else { return }
+        let cores = Double(max(vm.cpuCores ?? 1, 1))
+        cloudPoints = (r.series["agent_cpu"] ?? []).map { MetricPoint(t: $0.ts, v: $0.value * cores) }
+    }
+
+    /// Cloud: the REST points, then the live points after the last one.
+    private func chartPoints(_ window: ClosedRange<Date>) -> [MetricPoint] {
+        let live = vm.agents.cpuPoints(in: window)
+        guard cloud != nil else { return live }
+        let rest = cloudPoints.filter { window.contains($0.t) }
+        guard let last = rest.last else { return live }
+        return rest + live.filter { $0.t > last.t }
     }
 
     private func message(_ text: String) -> some View {
@@ -117,8 +156,8 @@ struct AgentsTab: View {
 
     private var chart: some View {
         let end = at ?? Date()
-        let window = end.addingTimeInterval(-600)...end
-        let pts = vm.agents.cpuPoints(in: window)
+        let window = end.addingTimeInterval(-Self.chartSpan)...end
+        let pts = chartPoints(window)
         let top = max(100, (((pts.map(\.v).max() ?? 0) / 100).rounded(.up)) * 100)
         return VStack(alignment: .leading, spacing: 2) {
             KLabel("AI CPU · last 10 min")

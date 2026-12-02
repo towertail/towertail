@@ -99,6 +99,10 @@ final class FakeCloudLoader: CloudHistoryLoader {
     var detail: RemoteProcessDetail?
     var offenderBody: RemoteOffenders?
     var failWindow: Error?
+    private(set) var detailRequests: [AgentKey] = []
+    private(set) var stopRequests: [TreeStopTarget] = []
+    var agentDetailResult: Result<AgentDetail, Error> = .failure(FakeCloudError.missing)
+    var stopError: Error?
     /// Builds the points of a metric for a window. It wins over `windowSeries`.
     var windowProvider: ((String, ClosedRange<Date>, Duration) -> [(Date, Double)])?
     var snapshotProvider: ((ProcBucket) -> RemoteProcessSnapshot)?
@@ -165,6 +169,18 @@ final class FakeCloudLoader: CloudHistoryLoader {
         if let detailProvider { return detailProvider(key, window, step) }
         guard let detail else { throw FakeCloudError.missing }
         return detail
+    }
+}
+
+extension FakeCloudLoader {
+    func agentDetail(host: UUID, key: AgentKey) async throws -> AgentDetail {
+        detailRequests.append(key)
+        return try agentDetailResult.get()
+    }
+
+    func stopTree(host: UUID, target: TreeStopTarget) async throws {
+        stopRequests.append(target)
+        if let stopError { throw stopError }
     }
 }
 
