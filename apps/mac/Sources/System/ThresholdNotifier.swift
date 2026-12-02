@@ -29,6 +29,14 @@ final class ThresholdNotifier: CloudAlertPoster {
     /// Keys flagged at the last evaluation, so each process notifies one time.
     private var longProcSeen: [UUID: Set<LongProcKey>] = [:]
     private var longProcFired: [FiredKey: Date] = [:]
+    /// The same for AI session offenders. The key is the host and `AgentOffender.id`.
+    private var agentSeen: [UUID: Set<String>] = [:]
+    private var agentFired: [AgentFiredKey: Date] = [:]
+
+    struct AgentFiredKey: Hashable {
+        let hostId: UUID
+        let offender: String
+    }
 
     struct FiredKey: Hashable {
         let hostId: UUID
@@ -217,6 +225,64 @@ final class ThresholdNotifier: CloudAlertPoster {
         }
     }
 
+    /// One notification for each new AI session offender. The rule level picks warn or critical.
+    func evaluateAgents(vm: ServerViewModel, node: Node, now: Date = Date()) {
+        let current = Set(vm.agentOffenders.map(\.id))
+        let previous = agentSeen[vm.id] ?? []
+        agentSeen[vm.id] = current
+        for key in agentFired.keys where key.hostId == vm.id && !current.contains(key.offender) {
+            if let t = agentFired[key], now.timeIntervalSince(t) >= Double(settings.notifyDebounceSeconds) {
+                agentFired[key] = nil
+            }
+        }
+        let fresh = vm.agentOffenders.filter { !previous.contains($0.id) }
+        guard !fresh.isEmpty, settings.notificationsEnabled else { return }
+        if let r = reachability, !r.availability.notificationsAllowed { return }
+        if node.isSnoozed { return }
+        for o in fresh {
+            guard vm.aiRule.notify.allows(o.tint) else { continue }
+            let allowed = o.critical
+                ? settings.notifyCritical && node.notifyOnCritical
+                : settings.notifyWarn && node.notifyOnWarn
+            guard allowed else { continue }
+            let key = AgentFiredKey(hostId: vm.id, offender: o.id)
+            if let last = agentFired[key], now.timeIntervalSince(last) < Double(settings.notifyDebounceSeconds) {
+                continue
+            }
+            agentFired[key] = now
+            var extra = ["tab": "agents"]
+            if let k = o.key {
+                extra["agentPid"] = String(k.pid)
+                extra["agentStart"] = String(k.start.timeIntervalSince1970)
+            }
+            post(
+                host: vm, kind: "ai_session", metric: .cpu, critical: o.critical,
+                title: "\(vm.hostname): AI session over limit",
+                body: Self.agentBody(o, now: now), extra: extra
+            )
+        }
+    }
+
+    /// `"Big-time-data Slack thread" (Claude Code in Orca) uses 4.8 cores for 6m. swift-test › swiftpm-testing-helper 481%.`
+    /// Before the trace is read, the path is the `top` process of the session.
+    static func agentBody(_ o: AgentOffender, now: Date) -> String {
+        let time = ShortDuration.text(now.timeIntervalSince(o.since))
+        let cores = String(format: "%.1f cores", o.cpuPct / 100)
+        var s: String
+        if o.key == nil {
+            s = "All AI sessions use \(cores) for \(time)."
+        } else {
+            let title = o.title.count > 40 ? String(o.title.prefix(39)) + "…" : o.title
+            let place = o.driver.map { " in \(AgentNames.driver($0))" } ?? ""
+            let uses = o.limit == .sessionMemory ? "\(ByteFormat.size(o.rss)) of memory" : cores
+            s = "\"\(title)\" (\(o.agent)\(place)) uses \(uses) for \(time)."
+        }
+        if let path = o.heaviestPath, let cpu = o.heaviestCPU {
+            s += " \(path) \(Int(cpu.rounded()))%."
+        }
+        return s
+    }
+
     /// "node · vitest run (pid 812) at 85% CPU for 32m. Started 3d ago."
     static func longProcBody(_ p: LongProc, now: Date) -> String {
         var s = "\(p.culprit.label) (pid \(p.pid)) at \(Int(p.cpuPct.rounded()))% CPU for \(ShortDuration.text(p.highFor(at: now)))."
@@ -234,7 +300,7 @@ final class ThresholdNotifier: CloudAlertPoster {
     /// `metric` picks the full-view tab that a tap opens.
     private func post(
         host: ServerViewModel, kind: String, metric: Metric, critical: Bool,
-        title: String, body: String
+        title: String, body: String, extra: [String: String] = [:]
     ) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -246,10 +312,10 @@ final class ThresholdNotifier: CloudAlertPoster {
         content.userInfo = [
             "hostId": host.id.uuidString,
             "metric": metric.rawValue,
-        ]
+        ].merging(extra) { a, _ in a }
 
         let req = UNNotificationRequest(
-            identifier: "towertail.\(host.id.uuidString).\(kind).\(Int(Date().timeIntervalSince1970))",
+            identifier: "towertail.\(host.id.uuidString).\(kind).\(extra["agentPid"] ?? "").\(Int(Date().timeIntervalSince1970))",
             content: content,
             trigger: nil
         )
@@ -366,6 +432,22 @@ final class NotificationTapRouter: NSObject, UNUserNotificationCenterDelegate, @
         }
     }
 
+    /// The window that a tap opens. A notification with `tab` = `agents` opens the Agents tab.
+    static func context(from userInfo: [AnyHashable: Any]) -> FullViewContext? {
+        guard let idStr = userInfo["hostId"] as? String, let id = UUID(uuidString: idStr),
+              let metricStr = userInfo["metric"] as? String, let metric = Metric(rawValue: metricStr)
+        else { return nil }
+        var ctx = FullViewContext(hostId: id, metric: metric)
+        guard userInfo["tab"] as? String == "agents" else { return ctx }
+        let key = (userInfo["agentPid"] as? String).flatMap(Int32.init).flatMap { pid in
+            (userInfo["agentStart"] as? String).flatMap(Double.init).map {
+                AgentKey(pid: pid, start: Date(timeIntervalSince1970: $0))
+            }
+        }
+        ctx.focus = AgentFocus(key: key)
+        return ctx
+    }
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
@@ -396,11 +478,7 @@ final class NotificationTapRouter: NSObject, UNUserNotificationCenterDelegate, @
             }
             return
         }
-        if let idStr = userInfo["hostId"] as? String,
-           let id = UUID(uuidString: idStr),
-           let metricStr = userInfo["metric"] as? String,
-           let metric = Metric(rawValue: metricStr) {
-            let ctx = FullViewContext(hostId: id, metric: metric)
+        if let ctx = Self.context(from: userInfo) {
             lock.lock()
             let h = handler
             if h == nil { buffered.append(ctx) }

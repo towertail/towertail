@@ -124,7 +124,7 @@ struct FullViewWindow: View {
                 WorkbenchTabBar(
                     model: model, lastSample: frame.latest ?? vm.cpu.latest?.t,
                     oldest: [frame.oldest, storeOldest].compactMap { $0 }.min(), allRanges: isCloud,
-                    badges: [.agents: vm.agents.latest.map { AgentsModel.offenders(in: $0.list).count } ?? 0]
+                    badges: [.agents: vm.agents.latest.map { AgentsModel.offenders(in: $0.list, local: vm.agentOffenders).count } ?? 0]
                 )
                 HStack(alignment: .top, spacing: 0) {
                     tabBody(vm: vm)
@@ -312,7 +312,7 @@ struct FullViewWindow: View {
         case .disks:
             DisksTab(vm: vm, model: model, frame: frame, node: node, cloud: isCloud ? cloudSeries : nil)
         case .alerts:
-            AlertsTab(vm: vm)
+            AlertsTab(vm: vm, model: model)
         case .settings:
             SettingsTab(vm: vm, node: node)
         }

@@ -24,6 +24,8 @@ final class ServerSettings {
     /// post-wake dial. 0 disables the grace period entirely.
     var postWakeGraceSeconds: Int
     var longProc: LongProcRule
+    /// The rule for AI sessions on the local Mac and all SSH hosts.
+    var aiSessions: AISessionRule
 
     private let url: URL
 
@@ -42,6 +44,7 @@ final class ServerSettings {
         self.autoUpdateSamplersEnabled = p.autoUpdateSamplersEnabled
         self.postWakeGraceSeconds = max(0, min(300, p.postWakeGraceSeconds))
         self.longProc = p.longProc
+        self.aiSessions = p.aiSessions
     }
 
     static func loadFromDisk() -> ServerSettings {
@@ -62,6 +65,7 @@ final class ServerSettings {
         self.autoUpdateSamplersEnabled = p.autoUpdateSamplersEnabled
         self.postWakeGraceSeconds = max(0, min(300, p.postWakeGraceSeconds))
         self.longProc = p.longProc
+        self.aiSessions = p.aiSessions
     }
 
     func pollingInterval(for kind: NodeKind) -> Int {
@@ -84,6 +88,7 @@ final class ServerSettings {
         p.autoUpdateSamplersEnabled = autoUpdateSamplersEnabled
         p.postWakeGraceSeconds = postWakeGraceSeconds
         p.longProc = longProc
+        p.aiSessions = aiSessions
         SettingsPersistence.save(p, to: url)
         logSettingsDiff(before: before, after: p, fields: Self.diffFields)
     }
@@ -118,6 +123,7 @@ final class ServerSettings {
         SettingsField("autoUpdateSamplers") { "\($0.autoUpdateSamplersEnabled)" },
         SettingsField("postWakeGraceSec") { "\($0.postWakeGraceSeconds)" },
         SettingsField("longProc") { $0.longProc.logValue },
+        SettingsField("aiSessions") { $0.aiSessions.logValue },
         SettingsField("longProcIgnore") { $0.longProc.ignore.joined(separator: ",") },
     ]
 }

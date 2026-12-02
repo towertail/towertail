@@ -26,6 +26,8 @@ final class AgentsModel {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var hostID: UUID?
     @ObservationIgnored private var loadedAt: [AgentKey: Date] = [:]
+    /// A session to select when its row exists, for example from a notification.
+    private(set) var pendingFocus: AgentKey?
 
     /// Seconds between two reads of the detail of the followed session.
     static let detailRefresh: TimeInterval = 15
@@ -40,7 +42,8 @@ final class AgentsModel {
         )
         let host = (at.flatMap { vm.cpu.nearest(to: $0) } ?? vm.cpu.latest).map { $0.v * 100 }
         return AgentTree(
-            list: list, procs: procs, grouping: grouping, offenders: Self.offenders(in: list),
+            list: list, procs: procs, grouping: grouping,
+            offenders: Self.offenders(in: list, local: at == nil ? vm.agentOffenders : []),
             hostCPUPct: host, cores: vm.cpuCores, details: at == nil ? details : [:]
         )
     }
@@ -54,12 +57,18 @@ final class AgentsModel {
         shown.visibleRows(expanded: expanded, filterActive: filterActive)
     }
 
-    /// Over-limit rows of a lease frame, by session key.
-    static func offenders(in list: AgentList) -> [AgentKey: AgentOver] {
+    /// Over-limit rows by session key: the lease rows of a cloud host, and the offenders of this Mac.
+    /// A critical limit wins over a warn limit.
+    static func offenders(in list: AgentList, local: [AgentOffender] = []) -> [AgentKey: AgentOver] {
         var out: [AgentKey: AgentOver] = [:]
         for o in list.over ?? [] where o.pid > 0 {
             let item = list.items.first { $0.pid == o.pid && (o.startTS == nil || $0.startTS == o.startTS) }
             if let item { out[item.key] = o }
+        }
+        for o in local {
+            guard let key = o.key, let over = o.asOver else { continue }
+            if let old = out[key], old.level == "critical" || !o.critical { continue }
+            out[key] = over
         }
         return out
     }
@@ -69,7 +78,13 @@ final class AgentsModel {
         let fresh = tree.defaultExpanded().subtracting(knownDrivers)
         knownDrivers.formUnion(fresh)
         expanded.formUnion(fresh)
-        guard !seeded, !tree.roots.isEmpty else { return }
+        guard !tree.roots.isEmpty else { return }
+        if let key = pendingFocus, tree.node(.session(key)) != nil {
+            pendingFocus = nil
+            seeded = true
+            select(session: key, in: tree)
+        }
+        guard !seeded else { return }
         seeded = true
         if selected == nil, let over = tree.firstOver { select(over.id, reveal: true, in: tree) }
     }
@@ -92,6 +107,9 @@ final class AgentsModel {
         guard reveal, let id, let tree else { return }
         for n in tree.path(to: id).dropLast() { expanded.insert(n.id) }
     }
+
+    /// Selects the session as soon as its row exists. `focus` before `sync` keeps the first-over selection away.
+    func focus(_ key: AgentKey) { pendingFocus = key }
 
     /// Selects a session, for example after a notification tap.
     func select(session key: AgentKey, in tree: AgentTree) {

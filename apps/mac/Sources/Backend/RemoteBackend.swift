@@ -156,6 +156,7 @@ final class RemoteBackend: Backend {
         for vm in servers.serverVMs {
             guard let node = nodes.node(withId: vm.id) else { continue }
             vm.applyLongProc(node: node, global: serverSettings.longProc)
+            vm.applyAISessionRule(serverSettings.aiSessions)
         }
     }
 

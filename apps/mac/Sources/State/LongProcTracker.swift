@@ -51,17 +51,9 @@ struct LongProc: Sendable, Equatable, Identifiable {
 /// Follows each process of one host over time. It stores only level
 /// changes, so a 24 h window stays small.
 struct LongProcTracker: Sendable {
-    private struct Point: Sendable {
-        let t: Date
-        let high: Bool
-    }
-
     private struct Entry: Sendable {
         var proc: ProcSample
-        var points: [Point]
-        var lastAt: Date
-        var highSince: Date?
-        var flagged = false
+        var window: HighWindow
         /// False when the latest sample did not list the key. Such a key
         /// keeps its history but is not reported: it can be killed.
         var present = true
@@ -70,7 +62,7 @@ struct LongProcTracker: Sendable {
     private var entries: [LongProcKey: Entry] = [:]
 
     var trackedCount: Int { entries.count }
-    var changePointCount: Int { entries.values.reduce(0) { $0 + $1.points.count } }
+    var changePointCount: Int { entries.values.reduce(0) { $0 + $1.window.changeCount } }
 
     mutating func reset() { entries.removeAll() }
 
@@ -85,7 +77,7 @@ struct LongProcTracker: Sendable {
             return []
         }
         guard let items, !skipped else { return flagged() }
-        if let latest = entries.values.map(\.lastAt).max(), t < latest { entries.removeAll() }
+        if let latest = entries.values.map(\.window.lastAt).max(), t < latest { entries.removeAll() }
 
         var seen = Set<LongProcKey>()
         for p in items where !ignored.contains(p.name.lowercased()) {
@@ -98,7 +90,7 @@ struct LongProcTracker: Sendable {
                 record(&e, high: high, at: t, rule: rule)
                 entries[key] = e
             } else if high {
-                var e = Entry(proc: p, points: [], lastAt: t)
+                var e = Entry(proc: p, window: HighWindow(lastAt: t))
                 record(&e, high: true, at: t, rule: rule)
                 entries[key] = e
             }
@@ -113,13 +105,13 @@ struct LongProcTracker: Sendable {
             record(&e, high: false, at: t, rule: rule)
             entries[key] = e
         }
-        entries = entries.filter { $0.value.points.contains(where: \.high) }
+        entries = entries.filter { $0.value.window.hasHigh }
         return flagged()
     }
 
     func flagged() -> [LongProc] {
         entries.compactMap { key, e -> LongProc? in
-            guard e.flagged, e.present, let since = e.highSince else { return nil }
+            guard e.window.flagged, e.present, let since = e.window.highSince else { return nil }
             return LongProc(
                 key: key, pid: e.proc.pid, name: e.proc.name, cmd: e.proc.cmd,
                 cwd: e.proc.cwd, repo: e.proc.repo, parent: e.proc.parent, ppid: e.proc.ppid, user: e.proc.user,
@@ -130,33 +122,6 @@ struct LongProcTracker: Sendable {
     }
 
     private func record(_ e: inout Entry, high: Bool, at t: Date, rule: LongProcRule) {
-        if e.points.last?.high != high { e.points.append(Point(t: t, high: high)) }
-        e.lastAt = t
-        if high, e.highSince == nil { e.highSince = t }
-        let start = t.addingTimeInterval(-Double(rule.sustainSeconds))
-        while e.points.count > 1, e.points[1].t <= start { e.points.removeFirst() }
-        let full = e.points.first.map { $0.t <= start } ?? false
-        e.flagged = full && Self.highFraction(e.points, from: start, to: t) >= LongProcRule.tolerance
-        // The run ends when its own high fraction falls below the tolerance.
-        if !e.flagged, let since = e.highSince {
-            let from = max(since, start)
-            if t > from, Self.highFraction(e.points, from: from, to: t) < LongProcRule.tolerance {
-                e.highSince = high ? t : nil
-            }
-        }
-    }
-
-    /// Time-weighted high fraction over `start...now`. Each point holds
-    /// its level until the next point.
-    private static func highFraction(_ points: [Point], from start: Date, to now: Date) -> Double {
-        let span = now.timeIntervalSince(start)
-        guard span > 0 else { return 0 }
-        var high = 0.0
-        for (i, p) in points.enumerated() where p.high {
-            let end = i + 1 < points.count ? points[i + 1].t : now
-            let d = end.timeIntervalSince(max(p.t, start))
-            if d > 0 { high += d }
-        }
-        return high / span
+        e.window.record(high: high, at: t, sustain: Double(rule.sustainSeconds))
     }
 }

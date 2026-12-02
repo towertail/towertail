@@ -21,6 +21,7 @@ struct PersistedSettings: Codable, Equatable {
     var welcomeDone: Bool
     var popoverLayout: String
     var longProc: LongProcRule
+    var aiSessions: AISessionRule
     /// Platform-specific blocks preserved verbatim from the on-disk file so a
     /// cross-OS round trip never loses the other OS's settings. `platform.darwin`
     /// is our own; `platform.windows` / `platform.linux` come from the Windows
@@ -45,6 +46,7 @@ struct PersistedSettings: Codable, Equatable {
         welcomeDone: false,
         popoverLayout: PopoverLayout.standard.rawValue,
         longProc: .defaults,
+        aiSessions: .defaults,
         platformBlocks: .init(foreign: [:])
     )
 
@@ -59,6 +61,7 @@ struct PersistedSettings: Codable, Equatable {
         case postWakeGraceSeconds
         case popoverLayout
         case longProc
+        case aiSessions
         case pollingIntervalSeconds // legacy single-value field
         case platform              // new envelope { darwin: {...}, windows: {...} }
         case schemaVersion
@@ -80,6 +83,7 @@ struct PersistedSettings: Codable, Equatable {
         self.popoverLayout = try c.decodeIfPresent(String.self, forKey: .popoverLayout)
             ?? PersistedSettings.defaults.popoverLayout
         self.longProc = (try? c.decodeIfPresent(LongProcRule.self, forKey: .longProc)) ?? .defaults
+        self.aiSessions = (try? c.decodeIfPresent(AISessionRule.self, forKey: .aiSessions)) ?? .defaults
         // A bad type counts as version 0, so the other settings stay.
         let version = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 0
         if version < 2 {
@@ -154,6 +158,7 @@ struct PersistedSettings: Codable, Equatable {
         try c.encode(postWakeGraceSeconds, forKey: .postWakeGraceSeconds)
         try c.encode(popoverLayout, forKey: .popoverLayout)
         try c.encode(longProc, forKey: .longProc)
+        try c.encode(aiSessions, forKey: .aiSessions)
         // Legacy flat fields are still emitted so older Mac binaries keep
         // working if the user downgrades. They duplicate platform.darwin; the
         // loader prefers platform.darwin when both are present.
@@ -194,6 +199,7 @@ struct PersistedSettings: Codable, Equatable {
         welcomeDone: Bool = false,
         popoverLayout: String = PopoverLayout.standard.rawValue,
         longProc: LongProcRule = .defaults,
+        aiSessions: AISessionRule = .defaults,
         platformBlocks: PlatformBlocks = .init(foreign: [:])
     ) {
         self.nodes = nodes
@@ -213,6 +219,7 @@ struct PersistedSettings: Codable, Equatable {
         self.welcomeDone = welcomeDone
         self.popoverLayout = popoverLayout
         self.longProc = longProc
+        self.aiSessions = aiSessions
         self.platformBlocks = platformBlocks
     }
 }

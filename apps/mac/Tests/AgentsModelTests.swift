@@ -196,4 +196,22 @@ final class AgentsModelTests: XCTestCase {
         XCTAssertFalse(m.canStop)
         XCTAssertNil(m.confirmStop)
     }
+
+    func testFocusSelectsSessionOnSync() {
+        let m = AgentsModel()
+        let key = tree.node(.session(alpha))!.item!.key
+        m.focus(key)
+        XCTAssertNil(m.selected)
+        m.sync(with: tree)
+        XCTAssertEqual(m.selected, .session(key))
+        XCTAssertNil(m.pendingFocus)
+        XCTAssertTrue(m.expanded.contains(tree.roots[0].id), "the ancestors are open")
+    }
+
+    func testFocusOfUnknownSessionFallsBackToFirstOver() {
+        let m = AgentsModel()
+        m.focus(AgentKey(pid: 1, start: Date(timeIntervalSince1970: 1)))
+        m.sync(with: tree)
+        XCTAssertNotNil(m.pendingFocus, "it waits for the row")
+    }
 }

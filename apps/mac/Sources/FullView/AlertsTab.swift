@@ -3,6 +3,7 @@ import SwiftUI
 /// What is wrong now. Local and SSH hosts keep no alert history.
 struct AlertsTab: View {
     let vm: ServerViewModel
+    @Bindable var model: FullViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21,7 +22,7 @@ struct AlertsTab: View {
         VStack(alignment: .leading, spacing: 0) {
             KLabel("Now").padding(.horizontal, 14).padding(.vertical, 10)
             let reasons = vm.health.reasons
-            if reasons.isEmpty {
+            if reasons.isEmpty, vm.agentOffenders.isEmpty {
                 Text("No open alert on this host.")
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(.horizontal, 14).padding(.bottom, 12)
@@ -35,8 +36,38 @@ struct AlertsTab: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
             }
+            ForEach(vm.agentOffenders) { o in
+                Divider().overlay(WB.border)
+                offender(o)
+            }
         }
         .wbCard()
+    }
+
+    /// One AI session over a limit, with its trace.
+    private func offender(_ o: AgentOffender) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle().fill(o.tint.color).frame(width: 8, height: 8)
+                Text(o.key == nil ? "AI sessions over limit" : "AI session over limit · \(o.title)")
+                    .font(.system(size: 13)).lineLimit(1)
+                Spacer()
+                Button("Open in Agents") {
+                    model.tab = .agents
+                    if let key = o.key { model.agents.focus(key) }
+                }
+                Button("Copy trace") { Pasteboard.copy(o.traceText ?? ThresholdNotifier.agentBody(o, now: Date())) }
+            }
+            .buttonStyle(.link)
+            Text("\(o.limit.ruleText(vm.aiRule)) · over for \(ShortDuration.text(Date().timeIntervalSince(o.since)))")
+                .font(.system(size: 12, design: .monospaced)).foregroundStyle(WB.muted)
+            if let chain = o.traceText ?? o.heaviestPath {
+                Text(chain)
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(WB.faint)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private func note(_ text: String) -> some View {

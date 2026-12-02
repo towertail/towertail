@@ -11,6 +11,8 @@ final class ServerStore {
     /// tests and previews construct stores without a NodeStore.
     private let nodeLookup: (@MainActor (UUID) -> Node?)?
     var notifier: ThresholdNotifier?
+    /// Reads the trace of each new AI session offender of a local or SSH host.
+    var traceRecorder: AgentTraceRecorder?
     /// Last-logged aggregate state. Used to emit a single log entry when
     /// the menu-bar icon crosses warn/critical/nominal boundaries, rather
     /// than spamming every render. Not @Observable-tracked.
@@ -97,6 +99,8 @@ final class ServerStore {
         if let notifier, let node = nodeLookup?(id), !node.isCloud {
             notifier.evaluate(vm: vm, node: node)
             notifier.evaluateLongProcs(vm: vm, node: node)
+            notifier.evaluateAgents(vm: vm, node: node)
+            traceRecorder?.sync(host: id, vm: vm)
         }
         logAggregateIfChanged()
     }

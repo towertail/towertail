@@ -235,9 +235,10 @@ final class FullViewModel {
         case .mem: (tab, rail) = (.overview, .mem)
         case .net: (tab, rail) = (.overview, .net)
         }
-        self.tab = tab
+        self.tab = context.focus == nil ? tab : .agents
         storedRail = rail
         storedRange = source == .cloud ? .h24 : .h1
+        if let key = context.focus?.key { agents.focus(key) }
     }
 
     /// The window of the charts: the zoom, or the range that ends now.

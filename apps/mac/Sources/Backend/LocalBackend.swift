@@ -61,6 +61,9 @@ final class LocalBackend: Backend {
         let notifier = ThresholdNotifier(settings: serverSettings, reachability: reachability)
         self.notifier = notifier
         servers.notifier = notifier
+        servers.traceRecorder = AgentTraceRecorder { [weak nodeStore] id in
+            makeAgentHostClient(for: nodeStore?.node(withId: id), cloud: nil)
+        }
 
         let expected = manifest?.expectedSamplerField ?? "(none)"
         Logger.shared.info(

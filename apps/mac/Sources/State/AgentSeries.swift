@@ -59,7 +59,7 @@ struct AgentSeries: Sendable {
         return out
     }
 
-    private static func title(of i: AgentIdleItem) -> String {
+    static func title(of i: AgentIdleItem) -> String {
         if let t = i.session?.title, !t.isEmpty { return t }
         return "\(i.kind) \(i.pid)"
     }

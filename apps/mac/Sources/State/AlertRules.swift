@@ -229,6 +229,119 @@ struct LongProcRule: Codable, Sendable, Equatable {
     }
 }
 
+/// One limit of the AI session rule. `pct` is a percent of one core for the
+/// session CPU limit, and a percent of the host for the other limits.
+struct AISessionLimit: Codable, Sendable, Equatable {
+    var enabled: Bool
+    var pct: Double
+    var sustainSeconds: Int
+    var critical: Bool
+
+    static let pctRange = 1.0...800.0
+    static let sustainRange = 60...86_400
+
+    init(enabled: Bool, pct: Double, sustainSeconds: Int, critical: Bool) {
+        self.enabled = enabled
+        self.pct = min(max(pct, Self.pctRange.lowerBound), Self.pctRange.upperBound)
+        self.sustainSeconds = min(max(sustainSeconds, Self.sustainRange.lowerBound), Self.sustainRange.upperBound)
+        self.critical = critical
+    }
+
+    enum CodingKeys: String, CodingKey { case enabled, pct, sustainSeconds, critical }
+
+    /// A key that is not there takes the value of `fallback`.
+    init(from decoder: Decoder, fallback d: AISessionLimit) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            enabled: (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? d.enabled,
+            pct: (try? c.decodeIfPresent(Double.self, forKey: .pct)) ?? d.pct,
+            sustainSeconds: (try? c.decodeIfPresent(Int.self, forKey: .sustainSeconds)) ?? d.sustainSeconds,
+            critical: (try? c.decodeIfPresent(Bool.self, forKey: .critical)) ?? d.critical
+        )
+    }
+
+    var logValue: String {
+        enabled ? "\(Int(pct))%/\(sustainSeconds)s/\(critical ? "critical" : "warn")" : "off"
+    }
+}
+
+/// Finds an AI session that uses too much of a host. One global rule for the
+/// local Mac and all SSH hosts. Stored globally as `aiSessions`.
+struct AISessionRule: Codable, Sendable, Equatable {
+    var enabled: Bool
+    /// Percent of one core, the `top` convention.
+    var sessionCPU: AISessionLimit
+    /// Percent of the CPU of the host.
+    var sessionHostShare: AISessionLimit
+    /// Percent of the memory of the host.
+    var sessionMemory: AISessionLimit
+    /// All AI sessions together, percent of the CPU of the host.
+    var allAI: AISessionLimit
+    /// Which levels notify. The level of each limit is in the limit.
+    var notify: AlertNotify
+
+    /// The same fraction as the long-process rule and the server.
+    static let tolerance = LongProcRule.tolerance
+
+    static let defaults = AISessionRule(
+        enabled: true,
+        sessionCPU: AISessionLimit(enabled: true, pct: 100, sustainSeconds: 300, critical: false),
+        sessionHostShare: AISessionLimit(enabled: true, pct: 50, sustainSeconds: 120, critical: true),
+        sessionMemory: AISessionLimit(enabled: true, pct: 25, sustainSeconds: 120, critical: false),
+        allAI: AISessionLimit(enabled: true, pct: 80, sustainSeconds: 300, critical: false),
+        notify: .all
+    )
+
+    init(
+        enabled: Bool, sessionCPU: AISessionLimit, sessionHostShare: AISessionLimit,
+        sessionMemory: AISessionLimit, allAI: AISessionLimit, notify: AlertNotify
+    ) {
+        self.enabled = enabled
+        self.sessionCPU = sessionCPU
+        self.sessionHostShare = sessionHostShare
+        self.sessionMemory = sessionMemory
+        self.allAI = allAI
+        self.notify = notify
+    }
+
+    enum CodingKeys: String, CodingKey { case enabled, sessionCPU, sessionHostShare, sessionMemory, allAI, notify }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Self.defaults
+        func limit(_ key: CodingKeys, _ fallback: AISessionLimit) -> AISessionLimit {
+            guard let sub = try? c.superDecoder(forKey: key),
+                  let l = try? AISessionLimit(from: sub, fallback: fallback) else { return fallback }
+            return l
+        }
+        self.init(
+            enabled: (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? d.enabled,
+            sessionCPU: limit(.sessionCPU, d.sessionCPU),
+            sessionHostShare: limit(.sessionHostShare, d.sessionHostShare),
+            sessionMemory: limit(.sessionMemory, d.sessionMemory),
+            allAI: limit(.allAI, d.allAI),
+            notify: (try? c.decodeIfPresent(AlertNotify.self, forKey: .notify)) ?? d.notify
+        )
+    }
+
+    var notifies: Bool { notify != .off }
+
+    func limit(_ kind: AISessionLimitKind) -> AISessionLimit {
+        switch kind {
+        case .sessionCPU: return sessionCPU
+        case .sessionHostShare: return sessionHostShare
+        case .sessionMemory: return sessionMemory
+        case .allAI: return allAI
+        }
+    }
+
+    var logValue: String {
+        guard enabled else { return "off" }
+        let limits = AISessionLimitKind.allCases.map { "\($0.rawValue)=\(limit($0).logValue)" }
+        return (limits + [notify.rawValue]).joined(separator: ",")
+    }
+}
+
 /// Signals that send no notification and do not tint the menu-bar icon.
 /// The card still shows the value. Stored globally under `thresholds.muted`
 /// and per node as `mutedSignals`.

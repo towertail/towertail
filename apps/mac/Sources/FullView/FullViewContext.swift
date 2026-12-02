@@ -14,7 +14,13 @@ enum Metric: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Opens the Agents tab, and selects the session when `key` is set.
+struct AgentFocus: Codable, Hashable, Sendable {
+    let key: AgentKey?
+}
+
 struct FullViewContext: Codable, Hashable, Sendable {
     var hostId: UUID
     var metric: Metric
+    var focus: AgentFocus? = nil
 }

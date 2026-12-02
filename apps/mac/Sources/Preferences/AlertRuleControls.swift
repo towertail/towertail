@@ -139,3 +139,51 @@ struct LongProcRuleControls: View {
         return LongProcRule(enabled: r.enabled, cpuPct: r.cpuPct, sustainSeconds: r.sustainSeconds, notify: r.notify, ignore: r.ignore)
     }
 }
+
+/// Detect toggle, the four limits and the notify level of the AI session
+/// rule. Each limit has a switch, a value, a time and a level.
+struct AISessionRuleControls: View {
+    @Binding var rule: AISessionRule
+
+    var body: some View {
+        Toggle("Detect", isOn: Binding(get: { rule.enabled }, set: { rule.enabled = $0 }))
+        Group {
+            row("Session CPU", \.sessionCPU, unit: "% of one core", maxPct: AISessionLimit.pctRange.upperBound)
+            row("Session CPU of host", \.sessionHostShare, unit: "% of host", maxPct: 100)
+            row("Session memory", \.sessionMemory, unit: "% of host", maxPct: 100)
+            row("All AI sessions", \.allAI, unit: "% of host CPU", maxPct: 100)
+            NotifyPicker(notify: Binding(get: { rule.notify }, set: { rule.notify = $0 }))
+        }
+        .disabled(!rule.enabled)
+    }
+
+    private func row(
+        _ title: String, _ path: WritableKeyPath<AISessionRule, AISessionLimit>, unit: String, maxPct: Double
+    ) -> some View {
+        let limit = rule[keyPath: path]
+        func set(_ change: (inout AISessionLimit) -> Void) {
+            var l = limit
+            change(&l)
+            rule[keyPath: path] = AISessionLimit(
+                enabled: l.enabled, pct: min(l.pct, maxPct), sustainSeconds: l.sustainSeconds, critical: l.critical
+            )
+        }
+        return HStack(spacing: 6) {
+            Toggle(title, isOn: Binding(get: { limit.enabled }, set: { v in set { $0.enabled = v } }))
+            Spacer()
+            TextField("Percent", value: Binding(get: { limit.pct }, set: { v in set { $0.pct = v } }), format: .number)
+                .labelsHidden().multilineTextAlignment(.trailing).frame(width: 52)
+            Text(unit).foregroundStyle(.secondary)
+            Text("for").foregroundStyle(.secondary)
+            TextField("Minutes", value: Binding(get: { limit.sustainSeconds / 60 }, set: { v in set { $0.sustainSeconds = v * 60 } }), format: .number)
+                .labelsHidden().multilineTextAlignment(.trailing).frame(width: 44)
+            Text("min").foregroundStyle(.secondary)
+            Picker("Level", selection: Binding(get: { limit.critical }, set: { v in set { $0.critical = v } })) {
+                Text("Warn").tag(false)
+                Text("Critical").tag(true)
+            }
+            .labelsHidden().fixedSize()
+        }
+        .disabled(!rule.enabled)
+    }
+}

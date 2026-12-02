@@ -130,6 +130,12 @@ final class ServerViewModel: Identifiable {
     /// Lowercased `rule.ignore ∪ node.ignoredProcs`.
     private(set) var ignoredProcs: Set<String> = []
 
+    /// AI sessions over a limit of the rule. Local and SSH hosts only: a cloud host gets `over` from the server.
+    private(set) var agentOffenders: [AgentOffender] = []
+    @ObservationIgnored private var agentTracker = AgentOffenderTracker()
+    @ObservationIgnored private var agentTraces: [String: AgentDetail] = [:]
+    private(set) var aiRule: AISessionRule = .defaults
+
     /// Latest host health, re-evaluated on every ingest.
     var health: HealthStatus = .empty
     /// Last health data of a Cloud host. A summary has it only when it
@@ -455,6 +461,34 @@ final class ServerViewModel: Identifiable {
     private func applyAgents(_ list: AgentList, at t: Date) {
         agents.append(AgentSeries.Snapshot(t: t, list: list))
         agentsAvailable = true
+        guard liveSource != .cloud else { return }
+        let found = agentTracker.observe(list, at: t, cores: cpuCores, memTotal: memTotalBytes, rule: aiRule)
+        publishOffenders(found)
+    }
+
+    private func publishOffenders(_ found: [AgentOffender]) {
+        agentTraces = agentTraces.filter { t in found.contains { $0.id == t.key } }
+        agentOffenders = found.map { o in
+            var o = o
+            o.trace = agentTraces[o.id]
+            return o
+        }
+    }
+
+    /// Keeps the trace of an offender until the alert closes.
+    func setTrace(_ detail: AgentDetail, for id: String) {
+        guard let i = agentOffenders.firstIndex(where: { $0.id == id }) else { return }
+        agentTraces[id] = detail
+        agentOffenders[i].trace = detail
+    }
+
+    /// Pushes the global rule for AI sessions. Turning it off clears the offenders at once.
+    func applyAISessionRule(_ rule: AISessionRule) {
+        guard rule != aiRule else { return }
+        aiRule = rule
+        guard !rule.enabled else { return }
+        agentTracker.reset()
+        publishOffenders([])
     }
 
     private func rebuildHealth(now: Date) {

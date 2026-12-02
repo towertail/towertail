@@ -87,6 +87,21 @@ struct AlertsPane: View {
             }
 
             Section {
+                AISessionRuleControls(rule: binding(\.aiSessions))
+            } header: {
+                sectionHeader("AI sessions", detail: "One AI session, or all of them, that uses a lot of the host for a long time.")
+            } footer: {
+                HStack {
+                    Button("Reset") {
+                        settings.aiSessions = .defaults
+                        settings.persist()
+                    }
+                    Spacer()
+                }
+                .padding(.top, 6)
+            }
+
+            Section {
                 AlertToleranceControl(tolerance: Binding(get: { settings.alertRules.tolerance }, set: {
                     settings.alertRules.tolerance = $0
                     settings.persist()
@@ -131,6 +146,7 @@ struct AlertsPane: View {
                         let ignore = settings.longProc.ignore
                         settings.longProc = .defaults
                         settings.longProc.ignore = ignore
+                        settings.aiSessions = .defaults
                         settings.persist()
                     }
                     Spacer()

@@ -21,6 +21,21 @@ final class FullViewModelTests: XCTestCase {
         }
     }
 
+    func testFocusOpensAgentsTab() {
+        let key = AgentKey(pid: 62092, start: Date(timeIntervalSince1970: 1_799_000_000))
+        let focused = FullViewModel(
+            context: FullViewContext(hostId: UUID(), metric: .cpu, focus: AgentFocus(key: key)), source: .poll
+        )
+        XCTAssertEqual(focused.tab, .agents)
+        XCTAssertEqual(focused.agents.pendingFocus, key)
+        let tabOnly = FullViewModel(
+            context: FullViewContext(hostId: UUID(), metric: .cpu, focus: AgentFocus(key: nil)), source: .poll
+        )
+        XCTAssertEqual(tabOnly.tab, .agents)
+        XCTAssertNil(tabOnly.agents.pendingFocus)
+        XCTAssertEqual(model().tab, .overview)
+    }
+
     func testDetailTabMapping() {
         let cases: [(HostTab, ProcessesView, DiskSubTab, DetailTab?)] = [
             (.overview, .offenders, .capacity, .processes),

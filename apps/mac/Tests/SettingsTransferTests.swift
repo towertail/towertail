@@ -68,6 +68,41 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertEqual(merged.longProc.cpuPct, 120)
     }
 
+    func testAISessionRuleRoundTrip() throws {
+        let export = makeExport(nodes: []) { p in
+            p.aiSessions.sessionCPU.pct = 250
+            p.aiSessions.allAI.critical = true
+            p.aiSessions.notify = .critical
+        }
+        let back = try SettingsTransfer.decode(SettingsTransfer.encode(export))
+        XCTAssertEqual(back.aiSessions, export.aiSessions)
+        XCTAssertEqual(back.aiSessions?.sessionCPU.pct, 250)
+        let (merged, _) = SettingsTransfer.apply(back, to: base(), selection: .allDefaults)
+        XCTAssertEqual(merged.aiSessions.sessionCPU.pct, 250)
+        XCTAssertEqual(merged.aiSessions.notify, .critical)
+
+        // An export from before the rule keeps the current rule.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: SettingsTransfer.encode(export)) as? [String: Any])
+        json["aiSessions"] = nil
+        let old = try SettingsTransfer.decode(JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.aiSessions)
+        var current = base()
+        current.aiSessions.sessionCPU.pct = 300
+        let (kept, _) = SettingsTransfer.apply(old, to: current, selection: .allDefaults)
+        XCTAssertEqual(kept.aiSessions.sessionCPU.pct, 300)
+    }
+
+    func testPersistedSettingsRoundTripAiSessions() throws {
+        var p = PersistedSettings.defaults
+        p.aiSessions.sessionMemory.pct = 40
+        let back = try JSONDecoder().decode(PersistedSettings.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(back.aiSessions.sessionMemory.pct, 40)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any])
+        json["aiSessions"] = nil
+        let old = try JSONDecoder().decode(PersistedSettings.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.aiSessions, .defaults)
+    }
+
     func testImportWithoutFieldKeepsCurrent() throws {
         let cases: [(name: String, current: (inout PersistedSettings) -> Void, remove: [String],
                      check: (SettingsExport, PersistedSettings, String) -> Void)] = [

@@ -341,6 +341,7 @@ final class RealCollector: Sendable {
             // never-tried install.
             vm.everConnected = node.lastSuccessfulConnect != nil || node.kind == .local
             vm.applyLongProc(node: node, global: settings.longProc)
+            vm.applyAISessionRule(settings.aiSessions)
             vm.applyMuted(.effective(global: settings.mutedSignals, node: node.mutedSignals))
             store.register(vm)
         }
@@ -362,6 +363,7 @@ final class RealCollector: Sendable {
             vm.memPressureOverridden = override?.memPressure != nil
             vm.applyMuted(.effective(global: settings.mutedSignals, node: byID[vm.id]?.mutedSignals ?? .empty))
             if let node = byID[vm.id] { vm.applyLongProc(node: node, global: settings.longProc) }
+            vm.applyAISessionRule(settings.aiSessions)
             // Refresh the warm flag from the persisted node — handles the
             // case where the node was added in this session and just got
             // its first stamp (the pacer also flips the in-memory flag,

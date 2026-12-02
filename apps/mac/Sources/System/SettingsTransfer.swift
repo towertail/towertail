@@ -20,6 +20,7 @@ struct SettingsExport: Codable, Equatable {
     var globalThresholds: PersistedThresholds
     /// Imported with `globalThresholds`. Nil in files from older builds.
     var longProc: LongProcRule?
+    var aiSessions: AISessionRule?
     var notifications: NotificationsSection
     var nodes: [Node]
     /// Foreign `platform.<os>` blocks carried verbatim from the source file.
@@ -73,6 +74,7 @@ struct SettingsExport: Codable, Equatable {
             ),
             globalThresholds: p.thresholds,
             longProc: p.longProc,
+            aiSessions: p.aiSessions,
             notifications: NotificationsSection(
                 notificationsEnabled: p.notificationsEnabled,
                 notifyWarn: p.notifyWarn,
@@ -229,6 +231,7 @@ enum SettingsTransfer {
                 out.thresholds.legacySustain = nil
             }
             if let rule = imported.longProc { out.longProc = rule }
+            if let rule = imported.aiSessions { out.aiSessions = rule }
             report.globalThresholdsApplied = true
         }
 

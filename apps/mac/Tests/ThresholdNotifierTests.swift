@@ -86,6 +86,46 @@ final class ThresholdNotifierTests: XCTestCase {
         XCTAssertTrue(body.contains("Top: node ×2 · sling (.wt/SLING-40) · vitest run 190%, node · api · x.js 50%"), body)
     }
 
+    private func offender(_ limit: AISessionLimitKind = .sessionCPU, trace: AgentDetail? = nil) -> AgentOffender {
+        AgentOffender(
+            key: AgentKey(pid: 62092, start: Date(timeIntervalSince1970: 1_799_000_000)), limit: limit, critical: false,
+            since: Date(timeIntervalSince1970: 1_800_000_000), value: 480, title: "Big-time-data Slack thread",
+            agent: "Claude Code", driver: "orca", cpuPct: 480, rss: 3 * 1_073_741_824,
+            top: AgentTop(pid: 69924, name: "swiftpm-testing-helper", cpuPct: 481), trace: trace
+        )
+    }
+
+    func testAgentBodyUsesTitleDriverAndTop() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_360)
+        XCTAssertEqual(
+            ThresholdNotifier.agentBody(offender(), now: now),
+            "\"Big-time-data Slack thread\" (Claude Code in Orca) uses 4.8 cores for 6m. swiftpm-testing-helper 481%."
+        )
+        XCTAssertEqual(
+            ThresholdNotifier.agentBody(offender(trace: try AgentFixtures.detail()), now: now),
+            "\"Big-time-data Slack thread\" (Claude Code in Orca) uses 4.8 cores for 6m. swift-test › swiftpm-testing-helper 481%."
+        )
+        XCTAssertTrue(ThresholdNotifier.agentBody(offender(.sessionMemory), now: now).contains("uses 3.00 GB of memory for 6m"))
+    }
+
+    func testAgentTapOpensAgentsTab() throws {
+        let host = UUID()
+        let info: [AnyHashable: Any] = [
+            "hostId": host.uuidString, "metric": "cpu", "tab": "agents",
+            "agentPid": "62092", "agentStart": "1799000000.0",
+        ]
+        let ctx = try XCTUnwrap(NotificationTapRouter.context(from: info))
+        XCTAssertEqual(ctx.hostId, host)
+        XCTAssertEqual(ctx.focus?.key, AgentKey(pid: 62092, start: Date(timeIntervalSince1970: 1_799_000_000)))
+        let plain = try XCTUnwrap(NotificationTapRouter.context(from: ["hostId": host.uuidString, "metric": "mem"]))
+        XCTAssertNil(plain.focus)
+        XCTAssertEqual(plain.metric, .mem)
+        let all = try XCTUnwrap(NotificationTapRouter.context(from: ["hostId": host.uuidString, "metric": "cpu", "tab": "agents"]))
+        XCTAssertNotNil(all.focus, "no session still opens the tab")
+        XCTAssertNil(all.focus?.key)
+        XCTAssertNil(NotificationTapRouter.context(from: ["metric": "cpu"]))
+    }
+
     func testCloudAlertActions() throws {
         let category = ThresholdNotifier.cloudCategory()
         XCTAssertEqual(category.identifier, "towertail.cloudAlert")
