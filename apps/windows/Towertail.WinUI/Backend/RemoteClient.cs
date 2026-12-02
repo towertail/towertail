@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 using Towertail.WinUI.SystemServices;
 
@@ -226,6 +227,53 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
         Guid nodeId, string key, DateTime from, DateTime to, TimeSpan step, CancellationToken ct = default)
         => GetRequiredAsync<RemoteProcessDetail>(
             $"/v1/nodes/{nodeId}/processes/{Uri.EscapeDataString(key)}?{Range(from, to)}&step={StepText(step)}", ct);
+
+    /// <summary>Asks the sampler of the node for the detail of one session. The server gives a job (202).</summary>
+    public async Task<AgentDetailJob> RequestAgentDetailAsync(Guid nodeId, int pid, DateTime start, CancellationToken ct = default)
+        => DecodeJob(await AgentCallAsync(HttpMethod.Post, $"/v1/nodes/{nodeId}/agents/detail?{AgentQuery(pid, start)}", ct).ConfigureAwait(false));
+
+    public async Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default)
+        => DecodeJob(await AgentCallAsync(HttpMethod.Get, $"/v1/agents/details/{jobId}", ct).ConfigureAwait(false));
+
+    /// <summary>Asks the sampler to stop a process. With <paramref name="tree"/>, it stops the children too. The server gives no result (202).</summary>
+    public async Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default)
+    {
+        var q = AgentQuery(pid, start) + (tree ? $"&tree=1&grace_s={graceS}" : "");
+        await AgentCallAsync(HttpMethod.Post, $"/v1/nodes/{nodeId}/kill-process?{q}", ct).ConfigureAwait(false);
+    }
+
+    private static string AgentQuery(int pid, DateTime start)
+        => $"pid={pid}&start_ts={Uri.EscapeDataString(SamplerAgentClient.FormatStart(start))}";
+
+    private static AgentDetailJob DecodeJob(string text)
+    {
+        try { return JsonSerializer.Deserialize<AgentDetailJob>(text, SampleCodec.Options) ?? throw new JsonException("empty body"); }
+        catch (JsonException ex) { throw new RemoteException(200, text, "The cloud sent an answer that the app cannot read: " + ex.Message); }
+    }
+
+    /// <summary>A 403 gives <see cref="AgentClientError.NotAllowed"/> with the server text. A 409 <c>sampler_too_old</c> gives <see cref="AgentClientError.SamplerTooOld"/>.</summary>
+    private async Task<string> AgentCallAsync(HttpMethod method, string path, CancellationToken ct)
+    {
+        using var req = Build(method, path);
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var status = (int)resp.StatusCode;
+        if (resp.IsSuccessStatusCode) return text;
+        var (code, message) = ErrorEnvelope(text);
+        if (status == 403) throw new AgentClientException(AgentClientError.NotAllowed, message ?? "Your role does not allow this.");
+        if (status == 409 && code == "sampler_too_old") throw AgentClientException.TooOld();
+        throw new RemoteException(status, text);
+    }
+
+    private static (string? Code, string? Message) ErrorEnvelope(string body)
+    {
+        try
+        {
+            var e = JsonNode.Parse(body)?["error"];
+            return (e?["code"]?.GetValue<string>(), e?["message"]?.GetValue<string>() is { Length: > 0 } m ? m : null);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return (null, null); }
+    }
 
     internal static string SortName(ProcSort by) => by switch { ProcSort.Rss => "mem", ProcSort.Io => "io", _ => "cpu" };
 

@@ -102,10 +102,11 @@ public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, 
 
 public static class AgentHostClientFactory
 {
-    /// <summary>Null when the app cannot stop or inspect on the host. Cloud hosts get their client in W7.</summary>
-    public static IAgentHostClient? Create(Node? node, IHistorySource? cloud, Func<Node, ISamplerSession>? open = null)
+    /// <summary>Null when the app cannot stop or inspect on the host.</summary>
+    public static IAgentHostClient? Create(Node? node, CloudHistoryCache? cloud, Func<Node, ISamplerSession>? open = null)
     {
-        if (node is null || node.Kind == NodeKind.Cloud) return null;
+        if (node is null) return null;
+        if (node.IsCloud) return cloud is null ? null : new CloudAgentClient(node.Id, cloud);
         return SamplerCommandRunnerFactory.Create(node, open) is { } runner ? new SamplerAgentClient(node, runner) : null;
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Backend;
 
@@ -64,6 +65,18 @@ public sealed record RemoteProcessSnapshot
     /// <summary>The size of the response body. The client sets it after the decode.</summary>
     [JsonIgnore] public int Bytes { get; init; }
 }
+
+/// <summary>A request for the detail of one AI session. The sampler fills it.</summary>
+public sealed record AgentDetailJob(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("node_id")] Guid NodeId,
+    [property: JsonPropertyName("pid")] int Pid,
+    [property: JsonPropertyName("start_ts")] DateTime StartTs,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("error")] string? Error,
+    [property: JsonPropertyName("created_at")] DateTime CreatedAt,
+    [property: JsonPropertyName("done_at")] DateTime? DoneAt,
+    [property: JsonPropertyName("detail")] AgentDetail? Detail);
 
 /// <summary><c>SnapshotProcess</c>. <c>pid</c> is raw only. <c>cpu_pct_max</c> is rollup only.</summary>
 public sealed record RemoteSnapshotProcess

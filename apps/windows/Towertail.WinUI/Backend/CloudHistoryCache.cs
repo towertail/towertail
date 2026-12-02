@@ -10,6 +10,9 @@ public interface IHistorySource
     Task<RemoteProcessSnapshot> ProcessesAtAsync(Guid nodeId, DateTime ts, ProcSort by, int limit, CancellationToken ct = default);
     Task<RemoteOffenders> OffendersAsync(Guid nodeId, DateTime from, DateTime to, ProcSort by, int limit, int series, CancellationToken ct = default);
     Task<RemoteProcessDetail> ProcessAsync(Guid nodeId, string key, DateTime from, DateTime to, TimeSpan step, CancellationToken ct = default);
+    Task<AgentDetailJob> RequestAgentDetailAsync(Guid nodeId, int pid, DateTime start, CancellationToken ct = default);
+    Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default);
+    Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -32,10 +35,16 @@ public sealed class CloudHistoryCache
 
     private sealed record SnapshotEntry(RemoteProcessSnapshot Value, DateTime At, bool Closed);
 
-    public CloudHistoryCache(IHistorySource source, TimeProvider? time = null)
+    /// <summary>The server fails a job after 45 s, so 50 polls of 1 s are enough.</summary>
+    public const int DetailPolls = 50;
+
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+
+    public CloudHistoryCache(IHistorySource source, TimeProvider? time = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
         _source = source;
         _time = time ?? TimeProvider.System;
+        _delay = delay ?? Task.Delay;
     }
 
     private DateTime Now => _time.GetUtcNow().UtcDateTime;
@@ -61,6 +70,29 @@ public sealed class CloudHistoryCache
         Guid id, string key, DateTime from, DateTime to, TimeSpan step, CancellationToken ct = default)
         => CachedAsync($"process|{id}|{key}|{Floor(from, step)}|{Floor(to, step)}|{(long)step.TotalSeconds}",
             () => _source.ProcessAsync(id, key, from, to, step), ct);
+
+    /// <summary>Asks for the detail of a session, then polls the job each second. No cache: each call is a new job.</summary>
+    public async Task<AgentDetail> AgentDetailAsync(Guid id, AgentKey key, CancellationToken ct = default)
+    {
+        var job = await _source.RequestAgentDetailAsync(id, key.Pid, key.Start, ct).ConfigureAwait(false);
+        for (var polls = 0; ; polls++)
+        {
+            switch (job.State)
+            {
+                case "done":
+                    return job.Detail ?? throw new AgentClientException(AgentClientError.Failed, "The sampler gave no detail.");
+                case "failed":
+                    throw new AgentClientException(AgentClientError.Failed, job.Error ?? "The sampler could not read the session.");
+            }
+            if (polls == DetailPolls) break;
+            await _delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            job = await _source.AgentDetailJobAsync(job.Id, ct).ConfigureAwait(false);
+        }
+        throw AgentClientException.Unavailable();
+    }
+
+    public Task StopTreeAsync(Guid id, TreeStopTarget target, CancellationToken ct = default)
+        => _source.KillProcessAsync(id, target.Pid, target.Start, true, (int)target.Grace.TotalSeconds, ct);
 
     /// <summary>The stored snapshot, or null. It sends no request.</summary>
     public RemoteProcessSnapshot? TryGetProcessesAt(Guid id, ProcBucket bucket, ProcSort by)

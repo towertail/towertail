@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Towertail.Tests.Helpers;
+using Towertail.WinUI.Backend;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 using Xunit;
@@ -131,6 +132,7 @@ public sealed class SamplerAgentClientTests
     {
         AgentHostClientFactory.Create(null, null).Should().BeNull();
         AgentHostClientFactory.Create(new Node { Kind = NodeKind.Cloud }, null).Should().BeNull();
+        AgentHostClientFactory.Create(new Node { Kind = NodeKind.Cloud }, new CloudHistoryCache(new FakeHistorySource())).Should().BeOfType<CloudAgentClient>();
         AgentHostClientFactory.Create(Ssh, null).Should().NotBeNull();
         AgentHostClientFactory.Create(Node.LocalWindows("pc"), null).Should().NotBeNull();
     }

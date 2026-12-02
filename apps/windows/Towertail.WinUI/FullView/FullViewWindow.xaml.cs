@@ -85,7 +85,7 @@ public sealed partial class FullViewWindow : Window
         _series = _cache is null ? null : new WorkbenchSeries(_cache);
         _snapshots = _cache is null ? null : new ProcessSnapshotLoader(vm.Node.Id, _cache, hostLabel: vm.Node.DisplayName);
         _data = new WorkbenchData(vm, env.History, _cursor, _series);
-        _agents.Attach(AgentHostClientFactory.Create(vm.Node, null,
+        _agents.Attach(AgentHostClientFactory.Create(vm.Node, _cache,
             n => new SshSamplerSession(n, env.HostKeyPrompt, env.OnHostKeyTrust)));
         if (_series is not null) _series.Changed += () => DispatcherQueue.TryEnqueue(UpdateHistoryNote);
         Title = $"Towertail — {vm.Node.DisplayName}";

@@ -76,4 +76,26 @@ public sealed class FakeHistorySource : IHistorySource
         await WaitAsync(ct);
         return Detail ?? new RemoteProcessDetail { NodeId = nodeId, Key = key, From = from, To = to };
     }
+
+    public List<(int Pid, DateTime Start)> DetailRequests { get; } = new();
+    public List<(int Pid, DateTime Start, bool Tree, int GraceS)> KillRequests { get; } = new();
+    public Func<AgentDetailJob> RequestJob { get; set; } = () => throw new InvalidOperationException("no job set");
+    public Func<int, AgentDetailJob> PollJob { get; set; } = _ => throw new InvalidOperationException("no job set");
+    public int PollCalls { get; private set; }
+    public Exception? KillFail { get; set; }
+
+    public Task<AgentDetailJob> RequestAgentDetailAsync(Guid nodeId, int pid, DateTime start, CancellationToken ct = default)
+    {
+        DetailRequests.Add((pid, start));
+        return Task.FromResult(RequestJob());
+    }
+
+    public Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default)
+        => Task.FromResult(PollJob(++PollCalls));
+
+    public Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default)
+    {
+        KillRequests.Add((pid, start, tree, graceS));
+        return KillFail is { } f ? Task.FromException(f) : Task.CompletedTask;
+    }
 }
