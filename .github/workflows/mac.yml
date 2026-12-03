@@ -40,23 +40,12 @@ jobs:
               - 'samplers.lock'
               - '.github/workflows/mac.yml'
 
-  unit:
-    name: mac / unit
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - run: bash scripts/tests.sh --swift-unit
-
-  # Hosted macOS runners have no Docker. The Go server runs on the host
-  # with ClickHouse disabled. server.yml covers ClickHouse.
-  integration:
-    name: mac / integration
+  # One job compiles the app one time for both suites. Hosted macOS runners
+  # have no Docker, so the Go server runs on the host with ClickHouse
+  # disabled. server.yml covers ClickHouse. A push to main saves DerivedData;
+  # later runs restore it and skip most of the build.
+  test:
+    name: mac / test
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: macos-15
@@ -70,4 +59,22 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Install XcodeGen
         run: brew install xcodegen
-      - run: bash scripts/tests.sh --server-local --swift-integration
+      - name: Hash the Xcode version
+        id: xcode
+        run: echo "hash=$(xcodebuild -version | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Restore DerivedData
+        id: dd
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/mac/DerivedData
+          key: mac-dd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.hash }}-${{ hashFiles('apps/mac/project.yml', 'apps/mac/Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            mac-dd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.hash }}-${{ hashFiles('apps/mac/project.yml', 'apps/mac/Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            mac-dd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.hash }}-
+      - run: bash scripts/tests.sh --server-local --swift-unit --swift-integration
+      - name: Save DerivedData
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dd.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/mac/DerivedData
+          key: mac-dd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.hash }}-${{ hashFiles('apps/mac/project.yml', 'apps/mac/Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
