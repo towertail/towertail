@@ -26,9 +26,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Wait for the tests of mac.yml on this commit. A new push to main cancels
+  # mac / test of the older commit. Then the older release does not run.
+  gate:
+    name: release / gate
+    if: github.repository == 'towertail/towertail' && github.actor == 'flarco'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      checks: read
+    steps:
+      - name: Wait for mac / test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          while true; do
+            read -r status conclusion < <(gh api -X GET "repos/$REPO/commits/$SHA/check-runs" \
+              -f check_name='mac / test' -f filter=latest \
+              --jq '.check_runs[0] | "\(.status // "none") \(.conclusion // "none")"')
+            echo "mac / test: $status $conclusion"
+            if [ "$status" = completed ]; then
+              case "$conclusion" in
+                success|skipped) exit 0 ;;
+                *) echo "::error::mac / test ended with $conclusion on $SHA."; exit 1 ;;
+              esac
+            fi
+            if [ "$status" = none ] && [ "$SECONDS" -gt 600 ]; then
+              echo "::error::No mac / test run exists for $SHA after 10 minutes."
+              exit 1
+            fi
+            sleep 20
+          done
+
   release:
     # Only the owner can release. Runs for other actors and in forks skip this job.
     if: github.repository == 'towertail/towertail' && github.actor == 'flarco'
+    needs: gate
     runs-on: macos-15
     # The signing secrets live in this environment. It accepts the main branch only.
     environment: release
@@ -58,9 +93,6 @@ jobs:
           fi
           echo "Version: $next"
           echo "version=$next" >> "$GITHUB_OUTPUT"
-
-      - name: Unit tests
-        run: bash scripts/tests.sh --swift-unit
 
       - name: Import certificate
         env:
