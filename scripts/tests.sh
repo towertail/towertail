@@ -19,6 +19,8 @@
 #   --swift-unit          xcodebuild unit tests (fast, no Docker)
 #   --swift-integration   e2e tests against docker-compose.test.yaml
 #                         (requires --docker-up or --server-local, or pair with --all)
+#                         With both swift flags, the script compiles one time
+#                         into apps/mac/DerivedData.
 #   --server-local        build and start the Go server on the host with
 #                         ClickHouse disabled (no Docker); stop it on exit
 #   --go-unit             go test ./... on server (no build tags)
@@ -178,8 +180,13 @@ PROJECT="$REPO_ROOT/apps/mac/Towertail.xcodeproj"
 SCHEME="Towertail"
 DESTINATION="platform=macOS"
 
+DERIVED_DATA="$REPO_ROOT/apps/mac/DerivedData"
+SWIFT_BUILT=0
+
+# The tracked Package.resolved keeps the xcodeproj folder in a checkout, so
+# test the project file.
 regenerate_xcode_if_needed() {
-  if [[ ! -d "$PROJECT" ]] || [[ "$REPO_ROOT/apps/mac/project.yml" -nt "$PROJECT" ]]; then
+  if [[ ! -f "$PROJECT/project.pbxproj" ]] || [[ "$REPO_ROOT/apps/mac/project.yml" -nt "$PROJECT/project.pbxproj" ]]; then
     section "regenerating Xcode project"
     (cd "$REPO_ROOT/apps/mac" && xcodegen generate)
   fi
@@ -202,23 +209,45 @@ quit_running_towertail() {
   fi
 }
 
+# xcpretty hides some xcodebuild errors, so a failure prints them from
+# the raw log.
+xcodebuild_tests() {
+  local log rc=0
+  log="$(mktemp)"
+  xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
+    -derivedDataPath "$DERIVED_DATA" "$@" 2>&1 | tee "$log" | xcpretty_or_grep || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    fail "xcodebuild $1 (exit $rc)"
+    grep -E -A8 "error:" "$log" | tail -40 >&2 || tail -30 "$log" >&2
+  fi
+  rm -f "$log"
+  return "$rc"
+}
+
+# Compile one time for all swift suites.
+swift_build_for_testing() {
+  [[ $SWIFT_BUILT -eq 0 ]] || return 0
+  section "swift build for testing"
+  regenerate_xcode_if_needed
+  # The app bundle pre-build copies dist/samplers/. The push-mode smoke
+  # test runs the sampler binary.
+  "$REPO_ROOT/scripts/fetch-samplers.sh"
+  xcodebuild_tests build-for-testing COMPILER_INDEX_STORE_ENABLE=NO
+  SWIFT_BUILT=1
+}
+
 swift_unit() {
   section "swift unit tests"
+  swift_build_for_testing
   quit_running_towertail
-  regenerate_xcode_if_needed
-  # The app bundle pre-build copies dist/samplers/.
-  "$REPO_ROOT/scripts/fetch-samplers.sh"
-  xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
-    test 2>&1 | xcpretty_or_grep
+  xcodebuild_tests test-without-building
   pass "swift unit tests"
 }
 
 swift_integration() {
   section "swift integration tests (real server + clickhouse)"
+  swift_build_for_testing
   quit_running_towertail
-  regenerate_xcode_if_needed
-  # The push-mode smoke test runs the sampler binary.
-  "$REPO_ROOT/scripts/fetch-samplers.sh"
 
   # xcodebuild doesn't reliably forward shell env vars to macOS test
   # hosts, so we drop config into a file the tests read on load.
@@ -230,9 +259,8 @@ TOWERTAIL_ADMIN_TOKEN=tt-test-admin-token-0000000000000000
 EOF
   trap 'rm -f "$flag_file"' RETURN
 
-  xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
-    -only-testing:TowertailTests/RemoteBackendIntegrationTests \
-    test 2>&1 | xcpretty_or_grep
+  xcodebuild_tests test-without-building \
+    -only-testing:TowertailTests/RemoteBackendIntegrationTests
   pass "swift integration tests"
 }
 

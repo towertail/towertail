@@ -1,23 +1,27 @@
 //go:build integration
 
-// Real ClickHouse-backed tests for the Client/batcher. Spun up via
-// testcontainers-go so the tests are hermetic — one container per test
-// process. Build tag `integration` keeps them out of the default `go
-// test ./...` run; run with:
+// Real ClickHouse-backed tests for the Client/batcher. The package test
+// binary starts one ClickHouse container (testcontainers-go, lazy, see
+// TestMain). Each test uses its own database and runs in parallel.
+// The build tag `integration` keeps them out of the default `go test
+// ./...` run. Run with:
 //
 //	go test -tags=integration ./internal/clickhouse/...
 //
-// Requires a working Docker daemon. ~5s overhead per test process for
-// container boot.
+// Requires a working Docker daemon. A test that changes server-wide state
+// must not share this container.
 package clickhouse
 
 import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	ch "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/google/uuid"
 	tc "github.com/testcontainers/testcontainers-go"
 	tcch "github.com/testcontainers/testcontainers-go/modules/clickhouse"
@@ -27,23 +31,34 @@ import (
 
 const testImage = "clickhouse/clickhouse-server:26.8.26.12-alpine"
 
-// startClickHouse boots a throwaway ClickHouse container and returns a
-// connected, migrated Client plus a cleanup func.
-func startClickHouse(t *testing.T) (*Client, func()) {
-	t.Helper()
-	addr, stop := startContainer(t)
-	client := startClient(t, addr, "towertail")
-	return client, func() {
-		stopClient(client)
-		stop()
-	}
+// chServer is the one ClickHouse container of the test binary.
+type chServer struct {
+	once sync.Once
+	addr string
+	stop func()
+	err  error
 }
 
-// startContainer boots a ClickHouse container and returns its native
-// address and a stop func.
-func startContainer(t *testing.T) (string, func()) {
+var sharedCH chServer
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedCH.Close()
+	os.Exit(code)
+}
+
+// Addr gives the native address. The first call starts the container.
+func (s *chServer) Addr(t *testing.T) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	s.once.Do(s.start)
+	if s.err != nil {
+		t.Fatalf("start clickhouse: %v", s.err)
+	}
+	return s.addr
+}
+
+func (s *chServer) start() {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	container, err := tcch.Run(ctx,
@@ -52,18 +67,64 @@ func startContainer(t *testing.T) (string, func()) {
 		tcch.WithPassword("test"),
 	)
 	if err != nil {
-		t.Fatalf("start clickhouse: %v", err)
+		s.err = err
+		return
+	}
+	s.stop = func() {
+		_ = tc.TerminateContainer(container, tc.StopTimeout(5*time.Second))
 	}
 	host, err := container.Host(ctx)
 	if err != nil {
-		t.Fatalf("host: %v", err)
+		s.err = err
+		return
 	}
 	port, err := container.MappedPort(ctx, "9000/tcp")
 	if err != nil {
-		t.Fatalf("port: %v", err)
+		s.err = err
+		return
 	}
-	return host + ":" + port.Port(), func() {
-		_ = tc.TerminateContainer(container, tc.StopTimeout(5*time.Second))
+	s.addr = host + ":" + port.Port()
+}
+
+// Close stops the container if it started.
+func (s *chServer) Close() {
+	if s.stop != nil {
+		s.stop()
+	}
+}
+
+// testDB gives a unique database name that dbName accepts.
+func testDB(prefix string) string {
+	return prefix + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+}
+
+// dropDB drops database db on its own connection, so it works after the
+// client stops. The drop also stops the refreshable views of db.
+func dropDB(addr, db string) {
+	conn, err := ch.Open(&ch.Options{
+		Addr: []string{addr},
+		Auth: ch.Auth{Username: "towertail", Password: "test"},
+	})
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+db+" SYNC")
+}
+
+// startClickHouse gives a connected, migrated Client on a new database of
+// the shared container. The cleanup func stops the Client and drops the
+// database.
+func startClickHouse(t *testing.T) (*Client, func()) {
+	t.Helper()
+	addr := sharedCH.Addr(t)
+	db := testDB("t")
+	client := startClient(t, addr, db)
+	return client, func() {
+		stopClient(client)
+		dropDB(addr, db)
 	}
 }
 
@@ -121,6 +182,7 @@ func versions(t *testing.T, c *Client, table string) []int64 {
 }
 
 func TestMigrationsNewDatabase(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	got := versions(t, client, coreVersionTable)
@@ -132,10 +194,12 @@ func TestMigrationsNewDatabase(t *testing.T) {
 // A database from before goose has the tables and no version table. Start
 // marks the baseline and does not run it again.
 func TestMigrationsMarkBaseline(t *testing.T) {
-	addr, stop := startContainer(t)
-	defer stop()
+	t.Parallel()
+	addr := sharedCH.Addr(t)
+	db := testDB("old")
+	t.Cleanup(func() { dropDB(addr, db) })
 
-	raw := startClient(t, addr, "old")
+	raw := startClient(t, addr, db)
 	ctx := context.Background()
 	org, node := uuid.New(), uuid.New()
 	ts := time.Now().UTC().Add(-3 * time.Hour)
@@ -154,7 +218,7 @@ func TestMigrationsMarkBaseline(t *testing.T) {
 	}
 	stopClient(raw)
 
-	client := startClient(t, addr, "old")
+	client := startClient(t, addr, db)
 	defer stopClient(client)
 	got := versions(t, client, coreVersionTable)
 	if len(got) < 3 || got[0] != 0 || got[1] != 1 || got[2] != 2 {
@@ -169,15 +233,17 @@ func TestMigrationsMarkBaseline(t *testing.T) {
 
 // Another database name works side by side with the default database.
 func TestMigrationsOtherDatabase(t *testing.T) {
-	addr, stop := startContainer(t)
-	defer stop()
+	t.Parallel()
+	addr := sharedCH.Addr(t)
+	db := testDB("tt_other")
+	t.Cleanup(func() { dropDB(addr, db) })
 
-	client := startClient(t, addr, "tt_other")
+	client := startClient(t, addr, db)
 	defer stopClient(client)
 
 	var n uint8
 	ctx := context.Background()
-	if err := client.conn.QueryRow(ctx, "EXISTS TABLE tt_other.samples_raw").Scan(&n); err != nil || n != 1 {
+	if err := client.conn.QueryRow(ctx, "EXISTS TABLE "+client.table("samples_raw")).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("samples_raw exists = %d, err %v", n, err)
 	}
 	if err := client.conn.QueryRow(ctx, "EXISTS DATABASE towertail").Scan(&n); err != nil || n != 0 {
@@ -191,7 +257,7 @@ func TestMigrationsOtherDatabase(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	waitCount(t, client, "SELECT count() FROM tt_other.samples_raw WHERE node_id = ?", nodeID, 1)
+	waitCount(t, client, "SELECT count() FROM "+client.table("samples_raw")+" WHERE node_id = ?", nodeID, 1)
 }
 
 func waitCount(t *testing.T, c *Client, q string, arg any, want uint64) {
@@ -210,11 +276,12 @@ func waitCount(t *testing.T, c *Client, q string, arg any, want uint64) {
 }
 
 func TestMigrationsCreateExpectedTables(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 
 	ctx := context.Background()
-	rows, err := client.conn.Query(ctx, "SHOW TABLES FROM towertail")
+	rows, err := client.conn.Query(ctx, "SHOW TABLES FROM "+client.db)
 	if err != nil {
 		t.Fatalf("show tables: %v", err)
 	}
@@ -239,6 +306,7 @@ func TestMigrationsCreateExpectedTables(t *testing.T) {
 }
 
 func TestBatcherFlushesAndRoundtripsSamples(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 
@@ -282,7 +350,7 @@ func TestBatcherFlushesAndRoundtripsSamples(t *testing.T) {
 	var count uint64
 	for time.Now().Before(deadline) {
 		row := client.conn.QueryRow(context.Background(),
-			"SELECT count() FROM towertail.samples_raw WHERE node_id = ?", nodeID)
+			"SELECT count() FROM "+client.table("samples_raw")+" WHERE node_id = ?", nodeID)
 		if err := row.Scan(&count); err == nil && count > 0 {
 			break
 		}
@@ -297,7 +365,7 @@ func TestBatcherFlushesAndRoundtripsSamples(t *testing.T) {
 	var diskCount uint64
 	for time.Now().Before(deadline) {
 		row := client.conn.QueryRow(context.Background(),
-			"SELECT count() FROM towertail.disks WHERE node_id = ?", nodeID)
+			"SELECT count() FROM "+client.table("disks")+" WHERE node_id = ?", nodeID)
 		if err := row.Scan(&diskCount); err == nil && diskCount > 0 {
 			break
 		}
@@ -315,14 +383,14 @@ func TestBatcherFlushesAndRoundtripsSamples(t *testing.T) {
 		inodesUsed, inodesTotal    *uint64
 	)
 	ctx := context.Background()
-	if err := client.conn.QueryRow(ctx, "SELECT zombies, pids_used, pids_max, psi_cpu_some, psi_io_full, mem_pressure_pct, disk_ratio_max FROM towertail.samples_raw WHERE node_id = ?", nodeID).
+	if err := client.conn.QueryRow(ctx, "SELECT zombies, pids_used, pids_max, psi_cpu_some, psi_io_full, mem_pressure_pct, disk_ratio_max FROM "+client.table("samples_raw")+" WHERE node_id = ?", nodeID).
 		Scan(&zombies, &pidsUsed, &pidsMax, &psiCPU, &psiIOFull, &pressure, &diskMax); err != nil {
 		t.Fatal(err)
 	}
 	if zombies == nil || *zombies != 3 || *pidsUsed != 40 || *pidsMax != 80 || *psiCPU != 1.5 || *psiIOFull != 5.5 || *pressure != 30 || *diskMax != 0.1 {
 		t.Errorf("health row = %v %v %v %v %v %v %v", zombies, pidsUsed, pidsMax, psiCPU, psiIOFull, pressure, diskMax)
 	}
-	if err := client.conn.QueryRow(ctx, "SELECT inodes_used, inodes_total FROM towertail.disks WHERE node_id = ?", nodeID).Scan(&inodesUsed, &inodesTotal); err != nil {
+	if err := client.conn.QueryRow(ctx, "SELECT inodes_used, inodes_total FROM "+client.table("disks")+" WHERE node_id = ?", nodeID).Scan(&inodesUsed, &inodesTotal); err != nil {
 		t.Fatal(err)
 	}
 	if inodesUsed == nil || *inodesUsed != 7 || *inodesTotal != 70 {
@@ -331,6 +399,7 @@ func TestBatcherFlushesAndRoundtripsSamples(t *testing.T) {
 }
 
 func TestBatcherFlushesPorts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -373,6 +442,7 @@ func TestBatcherFlushesPorts(t *testing.T) {
 }
 
 func TestWriteEventRoundtrip(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 
@@ -396,7 +466,7 @@ func TestWriteEventRoundtrip(t *testing.T) {
 
 	var gotKind string
 	row := client.conn.QueryRow(context.Background(),
-		"SELECT kind FROM towertail.events WHERE event_id = ?", eventID)
+		"SELECT kind FROM "+client.table("events")+" WHERE event_id = ?", eventID)
 	if err := row.Scan(&gotKind); err != nil {
 		t.Fatalf("scan: %v", err)
 	}

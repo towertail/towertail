@@ -54,15 +54,30 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      # No file has "//go:build !integration", so the integration vet
+      # covers the plain vet.
       - name: go vet
         working-directory: server
         run: |
-          go vet ./...
           go vet -tags=integration ./...
           go vet -tags=loadtest ./testdata/load
       - name: Unit tests
         working-directory: server
         run: go test ./...
+
+  integration:
+    name: server / integration
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - name: ClickHouse and Postgres integration tests (testcontainers)
         working-directory: server
         run: go test -tags=integration -timeout=900s ./internal/clickhouse/... ./store/...
@@ -89,7 +104,7 @@ jobs:
   # Not "latest" on GitHub: the Mac updater and /releases/latest must keep the app release.
   release:
     name: server / release
-    needs: [test, build]
+    needs: [test, integration, build]
     if: github.repository == 'towertail/towertail' && startsWith(github.ref, 'refs/tags/server/v')
     runs-on: ubuntu-latest
     environment: release

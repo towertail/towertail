@@ -1,4 +1,12 @@
-Towertail.xcodeproj/
+# Track only Package.resolved of the generated Xcode project.
+Towertail.xcodeproj/*
+!Towertail.xcodeproj/project.xcworkspace/
+Towertail.xcodeproj/project.xcworkspace/*
+!Towertail.xcodeproj/project.xcworkspace/xcshareddata/
+Towertail.xcodeproj/project.xcworkspace/xcshareddata/*
+!Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 xcuserdata/
 DerivedData/
 build/

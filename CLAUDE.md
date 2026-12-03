@@ -164,8 +164,9 @@ Config comes from defaults, a YAML file (`TT_CONFIG_FILE`) and `TT_` env vars. A
 - **Mac app:** `release.yml` runs on each push to `main` that changes the Mac app inputs (`apps/mac/**`, `samplers.lock`, `scripts/build.sh`, `scripts/build.app.sh`, `scripts/fetch-samplers.sh`; not `**.md` or `apps/mac/Tests/**`). It builds, signs, notarizes, and publishes `Towertail.zip` as release `vX.Y.Z` with `--latest`. The version is the last `v*` tag plus one patch. A higher `MARKETING_VERSION` in `apps/mac/project.yml` wins. Each release updates every install, so do not push app changes to `main` by accident. To test a change to `release.yml`, use `workflow_dispatch`.
 - **Updater rule:** `System/Updater.swift` reads `/releases?per_page=20` and takes the first release with a `vX.Y.Z` tag that is not a draft or pre-release and has `Towertail.zip`. It checks the code signature (team `Q56WK6TB88`) before it swaps the bundle. Dev builds only report new releases.
 - **Server:** a `server/vX.Y.Z` tag runs the `server / release` job in `server.yml`. It publishes `towertail-server-linux-{amd64,arm64}`, `checksums.txt`, and the multi-arch image `ghcr.io/towertail/server` (`X.Y.Z`, `X.Y`, `latest`; a `-rc.N` tag gets only `X.Y.Z-rc.N` and a pre-release). The GitHub release uses `--latest=false`, so `/releases/latest` stays the Mac app.
+- **Release gate:** the job `release / gate` in `release.yml` waits for `mac / test` on the same commit. The release job has no test step. A new push to `main` cancels `mac / test` of the older commit, so only the newer release runs.
 - **Windows app:** no release yet. It comes later.
-- **CI:** `mac.yml`, `windows.yml` and `server.yml` run on pull requests and pushes to `main`. A `changes` job skips the heavy jobs when their paths did not change. The `main` ruleset requires `server / test`, `mac / unit`, `windows / unit`.
+- **CI:** `mac.yml`, `windows.yml` and `server.yml` run on pull requests and pushes to `main`. A `changes` job skips the heavy jobs when their paths did not change. The `main` ruleset requires `server / test`, `server / integration`, `mac / test` and `windows / unit`. `mac / test` compiles the app one time for both Swift suites. A push to `main` saves DerivedData in the cache. `Package.resolved` is tracked, so CI builds use the pinned versions.
 - **CLA:** `cla.yml` (CLA Assistant) asks outside contributors to sign. The CLA text and the signatures of all repos are in `towertail/.github` (branch `cla-signatures`).
 
 ## Build & test
@@ -194,6 +195,14 @@ scripts/winvm-run.sh test              # Windows unit tests over SSH
 ```
 
 `build.app.sh` auto-runs `xcodegen generate` before `xcodebuild`, so you don't need to remember — but if you're building through Xcode directly, regenerate manually after `project.yml` edits.
+
+### Test speed (agents)
+
+- Do not use `go test -count=1`. It skips the test cache.
+- Run only the package or test that you changed: `go test ./internal/x -run TestY`, or `xcodebuild ... -only-testing:TowertailTests/<Class>`.
+- Run the ClickHouse tests (`-tags=integration`) only when `server/internal/clickhouse` changes. They share one container for each package.
+- Run `scripts/winvm-run.sh test` only when files under `apps/windows/` change.
+- `Package.resolved` is tracked. A dependency bump is a commit. CI and the release use Xcode 16.4 (Swift 6.1). A package version that needs newer Swift tools breaks CI, so check the tools version of each bumped package. A resolve with a newer local Xcode can write such pins.
 
 ## Conventions
 
