@@ -209,9 +209,19 @@ quit_running_towertail() {
   fi
 }
 
+# xcpretty hides some xcodebuild errors, so a failure prints them from
+# the raw log.
 xcodebuild_tests() {
+  local log rc=0
+  log="$(mktemp)"
   xcodebuild -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
-    -derivedDataPath "$DERIVED_DATA" "$@" 2>&1 | xcpretty_or_grep
+    -derivedDataPath "$DERIVED_DATA" "$@" 2>&1 | tee "$log" | xcpretty_or_grep || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    fail "xcodebuild $1 (exit $rc)"
+    grep -E "error:|xcodebuild: error" "$log" | tail -20 >&2 || tail -30 "$log" >&2
+  fi
+  rm -f "$log"
+  return "$rc"
 }
 
 # Compile one time for all swift suites.
