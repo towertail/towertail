@@ -218,7 +218,7 @@ xcodebuild_tests() {
     -derivedDataPath "$DERIVED_DATA" "$@" 2>&1 | tee "$log" | xcpretty_or_grep || rc=$?
   if [[ $rc -ne 0 ]]; then
     fail "xcodebuild $1 (exit $rc)"
-    grep -E "error:|xcodebuild: error" "$log" | tail -20 >&2 || tail -30 "$log" >&2
+    grep -E -A8 "error:" "$log" | tail -40 >&2 || tail -30 "$log" >&2
   fi
   rm -f "$log"
   return "$rc"
@@ -232,9 +232,7 @@ swift_build_for_testing() {
   # The app bundle pre-build copies dist/samplers/. The push-mode smoke
   # test runs the sampler binary.
   "$REPO_ROOT/scripts/fetch-samplers.sh"
-  # In CI, use only the versions in Package.resolved.
-  xcodebuild_tests build-for-testing COMPILER_INDEX_STORE_ENABLE=NO \
-    ${CI:+-onlyUsePackageVersionsFromResolvedFile}
+  xcodebuild_tests build-for-testing COMPILER_INDEX_STORE_ENABLE=NO
   SWIFT_BUILT=1
 }
 
