@@ -43,9 +43,11 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           while true; do
+            # A failed API call counts as no run yet.
             read -r status conclusion < <(gh api -X GET "repos/$REPO/commits/$SHA/check-runs" \
               -f check_name='mac / test' -f filter=latest \
-              --jq '.check_runs[0] | "\(.status // "none") \(.conclusion // "none")"')
+              --jq '.check_runs[0] | "\(.status // "none") \(.conclusion // "none")"' || echo "none none") || true
+            status=${status:-none}
             echo "mac / test: $status $conclusion"
             if [ "$status" = completed ]; then
               case "$conclusion" in
