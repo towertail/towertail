@@ -202,7 +202,7 @@ scripts/winvm-run.sh test              # Windows unit tests over SSH
 - Run only the package or test that you changed: `go test ./internal/x -run TestY`, or `xcodebuild ... -only-testing:TowertailTests/<Class>`.
 - Run the ClickHouse tests (`-tags=integration`) only when `server/internal/clickhouse` changes. They share one container for each package.
 - Run `scripts/winvm-run.sh test` only when files under `apps/windows/` change.
-- `Package.resolved` is tracked. A dependency bump is a commit.
+- `Package.resolved` is tracked. A dependency bump is a commit. CI and the release use Xcode 16.4 (Swift 6.1). A package version that needs newer Swift tools breaks CI, so check the tools version of each bumped package. A resolve with a newer local Xcode can write such pins.
 
 ## Conventions
 
