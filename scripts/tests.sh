@@ -222,7 +222,9 @@ swift_build_for_testing() {
   # The app bundle pre-build copies dist/samplers/. The push-mode smoke
   # test runs the sampler binary.
   "$REPO_ROOT/scripts/fetch-samplers.sh"
-  xcodebuild_tests build-for-testing COMPILER_INDEX_STORE_ENABLE=NO
+  # In CI, use only the versions in Package.resolved.
+  xcodebuild_tests build-for-testing COMPILER_INDEX_STORE_ENABLE=NO \
+    ${CI:+-onlyUsePackageVersionsFromResolvedFile}
   SWIFT_BUILT=1
 }
 
