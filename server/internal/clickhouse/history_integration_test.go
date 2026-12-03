@@ -19,6 +19,7 @@ import (
 // Two hours of samples each 10 s. CPU goes 20, 60, 20, 60, so each
 // bucket has an average of 40 and a max of 60.
 func TestHistoryTiers(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -112,6 +113,7 @@ func TestHistoryTiers(t *testing.T) {
 
 // 30 processes each 10 s for 3 minutes. Process pN has N % CPU.
 func TestProcsTop1m(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -226,6 +228,7 @@ func seedIdleProc(t *testing.T, client *Client) (org, node uuid.UUID, idle wire.
 // A process that the top-10 rollup dropped is found in the raw rows when
 // the range ends in the last hour.
 func TestProcessInfoRawFallback(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -253,6 +256,7 @@ func TestProcessInfoRawFallback(t *testing.T) {
 
 // A 1 h request is a little more than 1 h old. It must read the raw rows.
 func TestTopProcessesLastHourReadsRaw(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	org, node, _ := seedIdleProc(t, client)
@@ -276,6 +280,7 @@ func TestTopProcessesLastHourReadsRaw(t *testing.T) {
 
 // procs_top_1h ranks the minutes of the hour.
 func TestProcsTop1h(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -311,6 +316,7 @@ func TestProcsTop1h(t *testing.T) {
 
 // A short window that is old reads the rollup, not procs_topn.
 func TestTopProcessesOldShortWindow(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -338,6 +344,7 @@ func TestTopProcessesOldShortWindow(t *testing.T) {
 // The multi query gives the same points as the single query, for each
 // metric and each tier.
 func TestQueryHistoryMultiMatchesSingle(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -418,6 +425,7 @@ func TestQueryHistoryMultiMatchesSingle(t *testing.T) {
 
 // MinuteHistory reads the 1 minute rollup, also for a short range.
 func TestMinuteHistory(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -452,6 +460,7 @@ func TestMinuteHistory(t *testing.T) {
 
 // A node of another org gives no series.
 func TestQueryHistoryMultiOrgFilter(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -487,6 +496,7 @@ func TestQueryHistoryMultiOrgFilter(t *testing.T) {
 // The newest sample of each node wins. A node with only old samples, and
 // a node of another org, have no row.
 func TestLatestByNode(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -529,6 +539,7 @@ func TestLatestByNode(t *testing.T) {
 
 // The ratio is the highest of the newest row of each mount.
 func TestLatestDiskRatio(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -562,6 +573,7 @@ func TestLatestDiskRatio(t *testing.T) {
 // All nodes of the org, by CPU and by memory, in the raw and the rollup
 // table.
 func TestTopProcessesAllNodes(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -642,6 +654,7 @@ func TestTopProcessesAllNodes(t *testing.T) {
 
 // The same as TestProcsTop1m with the memory order.
 func TestTopProcessesByMem(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -675,6 +688,7 @@ func TestTopProcessesByMem(t *testing.T) {
 // Two hours of samples each 10 s. Node 1 has CPU 20 and 60 in turn, node 2
 // has 10. Memory is 1 of 4.
 func TestWindowStats(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -745,6 +759,7 @@ func TestWindowStats(t *testing.T) {
 // procs_topn keeps the folders and the I/O rates. A row without them
 // reads back empty, and a rate of 0 stays different from no rate.
 func TestProcsTopnFolderColumns(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -787,6 +802,7 @@ func TestProcsTopnFolderColumns(t *testing.T) {
 
 // The same name and cmd in two repos are two processes.
 func TestTopProcessesSplitsByRepo(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -824,6 +840,7 @@ func TestTopProcessesSplitsByRepo(t *testing.T) {
 // The minute rollup and the hour rollup keep the repo. The rollups have
 // no cwd and no parent.
 func TestTopProcessesRollupRepo(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -887,6 +904,7 @@ func TestTopProcessesRollupRepo(t *testing.T) {
 }
 
 func TestProcessKeyMatchesClickHouse(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	for _, cmd := range []string{
@@ -906,6 +924,7 @@ func TestProcessKeyMatchesClickHouse(t *testing.T) {
 // Three states of one postgres backend in one closed minute give one
 // cmd_hash in the raw table and in the rollup. The list shows the newest title.
 func TestProcsTopnCmdHash(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -965,6 +984,7 @@ func TestProcsTopnCmdHash(t *testing.T) {
 
 // An insert without cmd_hash gets cityHash64(cmd).
 func TestProcsTopnCmdHashDefault(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -984,6 +1004,7 @@ func TestProcsTopnCmdHashDefault(t *testing.T) {
 }
 
 func TestProcsIOColumns(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	for _, table := range []string{"procs_top_1m", "procs_top_1h"} {
@@ -1013,6 +1034,7 @@ func insertTop(t *testing.T, client *Client, table, tsCol string, org, node uuid
 }
 
 func TestProcessesAtRaw(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1075,6 +1097,7 @@ func TestProcessesAtRaw(t *testing.T) {
 }
 
 func TestProcessesAtMinute(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1108,6 +1131,7 @@ func TestProcessesAtMinute(t *testing.T) {
 }
 
 func TestProcessesAtHour(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 
@@ -1124,6 +1148,7 @@ func TestProcessesAtHour(t *testing.T) {
 }
 
 func TestProcessesAtEmpty(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 
@@ -1138,6 +1163,7 @@ func TestProcessesAtEmpty(t *testing.T) {
 
 // 3 processes. busy has the most CPU, disk has the most I/O.
 func TestTopProcessesByIO(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1189,6 +1215,7 @@ func TestTopProcessesByIO(t *testing.T) {
 
 // Two processes over 10 min of procs_topn, 1 min step.
 func TestProcessSeriesRaw(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1237,6 +1264,7 @@ func TestProcessSeriesRaw(t *testing.T) {
 
 // procs_top_1m rows for 2 h, 3 h ago: the points are on the minute buckets.
 func TestProcessSeriesMinuteTier(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1268,6 +1296,7 @@ func TestProcessSeriesMinuteTier(t *testing.T) {
 }
 
 func TestProcessFacts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1330,6 +1359,7 @@ func TestProcessFacts(t *testing.T) {
 }
 
 func TestProcessInfoNoRow(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	now := time.Now().UTC()
@@ -1343,6 +1373,7 @@ func TestProcessInfoNoRow(t *testing.T) {
 
 // The info of a process in a rollup range comes from the rollup.
 func TestProcessInfoRollup(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	org, node := uuid.New(), uuid.New()
@@ -1387,6 +1418,7 @@ func insertHealthSamples(t *testing.T, client *Client, org, linux, mac uuid.UUID
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-4 }
 
 func TestHealthHistoryTiers(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1466,6 +1498,7 @@ func TestHealthHistoryTiers(t *testing.T) {
 
 // The metrics of two families come from two tables on a rollup tier.
 func TestQueryHistoryMultiFamilies(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1503,6 +1536,7 @@ func TestQueryHistoryMultiFamilies(t *testing.T) {
 }
 
 func TestDiskHistoryInodes(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1537,6 +1571,7 @@ func TestDiskHistoryInodes(t *testing.T) {
 }
 
 func TestHealthColumns(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1560,6 +1595,7 @@ func TestHealthColumns(t *testing.T) {
 // ProcessStarts gives the newest raw row of each key. FirstSeen gives the
 // oldest 1 minute bucket.
 func TestProcessStartsIntegration(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()

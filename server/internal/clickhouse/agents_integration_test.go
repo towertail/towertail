@@ -40,6 +40,7 @@ func columnExists(t *testing.T, c *Client, table, col string) bool {
 var agentTables = []string{"agents_1m", "agents_5m", "agents_1h", "agent_sessions", "agent_sessions_1m", "agent_session_ctx", "agent_details"}
 
 func TestAgentTablesAndTTL(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -73,6 +74,7 @@ func TestAgentTablesAndTTL(t *testing.T) {
 }
 
 func TestMigration00016UpDown(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -113,6 +115,7 @@ func TestMigration00016UpDown(t *testing.T) {
 }
 
 func TestMigration00017UpDown(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -175,6 +178,7 @@ func agentBundle(org, node uuid.UUID, ts time.Time, items []AgentRow, ctxs []Age
 func u16(v uint16) *uint16 { return &v }
 
 func TestAgentSessionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -302,6 +306,7 @@ func TestAgentSessionsRoundTrip(t *testing.T) {
 }
 
 func TestAgentDetailRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()

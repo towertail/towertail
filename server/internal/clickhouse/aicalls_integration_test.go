@@ -19,6 +19,7 @@ func aiRow(org uuid.UUID, ts time.Time, tool, status string) AICall {
 }
 
 func TestAICallsRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -113,6 +114,7 @@ func TestAICallsRoundTrip(t *testing.T) {
 }
 
 func TestAICallStats(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -166,6 +168,7 @@ func TestAICallStats(t *testing.T) {
 }
 
 func TestAICallUsage(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -215,6 +218,7 @@ func TestAICallUsage(t *testing.T) {
 }
 
 func TestAICallsTTL(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	var ddl string

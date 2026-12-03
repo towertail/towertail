@@ -11,6 +11,7 @@ import (
 )
 
 func TestAlertsAckSnoozeRoundTrip(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -110,6 +111,7 @@ func TestAlertsAckSnoozeRoundTrip(t *testing.T) {
 }
 
 func TestAlertLogMarks(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -194,6 +196,7 @@ func TestAlertLogMarks(t *testing.T) {
 
 // Each process of a long_process event is its own open alert.
 func TestLongProcessAlerts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -229,6 +232,7 @@ func TestLongProcessAlerts(t *testing.T) {
 }
 
 func TestRegistrations(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -276,6 +280,7 @@ func (e *incidentEnv) event(node uuid.UUID, metric, tint string, ago time.Durati
 }
 
 func TestIncidents(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -369,6 +374,7 @@ func TestIncidents(t *testing.T) {
 }
 
 func TestAlertsByIDAndEvents(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -437,6 +443,7 @@ func TestAlertsByIDAndEvents(t *testing.T) {
 }
 
 func TestNotifiedCounts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -480,6 +487,7 @@ func TestNotifiedCounts(t *testing.T) {
 }
 
 func TestRuleSends(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -536,6 +544,7 @@ func TestRuleSends(t *testing.T) {
 }
 
 func TestHostFacts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -571,6 +580,7 @@ func TestHostFacts(t *testing.T) {
 
 // An agent_session event is an alert: the open list and LastTints read it.
 func TestAgentSessionAlerts(t *testing.T) {
+	t.Parallel()
 	client, cleanup := startClickHouse(t)
 	defer cleanup()
 	ctx := context.Background()
