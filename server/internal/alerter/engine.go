@@ -98,7 +98,8 @@ type Engine struct {
 	// detail asks the sampler for the trace of an agent alert. It can be nil.
 	detail DetailRequester
 	// open holds the alert (incident) of each key that is not ok.
-	open map[stateKey]*openAlert
+	open  map[stateKey]*openAlert
+	flaps *flapGuard
 }
 
 // openAlert is one alert from the change out of ok to the change back to
@@ -145,6 +146,7 @@ func New(log *slog.Logger, clock Clock, sink EventSink, st Store, cfg Config, no
 		procs:     map[nodeKey]*procTracker{},
 		agents:    map[nodeKey]*agentTracker{},
 		open:      map[stateKey]*openAlert{},
+		flaps:     newFlapGuard(),
 	}
 }
 
@@ -640,6 +642,8 @@ type change struct {
 	detail  string
 	payload map[string]any
 	quiet   bool
+	// count is the number of outages of a flapping alert.
+	count int
 	// warn and critical are the limits of a threshold change.
 	warn, critical float64
 }
@@ -671,6 +675,7 @@ func (c change) instance() string {
 
 // emit publishes, persists and notifies one change. It gives the alert id.
 func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store.Node, c change) uuid.UUID {
+	c = e.applyFlap(c)
 	body := map[string]any{
 		"metric":   c.metric(),
 		"previous": c.from,
@@ -695,6 +700,9 @@ func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store
 
 	eventID := uuid.New()
 	alertID := e.track(c, eventID)
+	if c.reason == notify.ReasonFlapping {
+		e.flaps.setAlert(nodeKey{org: c.key.org, node: c.key.node}, alertID)
+	}
 	sendIt := e.shouldNotify(cfg, node, c)
 	a := e.alertOf(c, node)
 	a.EventID, a.AlertID = eventID, alertID
@@ -738,6 +746,22 @@ func (e *Engine) emit(ctx context.Context, cfg store.ServerSettings, node *store
 		e.notify(a)
 	}
 	return alertID
+}
+
+// applyFlap rates a reachability change. The change that starts a flap
+// becomes the flapping alert. The next changes of the flap are quiet.
+func (e *Engine) applyFlap(c change) change {
+	if c.metric() != metricReachability {
+		return c
+	}
+	switch v, n := e.flaps.check(nodeKey{org: c.key.org, node: c.key.node}, c); v {
+	case flapStart:
+		c.reason, c.count = notify.ReasonFlapping, n
+		c.payload = map[string]any{"flapping": true}
+	case flapHold:
+		c.quiet = true
+	}
+	return c
 }
 
 // track gives the alert id of the change and keeps the open alert. A
@@ -813,7 +837,7 @@ func (e *Engine) shouldNotify(cfg store.ServerSettings, node *store.Node, c chan
 			return false
 		}
 	}
-	if last, ok := e.sent[k]; ok && c.at.Sub(last) < cooldown {
+	if last, ok := e.sent[k]; ok && c.reason != notify.ReasonFlapping && c.at.Sub(last) < cooldown {
 		return false
 	}
 	// Each process has its own keys, so drop the old ones.
@@ -885,6 +909,7 @@ func (e *Engine) alertOf(c change, node *store.Node) notify.Alert {
 		Reason:   c.reason,
 		Since:    c.since,
 		Detail:   c.detail,
+		Count:    c.count,
 		At:       c.at,
 	}
 	if node != nil {

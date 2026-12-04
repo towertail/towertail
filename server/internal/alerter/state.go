@@ -17,16 +17,19 @@ const (
 	// restoreWindow is how far back Load reads the state.
 	restoreWindow = 24 * time.Hour
 	// defaultInterval is the sample interval until the alerter learns one.
-	// It is the default sampler interval and the idle interval.
-	defaultInterval = 30 * time.Second
+	// It is the idle interval.
+	defaultInterval = 10 * time.Second
 	// minInterval is the lowest learned interval. It matches the lowest
 	// order of the sampler.
 	minInterval = time.Second
 	maxInterval = 5 * time.Minute
 	// reachGrace covers one flush tick, the HTTP time and the sweep phase.
 	reachGrace = 10 * time.Second
+	// minReachTimeout is the lowest silence that makes a node unreachable.
+	// A slow sample must not trigger an alert.
+	minReachTimeout = 60 * time.Second
 	// restartGrace is the wait of the sweep after Load.
-	restartGrace = 3*defaultInterval + reachGrace
+	restartGrace = max(3*defaultInterval+reachGrace, minReachTimeout)
 	// neverReportedAfter is the wait for the first sample of a node
 	// that just enrolled.
 	neverReportedAfter = 10 * time.Minute
@@ -206,7 +209,7 @@ func newNodeSeen(at time.Time) *nodeSeen {
 // previous order stays, because the sampler needs one request to apply a
 // new order.
 func (s *nodeSeen) timeout() time.Duration {
-	return 3*max(s.interval, s.order, s.prevOrder) + reachGrace
+	return max(3*max(s.interval, s.order, s.prevOrder)+reachGrace, minReachTimeout)
 }
 
 func (s *nodeSeen) due(now time.Time) bool {

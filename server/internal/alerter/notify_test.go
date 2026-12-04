@@ -256,10 +256,10 @@ func TestAlerter_ReachabilitySweep(t *testing.T) {
 	clock.advance(10 * time.Second)
 	e.Evaluate(ctx, org, id, &node, Reading{CPU: 0.10, Mem: 0.10, Disk: 0.10})
 
-	clock.advance(25 * time.Second)
+	clock.advance(50 * time.Second)
 	e.Sweep(ctx)
 	if got := n.wait(0); len(got) != 0 {
-		t.Fatalf("before 3 intervals: got %+v", got)
+		t.Fatalf("before the timeout: got %+v", got)
 	}
 
 	clock.advance(20 * time.Second)
@@ -713,15 +713,15 @@ func TestAlerter_LiveToIdleNoFalseAlarm(t *testing.T) {
 		r.clock.advance(5 * time.Second)
 		r.sample(start.Add(time.Duration(i)*5*time.Second), 5*time.Second)
 	}
-	r.e.SetOrder(r.org, r.id, 30*time.Second)
-	r.clock.advance(35 * time.Second)
+	r.e.SetOrder(r.org, r.id, 10*time.Second)
+	r.clock.advance(25 * time.Second)
 	r.e.Sweep(context.Background())
 	r.noAlert()
 
 	for range 3 {
 		r.sweepEvery(20 * time.Second)
 		r.clock.advance(10 * time.Second)
-		r.sample(r.clock.Now(), 30*time.Second)
+		r.sample(r.clock.Now(), 10*time.Second)
 		r.e.Sweep(context.Background())
 		r.noAlert()
 	}
@@ -729,11 +729,11 @@ func TestAlerter_LiveToIdleNoFalseAlarm(t *testing.T) {
 
 func TestAlerter_IdleCadenceAtLimit(t *testing.T) {
 	r := newReachEnv(t, nopStore{}, nil)
-	r.sample(r.clock.Now(), 30*time.Second)
+	r.sample(r.clock.Now(), 10*time.Second)
 	for range 20 {
-		r.sweepEvery(30 * time.Second)
+		r.sweepEvery(55 * time.Second)
 		r.clock.advance(200 * time.Millisecond)
-		r.sample(r.clock.Now(), 30*time.Second)
+		r.sample(r.clock.Now(), 10*time.Second)
 		r.e.Sweep(context.Background())
 	}
 	r.noAlert()
@@ -763,7 +763,7 @@ func TestAlerter_LiveDetectsOutageFast(t *testing.T) {
 		r.sample(last, 5*time.Second)
 	}
 
-	r.clock.advance(24 * time.Second)
+	r.clock.advance(59 * time.Second)
 	r.e.Sweep(context.Background())
 	r.noAlert()
 
@@ -825,12 +825,12 @@ func TestAlerter_LoadGraceAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Sweep(ctx)
-	clock.advance(90 * time.Second)
+	clock.advance(55 * time.Second)
 	e.Sweep(ctx)
 	if got := n.wait(0); len(got) != 0 {
 		t.Fatalf("got %+v", got)
 	}
-	clock.advance(11 * time.Second)
+	clock.advance(6 * time.Second)
 	e.Sweep(ctx)
 	got := n.wait(1)
 	if len(got) != 1 || got[0].To != TintCritical || !got[0].Since.Equal(ts) {
@@ -851,4 +851,78 @@ func TestAlerter_SweepLogsStoppedReporting(t *testing.T) {
 	if !strings.Contains(out, "alerter: stopped reporting") || !strings.Contains(out, "order=5s") {
 		t.Fatalf("log = %q", out)
 	}
+}
+
+// flapEnv is a reachEnv with a short cooldown, so only the flap guard
+// holds back notifications.
+func newFlapEnv(t *testing.T) *reachEnv {
+	t.Helper()
+	s := instantSettings()
+	s.NotifyCooldownSeconds = 1
+	cfg := newFakeConfig(s)
+	id := uuid.New()
+	cfg.nodes[id] = notifyNode(id)
+	n := newCountingNotifier()
+	clock := newClock()
+	return &reachEnv{t: t, e: New(nil, clock, nil, nopStore{}, cfg, n), clock: clock, n: n, org: uuid.New(), id: id, node: cfg.nodes[id]}
+}
+
+// outage runs 3 samples, then one down and up cycle of 121 s.
+func (r *reachEnv) outage() {
+	r.t.Helper()
+	for range 3 {
+		r.sample(r.clock.Now(), 10*time.Second)
+		r.clock.advance(10 * time.Second)
+	}
+	r.clock.advance(51 * time.Second)
+	r.e.Sweep(context.Background())
+	r.clock.advance(60 * time.Second)
+	r.sample(r.clock.Now(), 10*time.Second)
+}
+
+func TestAlerter_FlapGuardSendsOneFlappingAlert(t *testing.T) {
+	r := newFlapEnv(t)
+	for range 6 {
+		r.outage()
+	}
+	var normal, flapping []notify.Alert
+	for _, a := range r.n.wait(100) {
+		if a.Reason == notify.ReasonFlapping {
+			flapping = append(flapping, a)
+		} else {
+			normal = append(normal, a)
+		}
+	}
+	if len(normal) != 6 || len(flapping) != 1 {
+		t.Fatalf("normal = %d, flapping = %d", len(normal), len(flapping))
+	}
+	f := flapping[0]
+	if f.Count != 4 || f.To != TintCritical || f.Title() != "web-1: is flapping" {
+		t.Fatalf("flapping alert = %+v", f)
+	}
+	r.outage()
+	r.noAlert()
+}
+
+func TestAlerter_FlapGuardSummaryAfterSettle(t *testing.T) {
+	r := newFlapEnv(t)
+	for range 6 {
+		r.outage()
+	}
+	r.n.wait(100)
+	for range 31 * 3 {
+		r.clock.advance(20 * time.Second)
+		r.sample(r.clock.Now(), 10*time.Second)
+	}
+	r.e.Sweep(context.Background())
+	got := r.n.wait(1)
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	a := got[0]
+	if a.Reason != notify.ReasonFlapEnded || a.To != TintOK || a.Count != 3 || a.Value != 363 || a.Title() != "web-1: is stable again" {
+		t.Fatalf("summary = %+v", a)
+	}
+	r.e.Sweep(context.Background())
+	r.noAlert()
 }

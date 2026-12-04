@@ -80,3 +80,29 @@ func TestTitleAgentSession(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertTitleFlapping(t *testing.T) {
+	a := Alert{NodeName: "mbp", Metric: "reachability", Reason: ReasonFlapping, From: wire.TintOK, To: wire.TintCritical, Value: 70, Count: 4}
+	if got := a.Title(); got != "mbp: is flapping" {
+		t.Errorf("title = %q", got)
+	}
+	want := "Stopped reporting 4 times in 30 min. Next notifications wait until the host is stable for 30 min."
+	if got := a.Text(); got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+}
+
+func TestAlertTextFlapEnded(t *testing.T) {
+	a := Alert{
+		NodeName: "mbp", Metric: "reachability", Reason: ReasonFlapEnded, From: wire.TintCritical, To: wire.TintOK,
+		Value: 840, Count: 7,
+		Since: time.Date(2026, 12, 3, 12, 10, 0, 0, time.UTC), At: time.Date(2026, 12, 3, 13, 5, 0, 0, time.UTC),
+	}
+	if got := a.Title(); got != "mbp: is stable again" {
+		t.Errorf("title = %q", got)
+	}
+	want := "Stable again. 7 outages from 12:10 to 13:05 UTC, 14m down in total."
+	if got := a.Text(); got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+}
