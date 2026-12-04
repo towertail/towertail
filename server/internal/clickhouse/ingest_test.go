@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
+	"github.com/towertail/sampler/pkg/schema"
 	"github.com/towertail/towertail/server/config"
 )
 
@@ -342,5 +344,62 @@ func TestSpillAgentRows(t *testing.T) {
 	}
 	if g := got[0]; len(g.Agents) != 1 || g.Agents[0].Kind != "claude" || g.AgentCtx[0].Title != "t" || g.Sample.AgentCPU == nil || *g.Sample.AgentCPU != 12.5 {
 		t.Fatalf("bundle = %+v", g)
+	}
+}
+
+func TestSetHealthChecksFields(t *testing.T) {
+	h := &schema.HealthInfo{
+		Mounts:  &schema.MountInfo{Local: 5, Network: 282},
+		Docker:  &schema.DockerInfo{VolumesUnused: 234, Reclaimable: schema.DockerBytes{Total: 38_700_000_000}},
+		Sampler: &schema.SamplerInfo{SampleMs: 7500, Timeouts10m: 2},
+	}
+	var s SampleRow
+	s.SetHealth(h)
+	if s.DockerVolumesUnused == nil || *s.DockerVolumesUnused != 234 || s.DockerReclaim == nil || *s.DockerReclaim != 38_700_000_000 ||
+		s.NetworkMounts == nil || *s.NetworkMounts != 282 || s.CollectorTimeouts == nil || *s.CollectorTimeouts != 2 ||
+		s.SampleMs == nil || *s.SampleMs != 7500 {
+		t.Errorf("row = %+v", s)
+	}
+
+	h.Docker.Error = "no socket"
+	var e SampleRow
+	e.SetHealth(h)
+	if e.DockerVolumesUnused != nil || e.DockerReclaim != nil || e.NetworkMounts == nil || e.SampleMs == nil {
+		t.Errorf("docker with error: %+v", e)
+	}
+
+	var none SampleRow
+	none.SetHealth(&schema.HealthInfo{})
+	if none.DockerVolumesUnused != nil || none.DockerReclaim != nil || none.NetworkMounts != nil || none.CollectorTimeouts != nil || none.SampleMs != nil {
+		t.Errorf("empty health: %+v", none)
+	}
+
+	var big SampleRow
+	big.SetHealth(&schema.HealthInfo{Sampler: &schema.SamplerInfo{Timeouts10m: 1 << 20, SampleMs: -5}})
+	if *big.CollectorTimeouts != math.MaxUint16 || *big.SampleMs != 0 {
+		t.Errorf("clamp: %d, %d", *big.CollectorTimeouts, *big.SampleMs)
+	}
+}
+
+func TestFlushColumnsChecks(t *testing.T) {
+	fc := &fakeConn{}
+	c := &Client{db: "t", conn: fc}
+	row := SampleRow{TS: time.Now().UTC()}
+	row.SetHealth(&schema.HealthInfo{Sampler: &schema.SamplerInfo{SampleMs: 10}})
+	if err := c.flush(context.Background(), flushSet{samples: []SampleRow{row}}); err != nil {
+		t.Fatal(err)
+	}
+	call := fc.calls[0]
+	var cols []string
+	for _, c := range strings.Split(columnList.FindStringSubmatch(call.query)[1], ",") {
+		cols = append(cols, strings.TrimSpace(c))
+	}
+	if len(cols) != len(call.rows[0]) {
+		t.Errorf("%d columns, %d values", len(cols), len(call.rows[0]))
+	}
+	for _, w := range []string{"docker_volumes_unused", "docker_reclaim_bytes", "network_mounts", "collector_timeouts", "sample_ms"} {
+		if !slices.Contains(cols, w) {
+			t.Errorf("column %s not in the insert", w)
+		}
 	}
 }

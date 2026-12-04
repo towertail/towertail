@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/towertail/sampler/pkg/schema"
 )
 
 var update = flag.Bool("update", false, "rewrite the files in testdata/fixtures")
@@ -370,5 +372,58 @@ func TestSampleAgentOverNotOnWire(t *testing.T) {
 	var back Sample
 	if err := json.Unmarshal(b, &back); err != nil || back.AgentOver != nil {
 		t.Errorf("round trip: %v, %v", back.AgentOver, err)
+	}
+}
+
+func TestSummaryHealthBriefNewParts(t *testing.T) {
+	s := loadSample(t, []byte(full))
+	s.Health.Mounts = &schema.MountInfo{Local: 3, Network: 2, NetworkByType: map[string]int{"nfs": 2}}
+	s.Health.Docker = &schema.DockerInfo{
+		CollectedTS: "2026-10-17T12:00:00.000Z", Volumes: 9, VolumesUnused: 4,
+		Reclaimable: schema.DockerBytes{Volumes: 5, Total: 7},
+	}
+	s.Health.Sampler = &schema.SamplerInfo{
+		SampleMs: 1749, Timeouts10m: 2, TimeoutCollectors: []string{"ports"},
+		Collectors: []schema.CollectorRun{{Name: "ports", Result: "timeout"}},
+	}
+	h := s.Summary().Health
+	if h.Mounts == nil || h.Mounts.Network != 2 || h.Mounts.NetworkByType["nfs"] != 2 {
+		t.Errorf("mounts = %+v", h.Mounts)
+	}
+	if d := h.Docker; d == nil || d.CollectedTS != "" || d.VolumesUnused != 4 || d.Reclaimable.Total != 7 {
+		t.Errorf("docker = %+v", d)
+	}
+	if sm := h.Sampler; sm == nil || sm.Collectors != nil || sm.SampleMs != 1500 || sm.Timeouts10m != 2 || sm.TimeoutCollectors[0] != "ports" {
+		t.Errorf("sampler = %+v", sm)
+	}
+	if s.Health.Docker.CollectedTS == "" || s.Health.Sampler.Collectors == nil || s.Health.Sampler.SampleMs != 1749 {
+		t.Error("the brief changed the sample")
+	}
+	b, _ := json.Marshal(h)
+	for _, k := range []string{`"mounts"`, `"docker"`, `"sampler"`, `"volumes_unused"`, `"timeouts_10m"`} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("brief JSON has no %s: %s", k, b)
+		}
+	}
+
+	// A brief must stay equal while only the time of the sample changes.
+	s2, h2 := s, *s.Health
+	s2.Health = &h2
+	s2.Health.Docker = &schema.DockerInfo{CollectedTS: "2026-10-17T12:00:05.000Z", Volumes: 9, VolumesUnused: 4, Reclaimable: schema.DockerBytes{Volumes: 5, Total: 7}}
+	s2.Health.Sampler = &schema.SamplerInfo{SampleMs: 1999, Timeouts10m: 2, TimeoutCollectors: []string{"ports"}}
+	if b2, _ := json.Marshal(s2.Summary().Health); !bytes.Equal(b, b2) {
+		t.Errorf("brief changed:\n%s\n%s", b, b2)
+	}
+
+	s.Health.Docker.Error = "no socket"
+	if h := s.Summary().Health; h.Docker != nil {
+		t.Errorf("docker with error = %+v, want nil", h.Docker)
+	}
+	s.Health.Mounts, s.Health.Docker, s.Health.Sampler = nil, nil, nil
+	b, _ = json.Marshal(s.Summary().Health)
+	for _, k := range []string{`"mounts"`, `"docker"`, `"sampler"`} {
+		if bytes.Contains(b, []byte(k)) {
+			t.Errorf("brief with no parts has %s: %s", k, b)
+		}
 	}
 }

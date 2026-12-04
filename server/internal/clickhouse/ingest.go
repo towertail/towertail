@@ -254,7 +254,8 @@ func (c *Client) flush(ctx context.Context, set flushSet) error {
 			zombies, pids_used, pids_max, files_used, files_max,
 			psi_cpu_some, psi_mem_some, psi_mem_full, psi_io_some, psi_io_full,
 			mem_pressure_pct, disk_ratio_max, inodes_ratio_max,
-			agent_total, agent_active, agent_cpu_pct, agent_rss, agent_procs, agent_idle_count
+			agent_total, agent_active, agent_cpu_pct, agent_rss, agent_procs, agent_idle_count,
+			docker_volumes_unused, docker_reclaim_bytes, network_mounts, collector_timeouts, sample_ms
 		)`
 		batch, err := c.conn.PrepareBatch(ctx, insertSamples)
 		if err != nil {
@@ -274,6 +275,7 @@ func (c *Client) flush(ctx context.Context, set flushSet) error {
 				s.PSICPUSome, s.PSIMemSome, s.PSIMemFull, s.PSIIOSome, s.PSIIOFull,
 				s.MemPressurePct, s.DiskRatioMax, s.InodesRatioMax,
 				s.AgentTotal, s.AgentActive, s.AgentCPU, s.AgentRSS, s.AgentProcs, s.AgentIdle,
+				s.DockerVolumesUnused, s.DockerReclaim, s.NetworkMounts, s.CollectorTimeouts, s.SampleMs,
 			); err != nil {
 				return err
 			}

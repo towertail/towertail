@@ -51,18 +51,23 @@ func (f HostFacts) Same(o HostFacts) bool {
 }
 
 // HealthBrief is schema.HealthInfo without ZombieParents, plus the worst
-// inode ratio of all mounts.
+// inode ratio of all mounts. Docker has no CollectedTS. Sampler has no
+// Collectors and a SampleMs in steps of 500 ms. The hub sends the brief
+// only when it changes, so these fields must not change in each sample.
 type HealthBrief struct {
-	Procs          int             `json:"procs"`
-	Zombies        *int            `json:"zombies,omitempty"`
-	PidsUsed       *int64          `json:"pids_used,omitempty"`
-	PidsMax        *int64          `json:"pids_max,omitempty"`
-	FilesUsed      *int64          `json:"files_used,omitempty"`
-	FilesMax       *int64          `json:"files_max,omitempty"`
-	PSI            *schema.PSIInfo `json:"psi,omitempty"`
-	MemPressure    *int            `json:"mem_pressure,omitempty"`
-	MemPressurePct *int            `json:"mem_pressure_pct,omitempty"`
-	Inodes         float64         `json:"inodes,omitempty"`
+	Procs          int                 `json:"procs"`
+	Zombies        *int                `json:"zombies,omitempty"`
+	PidsUsed       *int64              `json:"pids_used,omitempty"`
+	PidsMax        *int64              `json:"pids_max,omitempty"`
+	FilesUsed      *int64              `json:"files_used,omitempty"`
+	FilesMax       *int64              `json:"files_max,omitempty"`
+	PSI            *schema.PSIInfo     `json:"psi,omitempty"`
+	MemPressure    *int                `json:"mem_pressure,omitempty"`
+	MemPressurePct *int                `json:"mem_pressure_pct,omitempty"`
+	Inodes         float64             `json:"inodes,omitempty"`
+	Mounts         *schema.MountInfo   `json:"mounts,omitempty"`
+	Docker         *schema.DockerInfo  `json:"docker,omitempty"`
+	Sampler        *schema.SamplerInfo `json:"sampler,omitempty"`
 }
 
 // LiveSummary is the short sample of a leased host. cpu is a percent
@@ -228,6 +233,18 @@ func (s Sample) healthBrief() *HealthBrief {
 		for _, d := range *s.Disks {
 			b.Inodes = max(b.Inodes, ratio(d.InodesUsed, d.InodesTotal))
 		}
+	}
+	b.Mounts = h.Mounts
+	if d := h.Docker; d != nil && d.Error == "" {
+		c := *d
+		c.CollectedTS = ""
+		b.Docker = &c
+	}
+	if sm := h.Sampler; sm != nil {
+		c := *sm
+		c.Collectors = nil
+		c.SampleMs = c.SampleMs / 500 * 500
+		b.Sampler = &c
 	}
 	return b
 }

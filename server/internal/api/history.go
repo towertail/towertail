@@ -88,7 +88,7 @@ func (s *Server) requireCH(c echo.Context) error {
 
 // Limits of the multi-metric and fleet history requests.
 const (
-	maxHistoryMetrics  = 16
+	maxHistoryMetrics  = 24
 	maxFleetMetrics    = 8
 	maxFleetNodes      = 200
 	maxFleetRange      = 24 * time.Hour

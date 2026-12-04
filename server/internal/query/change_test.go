@@ -150,6 +150,11 @@ func TestExplainChangeErrors(t *testing.T) {
 	if _, err := s.ExplainChange(ctx, changeRequest("bogus")); !errors.Is(err, clickhouse.ErrUnknownMetric) {
 		t.Errorf("metric: err = %v", err)
 	}
+	for _, m := range clickhouse.CheckMetricNames() {
+		if _, err := s.ExplainChange(ctx, changeRequest(m)); errors.Is(err, clickhouse.ErrUnknownMetric) {
+			t.Errorf("check metric %s: err = %v", m, err)
+		}
+	}
 	r := changeRequest("cpu")
 	r.NodeID = uuid.New()
 	if _, err := s.ExplainChange(ctx, r); !errors.Is(err, store.ErrNotFound) {

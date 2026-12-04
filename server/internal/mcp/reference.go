@@ -129,6 +129,10 @@ func thresholdUnit(m store.ThresholdMetric) string {
 	switch {
 	case m == store.MetricMemPressure || m == store.MetricIOPressure:
 		return "percent"
+	case m == store.MetricDockerSpace:
+		return "bytes"
+	case m == store.MetricSampleTime:
+		return "seconds"
 	case m.Fraction():
 		return "ratio 0 to 1"
 	}

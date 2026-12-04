@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/towertail/sampler/pkg/schema"
@@ -342,6 +343,34 @@ func TestHealthChecks(t *testing.T) {
 			{MetricInodes, wire.TintCritical, "Inodes 96%"}}},
 		{"muted check", wire.HealthBrief{Procs: 6000, Zombies: ip(5000)}, MutedSignals{MetricZombies}, false, []HealthCheck{
 			{MetricProcs, wire.TintWarn, "6,000 processes"}}},
+		{"docker volumes warn", wire.HealthBrief{Docker: dockerBrief(50, 0)}, nil, false, []HealthCheck{
+			{MetricDockerVolumes, wire.TintWarn, "50 unused Docker volumes"}}},
+		{"docker volumes critical", wire.HealthBrief{Docker: dockerBrief(234, 0)}, nil, false, []HealthCheck{
+			{MetricDockerVolumes, wire.TintCritical, "234 unused Docker volumes"}}},
+		{"docker space warn", wire.HealthBrief{Docker: dockerBrief(0, 38_700_000_000)}, nil, false, []HealthCheck{
+			{MetricDockerSpace, wire.TintWarn, "Docker space to free 38.7 GB"}}},
+		{"docker space critical", wire.HealthBrief{Docker: dockerBrief(0, 50_000_000_000)}, nil, false, []HealthCheck{
+			{MetricDockerSpace, wire.TintCritical, "Docker space to free 50.0 GB"}}},
+		{"docker under limits", wire.HealthBrief{Docker: dockerBrief(49, 19_900_000_000)}, nil, false, nil},
+		{"network mounts warn", wire.HealthBrief{Mounts: &schema.MountInfo{Network: 100}}, nil, false, []HealthCheck{
+			{MetricNetworkMounts, wire.TintWarn, "100 network mounts"}}},
+		{"network mounts critical", wire.HealthBrief{Mounts: &schema.MountInfo{Network: 282}}, nil, false, []HealthCheck{
+			{MetricNetworkMounts, wire.TintCritical, "282 network mounts"}}},
+		{"collector timeouts warn", wire.HealthBrief{Sampler: &schema.SamplerInfo{Timeouts10m: 1, TimeoutCollectors: []string{"ports"}}}, nil, false, []HealthCheck{
+			{MetricCollectorTimeouts, wire.TintWarn, "1 collector timeouts in 10 min (ports)"}}},
+		{"collector timeouts critical", wire.HealthBrief{Sampler: &schema.SamplerInfo{Timeouts10m: 3, TimeoutCollectors: []string{"ports", "docker"}}}, nil, false, []HealthCheck{
+			{MetricCollectorTimeouts, wire.TintCritical, "3 collector timeouts in 10 min (ports, docker)"}}},
+		{"sample time warn", wire.HealthBrief{Sampler: &schema.SamplerInfo{SampleMs: 5000}}, nil, false, []HealthCheck{
+			{MetricSampleTime, wire.TintWarn, "Sample took 5.0 s"}}},
+		{"sample time warn text", wire.HealthBrief{Sampler: &schema.SamplerInfo{SampleMs: 7500}}, nil, false, []HealthCheck{
+			{MetricSampleTime, wire.TintWarn, "Sample took 7.5 s"}}},
+		{"sample time critical", wire.HealthBrief{Sampler: &schema.SamplerInfo{SampleMs: 10000}}, nil, false, []HealthCheck{
+			{MetricSampleTime, wire.TintCritical, "Sample took 10.0 s"}}},
+		{"sampler quiet", wire.HealthBrief{Sampler: &schema.SamplerInfo{SampleMs: 900}, Mounts: &schema.MountInfo{Local: 4}}, nil, false, nil},
+		{"nil parts add no check", wire.HealthBrief{Procs: 100}, nil, false, nil},
+		{"muted new checks", wire.HealthBrief{Docker: dockerBrief(300, 60_000_000_000), Mounts: &schema.MountInfo{Network: 300},
+			Sampler: &schema.SamplerInfo{Timeouts10m: 5, SampleMs: 20000}},
+			MutedSignals{MetricDockerVolumes, MetricDockerSpace, MetricNetworkMounts, MetricCollectorTimeouts, MetricSampleTime}, false, nil},
 	}
 	for _, c := range cases {
 		got := th.HealthChecks(c.h, c.muted, c.crit)
@@ -352,6 +381,95 @@ func TestHealthChecks(t *testing.T) {
 	over := ThresholdOverrides{MemPressure: &ThresholdPair{98, 99}}.Applied(th)
 	if got := over.HealthChecks(wire.HealthBrief{MemPressurePct: ip(97), MemPressure: ip(4)}, nil, true); got != nil {
 		t.Errorf("mac override: %+v", got)
+	}
+}
+
+func dockerBrief(unused int, reclaim int64) *schema.DockerInfo {
+	return &schema.DockerInfo{VolumesUnused: unused, Reclaimable: schema.DockerBytes{Total: reclaim}}
+}
+
+func TestHealthCheckScoreOnly(t *testing.T) {
+	for _, m := range []ThresholdMetric{MetricDockerVolumes, MetricDockerSpace, MetricNetworkMounts, MetricCollectorTimeouts, MetricSampleTime} {
+		if !(HealthCheck{Metric: m}).ScoreOnly() {
+			t.Errorf("%s: ScoreOnly = false, want true", m)
+		}
+	}
+	for _, m := range []ThresholdMetric{MetricCPU, MetricProcs, MetricZombies, MetricInodes, MetricMemPressure} {
+		if (HealthCheck{Metric: m}).ScoreOnly() {
+			t.Errorf("%s: ScoreOnly = true, want false", m)
+		}
+	}
+}
+
+func TestHealthLimitsDecodeKeepsNewDefaults(t *testing.T) {
+	var h HealthLimits
+	if err := json.Unmarshal([]byte(`{"pids":{"warn":0.5,"critical":0.6}}`), &h); err != nil {
+		t.Fatal(err)
+	}
+	d := DefaultHealthLimits()
+	if h.PIDs != (ThresholdPair{0.5, 0.6}) {
+		t.Errorf("pids = %+v", h.PIDs)
+	}
+	if h.DockerVolumes != d.DockerVolumes || h.DockerSpace != d.DockerSpace || h.NetworkMounts != d.NetworkMounts ||
+		h.CollectorTimeouts != d.CollectorTimeouts || h.SampleTime != d.SampleTime {
+		t.Errorf("new limits = %+v, want the defaults", h)
+	}
+	want := map[string]ThresholdPair{
+		"dockerVolumes": {50, 200}, "dockerSpace": {20e9, 50e9}, "networkMounts": {100, 250},
+		"collectorTimeouts": {1, 3}, "sampleTime": {5, 10},
+	}
+	b, _ := json.Marshal(d)
+	var got map[string]ThresholdPair
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, p := range want {
+		if got[k] != p {
+			t.Errorf("%s = %+v, want %+v", k, got[k], p)
+		}
+	}
+
+	// Stored settings from before the new keys keep the defaults.
+	var th MetricThresholds
+	if err := json.Unmarshal([]byte(`{"cpuWarn":0.5,"health":{"pids":{"warn":0.5,"critical":0.6}}}`), &th); err != nil {
+		t.Fatal(err)
+	}
+	if th.Health.DockerSpace != d.DockerSpace || th.Health.SampleTime != d.SampleTime {
+		t.Errorf("thresholds health = %+v", th.Health)
+	}
+}
+
+func TestThresholdOverridesNewChecks(t *testing.T) {
+	g := DefaultServerSettings().Thresholds
+	for m, p := range map[ThresholdMetric]ThresholdPair{
+		MetricDockerVolumes: {10, 20}, MetricDockerSpace: {1e9, 2e9}, MetricNetworkMounts: {5, 6},
+		MetricCollectorTimeouts: {2, 4}, MetricSampleTime: {1, 2},
+	} {
+		if !m.Valid() {
+			t.Errorf("%s: not valid", m)
+		}
+		var o ThresholdOverrides
+		o.SetPair(m, &p)
+		if err := o.Validate(); err != nil {
+			t.Errorf("%s: %v", m, err)
+		}
+		if got := o.Applied(g).Pair(m); got != p {
+			t.Errorf("%s: applied = %+v, want %+v", m, got, p)
+		}
+		if o.IsEmpty() {
+			t.Errorf("%s: IsEmpty", m)
+		}
+		b, _ := json.Marshal(o)
+		if !strings.Contains(string(b), `"`+string(m)+`"`) {
+			t.Errorf("%s: JSON = %s", m, b)
+		}
+	}
+	bad := ThresholdOverrides{DockerVolumes: &ThresholdPair{300, 200}}
+	if err := bad.Validate(); !errors.Is(err, ErrInvalidRules) {
+		t.Errorf("warn over critical: %v", err)
+	}
+	if err := (ThresholdOverrides{SampleTime: &ThresholdPair{0, 5}}).Validate(); !errors.Is(err, ErrInvalidRules) {
+		t.Errorf("warn 0: %v", err)
 	}
 }
 
