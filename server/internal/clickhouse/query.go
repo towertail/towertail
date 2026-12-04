@@ -271,9 +271,12 @@ const (
 	familySamples = "samples"
 	familyHealth  = "health"
 	familyAgents  = "agents"
+	familyChecks  = "checks"
 )
 
 func health(name string) rollupCol { return rollupCol{familyHealth, "avg_" + name, "max_" + name} }
+
+func checkCol(name string) rollupCol { return rollupCol{familyChecks, "avg_" + name, "max_" + name} }
 
 func agentCol(name string) rollupCol { return rollupCol{familyAgents, "avg_" + name, "max_" + name} }
 
@@ -300,6 +303,12 @@ var rollupCols = map[string]rollupCol{
 	"mem_pressure": health("mem_pressure"),
 	"agent_cpu":    agentCol("agent_cpu"),
 	"agent_mem":    agentCol("agent_mem"),
+
+	"docker_volumes":     checkCol("docker_volumes"),
+	"docker_reclaim":     checkCol("docker_reclaim"),
+	"network_mounts":     checkCol("network_mounts"),
+	"collector_timeouts": checkCol("collector_timeouts"),
+	"sample_time":        checkCol("sample_time"),
 }
 
 // ratioOf is the expression of used/max, or null when max is not positive.
@@ -332,16 +341,22 @@ var rawExprs = map[string]string{
 	"mem_pressure": "toFloat64(mem_pressure_pct)",
 	"agent_cpu":    "toFloat64(agent_cpu_pct) / greatest(toFloat64(cpu_cores), 1)",
 	"agent_mem":    "toFloat64(agent_rss) / greatest(toFloat64(mem_total), 1)",
+
+	"docker_volumes":     "toFloat64(docker_volumes_unused)",
+	"docker_reclaim":     "toFloat64(docker_reclaim_bytes)",
+	"network_mounts":     "toFloat64(network_mounts)",
+	"collector_timeouts": "toFloat64(collector_timeouts)",
+	"sample_time":        "toFloat64(sample_ms) / 1000",
 }
 
 // MetricNames gives the sorted names that the host history tools list. It
-// includes the alias load. It leaves out the agent metrics: the frozen
-// MCP v1 schema does not name them. The history queries accept them
-// (see AgentMetricNames).
+// includes the alias load. It leaves out the agent and check metrics: the
+// frozen MCP v1 schema does not name them. The history queries accept them
+// (see AgentMetricNames and CheckMetricNames).
 func MetricNames() []string {
 	return slices.Sorted(func(yield func(string) bool) {
 		for m := range rawExprs {
-			if rollupCols[m].family != familyAgents && !yield(m) {
+			if f := rollupCols[m].family; f != familyAgents && f != familyChecks && !yield(m) {
 				return
 			}
 		}
@@ -354,6 +369,19 @@ func AgentMetricNames() []string {
 	var out []string
 	for m := range rawExprs {
 		if rollupCols[m].family == familyAgents {
+			out = append(out, m)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// CheckMetricNames gives the sorted names of the Docker, mount and sampler
+// metrics. The history queries read them like any other metric.
+func CheckMetricNames() []string {
+	var out []string
+	for m := range rawExprs {
+		if rollupCols[m].family == familyChecks {
 			out = append(out, m)
 		}
 	}

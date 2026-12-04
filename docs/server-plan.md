@@ -295,6 +295,7 @@ The sampler lists a session only above its CPU or memory limit. The server store
 | `agent_session_ctx` | The newest context of a session (title, status, model, drivers, cwd, repo). ReplacingMergeTree on `last_ts`; the ingest upserts it with each sample (D1). Read it with `FINAL`. | 90 d after `last_ts` |
 | `agent_details` | The trace of an alert, as JSON. | 90 d |
 | `agents_1m`, `agents_5m`, `agents_1h` | Rollups of the AI share of the host (`agent_cpu`, `agent_mem`). | 30 d, 90 d, 365 d |
+| `checks_1m`, `checks_5m`, `checks_1h` | Rollups of the Docker, mount and sampler checks (`docker_volumes`, `docker_reclaim`, `network_mounts`, `collector_timeouts`, `sample_time`). | 30 d, 90 d, 365 d |
 
 ### 2.7b Agent alerts (migration 00017)
 

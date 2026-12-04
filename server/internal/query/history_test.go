@@ -22,3 +22,11 @@ func TestHistoryMultiAgentMetrics(t *testing.T) {
 		t.Errorf("unknown metric: %v", err)
 	}
 }
+
+func TestHistoryMultiCheckMetrics(t *testing.T) {
+	s := newService(&fakeReader{}, nil, 0)
+	req := HistoryMultiRequest{NodeIDs: []uuid.UUID{uuid.New()}, Metrics: clickhouse.CheckMetricNames(), From: now.Add(-time.Hour), To: now}
+	if _, err := s.HistoryMulti(context.Background(), req); err != nil {
+		t.Errorf("check metrics: %v", err)
+	}
+}

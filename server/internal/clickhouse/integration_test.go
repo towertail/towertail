@@ -297,7 +297,8 @@ func TestMigrationsCreateExpectedTables(t *testing.T) {
 	}
 	want := []string{"samples_raw", "disks", "disk_io_devices", "procs_topn", "events",
 		"samples_1m", "samples_5m", "samples_1h", "disks_1h", "procs_top_1m", "procs_top_1h", "proc_ports", "health_1m", "health_5m", "health_1h",
-		"agents_1m", "agents_5m", "agents_1h", "agent_sessions", "agent_sessions_1m", "agent_session_ctx", "agent_details"}
+		"agents_1m", "agents_5m", "agents_1h", "agent_sessions", "agent_sessions_1m", "agent_session_ctx", "agent_details",
+		"checks_1m", "checks_5m", "checks_1h"}
 	for _, tbl := range want {
 		if !seen[tbl] {
 			t.Errorf("expected table %q missing; got %v", tbl, seen)
