@@ -1,10 +1,10 @@
 # The towertail-sampler release that the apps bundle. scripts/fetch-samplers.sh reads it.
 # To bump: set SAMPLER_VERSION, then set each sha256 from the release assets
 # (shasum -a 256 manifest.json sample-v1.json scan-*.ndjson). The manifest pins each binary.
-SAMPLER_VERSION=v1.8.1
+SAMPLER_VERSION=v1.9.0
 SAMPLER_REPO=towertail/sampler
-SAMPLER_MANIFEST_SHA256=a88fa40393e4b35195fb9a903e2dd1a28b33b6001b2cfa6f42c4df3d578bf490
-SAMPLER_FIXTURE_SHA256=886f44613d3591442bfd1f0043fa36dbdddc11cea946e3f759dc02e60fa8ea33
+SAMPLER_MANIFEST_SHA256=5bc7e1d8989cc96331fbfaff58c26a3bd2c37a58e321b5889ec5cde41fc4b42e
+SAMPLER_FIXTURE_SHA256=78599247bc9d939c2fce5c2aaf59cbae8bc820dc965292d9d378522efebeeb9d
 SAMPLER_SCAN_LINUX_SHA256=9db5597547540f3bc8efed1c518109c27ab4f6b620113c1b6269fb7c54883c5a
 SAMPLER_SCAN_DARWIN_SHA256=437c77d52cda49fab8b2f3a4224e74978396d0f543ea95bfc700b18003d3cc08
 SAMPLER_SCAN_WINDOWS_SHA256=1096dcaf5d4f731975b10fc7cec4b6caa8e0be4ab74afcdf534b1a3817ca6558
