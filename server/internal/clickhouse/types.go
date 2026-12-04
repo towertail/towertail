@@ -51,6 +51,14 @@ type SampleRow struct {
 	MemPressurePct                         *uint8
 	DiskRatioMax, InodesRatioMax           *float32
 
+	// Docker, mount and sampler values. They are nil when the sample has no
+	// such block, or when Docker gives an error.
+	DockerVolumesUnused *uint32
+	DockerReclaim       *uint64
+	NetworkMounts       *uint32
+	CollectorTimeouts   *uint16
+	SampleMs            *uint32
+
 	// Agent values. They are nil when the sample has no agents block.
 	AgentTotal, AgentActive, AgentIdle *uint16
 	AgentCPU                           *float32
@@ -85,6 +93,17 @@ func (s *SampleRow) SetHealth(h *schema.HealthInfo) {
 	}
 	if h.MemPressurePct != nil {
 		s.MemPressurePct = ptr(uint8(min(max(*h.MemPressurePct, 0), 100)))
+	}
+	if d := h.Docker; d != nil && d.Error == "" {
+		s.DockerVolumesUnused = ptr(uint32Positive(int64(d.VolumesUnused)))
+		s.DockerReclaim = positive(&d.Reclaimable.Total)
+	}
+	if m := h.Mounts; m != nil {
+		s.NetworkMounts = ptr(uint32Positive(int64(m.Network)))
+	}
+	if sm := h.Sampler; sm != nil {
+		s.CollectorTimeouts = ptr(uint16(min(max(sm.Timeouts10m, 0), math.MaxUint16)))
+		s.SampleMs = ptr(uint32Positive(sm.SampleMs))
 	}
 }
 

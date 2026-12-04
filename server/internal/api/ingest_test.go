@@ -651,3 +651,42 @@ func TestIngestSetsAgentOver(t *testing.T) {
 		t.Errorf("over of the sample without agents = %+v", o)
 	}
 }
+
+func TestDecodeSampleHealthChecks(t *testing.T) {
+	head := `{"v":1,"ts":"2026-04-23T10:00:00.000Z",
+		"host":{"name":"x","os":"linux","arch":"amd64","kernel":"6.6","uptime_s":1,"sampler":"1.9.0"},
+		"cpu":{"pct":1,"load_1":0,"load_5":0,"load_15":0,"cores":2},
+		"mem":{"used":1,"total":100},"swap":{"used":0,"total":0},`
+	b, sample, err := decodeSample([]byte(head+`"health":{"procs":10,
+		"mounts":{"local":4,"network":282,"virtual":20,"network_by_type":{"nfs":282}},
+		"docker":{"collected_ts":"2026-04-23T10:00:00.000Z","volumes":300,"volumes_unused":234,"images":5,"images_unused":1,
+			"containers":3,"containers_stopped":1,"build_cache":2,
+			"reclaimable":{"volumes":1,"images":2,"containers":3,"build_cache":4,"total":38700000000}},
+		"sampler":{"sample_ms":7500,"timeouts_10m":2,"timeout_collectors":["ports"],
+			"collectors":[{"name":"ports","tier":2,"took_ms":2000,"result":"timeout"}]}},
+		"errors":[]}`), uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := b.Sample
+	if s.DockerVolumesUnused == nil || *s.DockerVolumesUnused != 234 || s.DockerReclaim == nil || *s.DockerReclaim != 38_700_000_000 ||
+		s.NetworkMounts == nil || *s.NetworkMounts != 282 || s.CollectorTimeouts == nil || *s.CollectorTimeouts != 2 ||
+		s.SampleMs == nil || *s.SampleMs != 7500 {
+		t.Errorf("row = %+v", s)
+	}
+	h := sample.Summary().Health
+	if h == nil || h.Docker == nil || h.Docker.VolumesUnused != 234 || h.Mounts == nil || h.Mounts.Network != 282 ||
+		h.Sampler == nil || h.Sampler.SampleMs != 7500 || h.Sampler.Collectors != nil {
+		t.Errorf("brief = %+v", h)
+	}
+
+	// A sampler before 1.9.0 sends none of the parts.
+	b, _, err = decodeSample([]byte(head+`"health":{"procs":10},"errors":[]}`), uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = b.Sample
+	if s.DockerVolumesUnused != nil || s.DockerReclaim != nil || s.NetworkMounts != nil || s.CollectorTimeouts != nil || s.SampleMs != nil {
+		t.Errorf("old sampler row = %+v", s)
+	}
+}

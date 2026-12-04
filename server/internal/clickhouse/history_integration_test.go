@@ -1702,3 +1702,97 @@ func TestProcessStartsIntegration(t *testing.T) {
 		t.Fatalf("first seen = %+v, want %v", seen, start)
 	}
 }
+
+func TestHistoryChecksFamily(t *testing.T) {
+	t.Parallel()
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	for table, cols := range map[string][]string{
+		"samples_raw": {"docker_volumes_unused", "docker_reclaim_bytes", "network_mounts", "collector_timeouts", "sample_ms"},
+		"checks_1m":   {"ts_minute", "avg_docker_volumes", "max_docker_reclaim", "avg_sample_time"},
+		"checks_5m":   {"ts_5m", "avg_network_mounts", "max_collector_timeouts"},
+		"checks_1h":   {"ts_hour", "avg_collector_timeouts", "max_sample_time"},
+	} {
+		for _, col := range cols {
+			var n uint64
+			if err := client.conn.QueryRow(ctx, "SELECT count() FROM system.columns WHERE database = ? AND table = ? AND name = ?", client.db, table, col).Scan(&n); err != nil || n != 1 {
+				t.Errorf("column %s.%s: count %d, err %v", table, col, n, err)
+			}
+		}
+	}
+
+	org, withChecks, without := uuid.New(), uuid.New(), uuid.New()
+	end := time.Now().UTC().Truncate(time.Hour)
+	var bundles []IngestBundle
+	for i, ts := 0, end.Add(-2*time.Hour); ts.Before(end); i, ts = i+1, ts.Add(10*time.Second) {
+		bundles = append(bundles,
+			IngestBundle{Sample: SampleRow{
+				TS: ts, OrgID: org, NodeID: withChecks, SchemaV: 1, CPUPct: 20, MemUsed: 1, MemTotal: 4, Errors: []string{},
+				DockerVolumesUnused: u32(uint32(i % 3)), DockerReclaim: u64(38_700_000_000), NetworkMounts: u32(282),
+				CollectorTimeouts: u16(uint16(i % 2)), SampleMs: u32(7500),
+			}},
+			IngestBundle{Sample: SampleRow{TS: ts, OrgID: org, NodeID: without, SchemaV: 1, CPUPct: 10, MemUsed: 1, MemTotal: 4, Errors: []string{}}})
+	}
+	if err := client.insert(ctx, bundles); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	metrics := CheckMetricNames()
+	for _, tc := range []struct {
+		name string
+		from time.Time
+		step time.Duration
+		raw  bool
+	}{
+		{"raw", end.Add(-time.Hour), 0, true},
+		{"1m", end.Add(-2 * 24 * time.Hour), time.Minute, false},
+		{"5m", end.Add(-10 * 24 * time.Hour), 0, false},
+		{"1h", end.Add(-60 * 24 * time.Hour), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
+				OrgID: org, NodeIDs: []uuid.UUID{withChecks, without}, Metrics: metrics, From: tc.from, To: end.Add(-time.Millisecond), Step: tc.step,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for m, v := range map[string]float64{"docker_reclaim": 38.7e9, "network_mounts": 282, "sample_time": 7.5} {
+				pts := got[withChecks][m]
+				if len(pts) == 0 {
+					t.Errorf("%s: no points", m)
+				}
+				for _, p := range pts {
+					if !near(p.Value, v) || !near(p.Max, v) {
+						t.Errorf("%s: %+v, want %v", m, p, v)
+						break
+					}
+				}
+			}
+			dv := got[withChecks]["docker_volumes"]
+			if len(dv) == 0 {
+				t.Fatal("docker_volumes: no points")
+			}
+			if tc.raw {
+				if dv[0].Value != 0 || dv[1].Value != 1 || dv[2].Value != 2 {
+					t.Errorf("raw docker_volumes = %+v", dv[:3])
+				}
+			} else if !near(dv[0].Value, 1) || !near(dv[0].Max, 2) {
+				t.Errorf("docker_volumes = %+v, want avg 1, max 2", dv[0])
+			}
+			var ctMax float64
+			for _, p := range got[withChecks]["collector_timeouts"] {
+				ctMax = max(ctMax, p.Max)
+			}
+			if ctMax != 1 {
+				t.Errorf("collector_timeouts max = %v, want 1", ctMax)
+			}
+			for _, m := range metrics {
+				if n := len(got[without][m]); n != 0 {
+					t.Errorf("node without checks, %s: %d points, want 0", m, n)
+				}
+			}
+		})
+	}
+}

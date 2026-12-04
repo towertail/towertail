@@ -24,7 +24,7 @@ scripts/             build, fetch, test and winvm scripts (see Build & test)
 samplers.lock        the towertail/sampler release that the apps bundle
 docs/                PLAN.md, server-plan.md, server-runbook.md, wire.md, design.pen, screenshots/
 docs/archive/        historical docs (research, Windows port plan, backend split); not kept up to date
-.github/workflows/   mac.yml, windows.yml, server.yml (CI), release.yml (Mac release), cla.yml
+.github/workflows/   mac.yml, windows.yml, server.yml (CI), release.yml (Mac release)
 dist/                build output: samplers/<triple>/, server/<triple>/ (git-ignored)
 ```
 
@@ -167,7 +167,6 @@ Config comes from defaults, a YAML file (`TT_CONFIG_FILE`) and `TT_` env vars. A
 - **Release gate:** the job `release / gate` in `release.yml` waits for `mac / test` on the same commit. The release job has no test step. A new push to `main` cancels `mac / test` of the older commit, so only the newer release runs.
 - **Windows app:** no release yet. It comes later.
 - **CI:** `mac.yml`, `windows.yml` and `server.yml` run on pull requests and pushes to `main`. A `changes` job skips the heavy jobs when their paths did not change. The `main` ruleset requires `server / test`, `server / integration`, `mac / test` and `windows / unit`. `mac / test` compiles the app one time for both Swift suites. A push to `main` saves DerivedData in the cache. `Package.resolved` is tracked, so CI builds use the pinned versions.
-- **CLA:** `cla.yml` (CLA Assistant) asks outside contributors to sign. The CLA text and the signatures of all repos are in `towertail/.github` (branch `cla-signatures`).
 
 ## Build & test
 

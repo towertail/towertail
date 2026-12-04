@@ -158,6 +158,9 @@ func TestMetricFamily(t *testing.T) {
 		{tier1m, "cpu", familySamples, nil},
 		{tier1m, "load", familyHealth, nil},
 		{tier1m, "agent_cpu", familyAgents, nil},
+		{tier1m, "docker_volumes", familyChecks, nil},
+		{tier1h, "sample_time", familyChecks, nil},
+		{tierRaw, "docker_reclaim", familySamples, nil},
 		{tier1h, "agent_mem", familyAgents, nil},
 		{tierRaw, "agent_cpu", familySamples, nil},
 		{tier1h, "load_1", familyHealth, nil},
@@ -231,5 +234,47 @@ func TestDiskBucket(t *testing.T) {
 		if got := diskBucket(tc.span, tc.floor); got != tc.want {
 			t.Errorf("diskBucket(%v, %v) = %v, want %v", tc.span, tc.floor, got, tc.want)
 		}
+	}
+}
+
+func TestCheckMetricNames(t *testing.T) {
+	want := []string{"collector_timeouts", "docker_reclaim", "docker_volumes", "network_mounts", "sample_time"}
+	if got := CheckMetricNames(); !slices.Equal(got, want) {
+		t.Fatalf("CheckMetricNames = %v, want %v", got, want)
+	}
+	for _, m := range want {
+		if slices.Contains(MetricNames(), m) {
+			t.Errorf("MetricNames has the check metric %s", m)
+		}
+		if slices.Contains(AgentMetricNames(), m) {
+			t.Errorf("AgentMetricNames has the check metric %s", m)
+		}
+	}
+}
+
+func TestRollupColsChecksFamily(t *testing.T) {
+	c := &Client{db: "towertail"}
+	for _, m := range CheckMetricNames() {
+		rc, ok := rollupCols[m]
+		if !ok || rc.family != familyChecks || rc.avg != "avg_"+m || rc.max != "max_"+m {
+			t.Errorf("%s: rollup col = %+v, %v", m, rc, ok)
+		}
+		if _, ok := rawExprs[m]; !ok {
+			t.Errorf("%s has no raw expression", m)
+		}
+		for _, tr := range []tier{tier1m, tier5m, tier1h} {
+			sql, err := c.historySQL(tr, familyChecks, []string{m}, 0, false)
+			table := "towertail.checks_" + strings.TrimPrefix(tr.table, "samples_")
+			if err != nil || !strings.Contains(sql, table) || !strings.Contains(sql, "avgMerge(avg_"+m+")") || !strings.Contains(sql, "maxMerge(max_"+m+")") {
+				t.Errorf("%s %s: sql %q, err %v", tr.table, m, sql, err)
+			}
+			if _, err := c.historySQL(tr, familyHealth, []string{m}, 0, false); err == nil {
+				t.Errorf("%s %s: want an error for the wrong family", tr.table, m)
+			}
+		}
+	}
+	raw, err := c.historySQL(tierRaw, familyChecks, []string{"sample_time", "docker_reclaim"}, 0, false)
+	if err != nil || !strings.Contains(raw, "FROM towertail.samples_raw") || !strings.Contains(raw, "sample_ms) / 1000") || !strings.Contains(raw, "docker_reclaim_bytes") {
+		t.Errorf("raw checks: %s, %v", raw, err)
 	}
 }

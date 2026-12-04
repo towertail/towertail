@@ -263,7 +263,7 @@ func (e *Engine) Evaluate(ctx context.Context, orgID, nodeID uuid.UUID, node *st
 	if r.Health != nil {
 		k := stateKey{org: orgID, node: nodeID, metric: metricHealth}
 		kernelOnly := host.Thresholds != nil && host.Thresholds.MemPressure != nil
-		checks := rules.Thresholds.HealthChecks(*r.Health, rules.Muted, kernelOnly)
+		checks := slices.DeleteFunc(rules.Thresholds.HealthChecks(*r.Health, rules.Muted, kernelOnly), store.HealthCheck.ScoreOnly)
 		if ch, ok := e.evalHealth(k, checks, healthMuteSig(rules.Muted), rules.Alerts.Health, tolerance, at, debounce); ok {
 			changes = append(changes, ch)
 		}
@@ -557,7 +557,7 @@ func (e *Engine) evalMetric(k stateKey, value float64, limits store.ThresholdPai
 func healthMuteSig(m store.MutedSignals) string {
 	var names []string
 	for _, h := range store.HealthMetrics {
-		if m.Has(h) {
+		if m.Has(h) && !slices.Contains(store.ScoreOnlyMetrics, h) {
 			names = append(names, string(h))
 		}
 	}

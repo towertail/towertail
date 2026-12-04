@@ -292,3 +292,45 @@ func TestAlerter_SampleTimeDrivesWindow(t *testing.T) {
 		t.Fatalf("cpu events: %+v", got)
 	}
 }
+
+func TestAlerter_HealthScoreOnlyChecksDoNotAlert(t *testing.T) {
+	v := newRulesEnv(sustained())
+	r := quiet()
+	r.Health = brief(func(h *wire.HealthBrief) {
+		h.Docker = &schema.DockerInfo{VolumesUnused: 60, Reclaimable: schema.DockerBytes{Total: 80_000_000_000}}
+		h.Mounts = &schema.MountInfo{Network: 300}
+		h.Sampler = &schema.SamplerInfo{SampleMs: 20_000, Timeouts10m: 5, TimeoutCollectors: []string{"ports"}}
+	})
+	checks := v.cfg.def.Thresholds.HealthChecks(*r.Health, nil, false)
+	if len(checks) != 5 {
+		t.Fatalf("health checks = %+v, want the 5 score-only checks", checks)
+	}
+	for _, c := range checks {
+		if !c.ScoreOnly() {
+			t.Errorf("%s is not score only", c.Metric)
+		}
+	}
+	v.feed(r, 10*time.Second, 60) // 10 min, longer than the sustain time
+	if got := v.sink.snapshot(); len(got) != 0 {
+		t.Fatalf("events for score-only checks: %+v", got)
+	}
+	if got := v.n.wait(0); len(got) != 0 {
+		t.Fatalf("notifications for score-only checks: %+v", got)
+	}
+
+	// A check that alerts still alerts, and its text has no score-only check.
+	r.Health.PSI = &schema.PSIInfo{MemSome: 50, MemFull: 25}
+	v.feed(r, 10*time.Second, 32)
+	got := v.events("health")
+	if len(got) != 1 || got[0].Tint != "critical" || !strings.Contains(got[0].Text, "Memory pressure 25%") ||
+		strings.Contains(got[0].Text, "Docker") || strings.Contains(got[0].Text, "network mounts") || strings.Contains(got[0].Text, "Sample took") {
+		t.Fatalf("health events: %+v", got)
+	}
+
+	// The alert closes when only a score-only check is left.
+	r.Health = brief(func(h *wire.HealthBrief) { h.Docker = &schema.DockerInfo{VolumesUnused: 60} })
+	v.feed(r, 10*time.Second, 40)
+	if got := v.events("health"); len(got) != 2 || got[1].Tint != "ok" {
+		t.Fatalf("health events after recovery: %+v", got)
+	}
+}
