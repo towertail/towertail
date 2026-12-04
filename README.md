@@ -121,7 +121,7 @@ The sampler (the Go collector on each host) is in its own repository: [towertail
 
 ## Contributing
 
-Refer to [CONTRIBUTING.md](https://github.com/towertail/.github/blob/main/CONTRIBUTING.md). Before we can merge your first pull request, you must sign the [CLA](https://github.com/towertail/.github/blob/main/CLA.md). A bot asks you on the pull request.
+Refer to [CONTRIBUTING.md](https://github.com/towertail/.github/blob/main/CONTRIBUTING.md). Before we can merge your first pull request, you must sign the [CLA](https://github.com/towertail/.github/blob/main/CLA.md). We ask you on the pull request.
 
 ## License
 
