@@ -92,9 +92,11 @@ func TestNodeSeen_Timeout(t *testing.T) {
 		interval, order, prev time.Duration
 		want                  time.Duration
 	}{
-		{"default", 30 * time.Second, 0, 0, 100 * time.Second},
-		{"live", 5 * time.Second, 5 * time.Second, 0, 25 * time.Second},
-		{"idle order", 5 * time.Second, 30 * time.Second, 0, 100 * time.Second},
+		{"default", 10 * time.Second, 0, 0, 60 * time.Second},
+		{"slow interval", 30 * time.Second, 0, 0, 100 * time.Second},
+		{"live", 5 * time.Second, 5 * time.Second, 0, 60 * time.Second},
+		{"idle order", 5 * time.Second, 10 * time.Second, 0, 60 * time.Second},
+		{"slow order", 5 * time.Second, 30 * time.Second, 0, 100 * time.Second},
 		{"idle to live", 5 * time.Second, 5 * time.Second, 30 * time.Second, 100 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

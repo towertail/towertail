@@ -76,7 +76,7 @@ func TestLoadSection(t *testing.T) {
 }
 
 func TestStreamConfig(t *testing.T) {
-	def := StreamConfig{LegacySamples: true, LiveInterval: 5 * time.Second, IdleInterval: 30 * time.Second, Compression: "no_context_takeover"}
+	def := StreamConfig{LegacySamples: true, LiveInterval: 5 * time.Second, IdleInterval: 10 * time.Second, Compression: "no_context_takeover"}
 	with := func(f func(*StreamConfig)) StreamConfig {
 		c := def
 		f(&c)

@@ -481,7 +481,8 @@ func TestIngestOrderSetsReachabilityTimeout(t *testing.T) {
 		after  []time.Duration
 		events []int
 	}{
-		{"live", true, []time.Duration{26 * time.Second}, []int{1}},
+		// The 60 s floor holds for a live order too.
+		{"live", true, []time.Duration{26 * time.Second, 36 * time.Second}, []int{0, 1}},
 		{"idle", false, []time.Duration{26 * time.Second, 75 * time.Second}, []int{0, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -18,6 +18,10 @@ import (
 const (
 	ReasonStoppedReporting = "stopped_reporting"
 	ReasonNeverReported    = "never_reported"
+	// ReasonFlapping marks the alert that starts a flap. ReasonFlapEnded
+	// marks the summary of a flap that ended.
+	ReasonFlapping  = "flapping"
+	ReasonFlapEnded = "flap_ended"
 )
 
 // Alert is one change of tint for one metric of one node.
@@ -43,9 +47,12 @@ type Alert struct {
 	// percent of the process (top convention). For agent_session it is the
 	// value of the limit: CPU percent, or a ratio of the host.
 	Value float64
-	// Reason tells apart the reachability alerts: stopped_reporting or
-	// never_reported. It is empty for the other metrics.
+	// Reason tells apart the reachability alerts: stopped_reporting,
+	// never_reported, flapping or flap_ended. It is empty for the other
+	// metrics.
 	Reason string
+	// Count is the number of outages of a flapping or flap_ended alert.
+	Count int
 	// Since is the start of the outage: the last sample, or the
 	// registration of a host that never reported.
 	Since time.Time
@@ -103,6 +110,10 @@ func (a Alert) Title() string {
 	}
 	var what string
 	switch {
+	case a.Metric == "reachability" && a.Reason == ReasonFlapping:
+		what = "is flapping"
+	case a.Metric == "reachability" && a.Reason == ReasonFlapEnded:
+		what = "is stable again"
 	case a.Metric == "reachability" && a.To == wire.TintOK:
 		what = "reports again"
 	case a.Metric == "reachability" && a.Reason == ReasonNeverReported:
@@ -153,6 +164,11 @@ func (a Alert) baseText() string {
 func (a Alert) reachabilityText() string {
 	d := shortDuration(a.Value)
 	switch {
+	case a.Reason == ReasonFlapping:
+		return fmt.Sprintf("Stopped reporting %d times in 30 min. Next notifications wait until the host is stable for 30 min.", a.Count)
+	case a.Reason == ReasonFlapEnded:
+		return fmt.Sprintf("Stable again. %d outages from %s to %s UTC, %s down in total.",
+			a.Count, a.Since.UTC().Format("15:04"), a.At.UTC().Format("15:04"), d)
 	case a.To == wire.TintOK:
 		if a.Since.IsZero() {
 			return fmt.Sprintf("Down for %s.", d)

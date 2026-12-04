@@ -361,7 +361,7 @@ func setDefaults(k *koanf.Koanf) {
 
 	_ = k.Set("stream.legacy_samples", true)
 	_ = k.Set("stream.live_interval", "5s")
-	_ = k.Set("stream.idle_interval", "30s")
+	_ = k.Set("stream.idle_interval", "10s")
 	_ = k.Set("stream.compression", "no_context_takeover")
 
 	_ = k.Set("mcp.enabled", true)

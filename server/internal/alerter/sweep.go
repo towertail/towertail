@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/towertail/towertail/server/notify"
 	"github.com/towertail/towertail/server/store"
 )
@@ -113,6 +115,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 		}
 	}
 	e.sweepExpected(ctx, now)
+	e.sweepFlaps(ctx, now)
 }
 
 // sweepExpected alerts on nodes with no first sample after
@@ -168,5 +171,56 @@ func (e *Engine) sweepExpected(ctx context.Context, now time.Time) {
 		c.since = at
 		e.stateMu.Unlock()
 		e.emit(ctx, e.settings(ctx, nk.org), &node, c)
+	}
+}
+
+// sweepFlaps sends the summary of each flap that ended. It sends the
+// stopped reporting notification of a flapping host that is down for too
+// long. The summary has no event.
+func (e *Engine) sweepFlaps(ctx context.Context, now time.Time) {
+	ends, downs := e.flaps.due(now)
+	for _, f := range ends {
+		node, err := e.config.GetNode(ctx, f.node.org, f.node.node)
+		if err != nil {
+			e.log.Warn("alerter: sweep get node", "node_id", f.node.node, "err", err)
+			continue
+		}
+		if !node.Enabled || !e.flagsAllow(e.settings(ctx, f.node.org), &node, metricReachability, TintCritical, now) {
+			continue
+		}
+		k := stateKey{org: f.node.org, node: f.node.node, metric: metricReachability}
+		a := e.alertOf(change{
+			key: k, from: TintCritical, to: TintOK, value: f.down.Seconds(), at: f.until,
+			since: f.since, reason: notify.ReasonFlapEnded, count: f.blips,
+		}, &node)
+		a.EventID, a.AlertID = uuid.New(), f.alertID
+		e.notify(a)
+	}
+	for _, nk := range downs {
+		node, err := e.config.GetNode(ctx, nk.org, nk.node)
+		if err != nil {
+			e.log.Warn("alerter: sweep get node", "node_id", nk.node, "err", err)
+			continue
+		}
+		k := stateKey{org: nk.org, node: nk.node, metric: metricReachability}
+		e.stateMu.Lock()
+		o := e.open[k]
+		e.stateMu.Unlock()
+		if o == nil || o.ackedBy != nil || o.snoozedUntil.After(now) || !node.Enabled {
+			continue
+		}
+		if !e.flagsAllow(e.settings(ctx, nk.org), &node, metricReachability, TintCritical, now) {
+			continue
+		}
+		since := o.last.since
+		if since.IsZero() {
+			since = o.start
+		}
+		a := e.alertOf(change{
+			key: k, from: TintOK, to: TintCritical, value: now.Sub(since).Seconds(), at: now,
+			since: since, reason: notify.ReasonStoppedReporting,
+		}, &node)
+		a.EventID, a.AlertID = uuid.New(), o.id
+		e.notify(a)
 	}
 }
