@@ -1570,6 +1570,54 @@ func TestDiskHistoryInodes(t *testing.T) {
 	}
 }
 
+// Disk rows 10 days old exist only in disks_1h, from the MV. The query
+// reads the rollup: the last used value of each hour, the highest inodes.
+func TestDiskHistoryHourTier(t *testing.T) {
+	t.Parallel()
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	org, node := uuid.New(), uuid.New()
+	base := time.Now().UTC().Truncate(time.Hour).Add(-10 * 24 * time.Hour)
+	var bundles []IngestBundle
+	for h := range 3 {
+		for m := range 3 {
+			ts := base.Add(time.Duration(h)*time.Hour + time.Duration(m)*20*time.Minute)
+			bundles = append(bundles, IngestBundle{
+				Sample: SampleRow{TS: ts, OrgID: org, NodeID: node, SchemaV: 1, Errors: []string{}},
+				Disks: []DiskRow{{TS: ts, OrgID: org, NodeID: node, Mount: "/", FS: "ext4", Used: uint64(h*10 + m), Total: 100,
+					InodesUsed: u64(uint64(m)), InodesTotal: u64(1000)}},
+			})
+		}
+	}
+	if err := client.insert(ctx, bundles); err != nil {
+		t.Fatal(err)
+	}
+
+	pts, bucket, err := client.DiskHistory(ctx, RangeQuery{OrgID: org, NodeID: node, From: base, To: base.Add(3 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bucket < time.Hour {
+		t.Errorf("bucket = %v, want 1h at least", bucket)
+	}
+	if len(pts) != 3 {
+		t.Fatalf("points = %+v, want 3", pts)
+	}
+	for h, p := range pts {
+		if p.Mount != "/" || p.FS != "ext4" || p.Used != uint64(h*10+2) || p.Total != 100 || p.InodesUsed != 2 || p.InodesTotal != 1000 || !p.TS.Equal(base.Add(time.Duration(h)*time.Hour)) {
+			t.Errorf("point %d = %+v", h, p)
+		}
+	}
+
+	// A start inside an hour keeps the points of that hour.
+	pts, _, err = client.DiskHistory(ctx, RangeQuery{OrgID: org, NodeID: node, From: base.Add(30 * time.Minute), To: base.Add(3 * time.Hour)})
+	if err != nil || len(pts) != 3 {
+		t.Fatalf("mid-hour start: %d points, err %v, want 3", len(pts), err)
+	}
+}
+
 func TestHealthColumns(t *testing.T) {
 	t.Parallel()
 	client, cleanup := startClickHouse(t)

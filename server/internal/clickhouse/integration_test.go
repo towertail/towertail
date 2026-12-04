@@ -296,7 +296,7 @@ func TestMigrationsCreateExpectedTables(t *testing.T) {
 		seen[name] = true
 	}
 	want := []string{"samples_raw", "disks", "disk_io_devices", "procs_topn", "events",
-		"samples_1m", "samples_5m", "samples_1h", "procs_top_1m", "procs_top_1h", "proc_ports", "health_1m", "health_5m", "health_1h",
+		"samples_1m", "samples_5m", "samples_1h", "disks_1h", "procs_top_1m", "procs_top_1h", "proc_ports", "health_1m", "health_5m", "health_1h",
 		"agents_1m", "agents_5m", "agents_1h", "agent_sessions", "agent_sessions_1m", "agent_session_ctx", "agent_details"}
 	for _, tbl := range want {
 		if !seen[tbl] {

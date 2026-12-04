@@ -333,3 +333,51 @@ func TestAgentDetailRoundTrip(t *testing.T) {
 		t.Fatalf("other org: err = %v, want ErrNoAgentDetail", err)
 	}
 }
+
+func TestMigration00018UpDown(t *testing.T) {
+	t.Parallel()
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+	db := ch.OpenDB(client.options())
+	defer db.Close()
+	core, err := fs.Sub(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := renderMigrations(core, client.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectClickHouse, db, rendered,
+		goose.WithTableName(client.table(coreVersionTable)), goose.WithDisableGlobalRegistry(true), goose.WithIsolateDDL(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, node := uuid.New(), uuid.New()
+	ts := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	if err := client.insert(ctx, []IngestBundle{
+		{Sample: SampleRow{TS: ts, OrgID: org, NodeID: node, SchemaV: 1, Errors: []string{}}, Disks: []DiskRow{
+			{TS: ts, OrgID: org, NodeID: node, Mount: "/", FS: "ext4", Used: 5, Total: 10},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 17); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	for _, tbl := range []string{"disks_1h", "disks_1h_mv"} {
+		if tableExists(t, client, tbl) {
+			t.Errorf("table %s still exists after down", tbl)
+		}
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	// The backfill fills the rollup from the raw rows.
+	waitCount(t, client, "SELECT count() FROM "+client.table("disks_1h")+" WHERE node_id = ?", node, 1)
+	var used uint64
+	if err := client.conn.QueryRow(ctx, "SELECT argMaxMerge(used) FROM "+client.table("disks_1h")+" WHERE node_id = ?", node).Scan(&used); err != nil || used != 5 {
+		t.Fatalf("backfilled used = %d, err %v, want 5", used, err)
+	}
+}
