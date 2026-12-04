@@ -26,6 +26,9 @@ public sealed partial class ServerEditWindow : Window
         (AlertSignal.Procs, "Processes"), (AlertSignal.Zombies, "Zombies"), (AlertSignal.Pids, "PID use"),
         (AlertSignal.Files, "Open files"), (AlertSignal.Inodes, "Inodes"),
         (AlertSignal.MemPressure, "Memory pressure"), (AlertSignal.IoPressure, "I/O pressure"),
+        (AlertSignal.DockerVolumes, "Docker volumes"), (AlertSignal.DockerSpace, "Docker space"),
+        (AlertSignal.NetworkMounts, "Network mounts"), (AlertSignal.CollectorTimeouts, "Collector timeouts"),
+        (AlertSignal.SampleTime, "Sample time"),
     };
 
     public ServerEditWindow()

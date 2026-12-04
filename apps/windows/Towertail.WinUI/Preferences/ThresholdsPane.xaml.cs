@@ -35,6 +35,9 @@ public sealed partial class ThresholdsPane : UserControl
             (ProcsMute, AlertSignal.Procs), (ZombiesMute, AlertSignal.Zombies),
             (PidsMute, AlertSignal.Pids), (FilesMute, AlertSignal.Files), (InodesMute, AlertSignal.Inodes),
             (MemPressureMute, AlertSignal.MemPressure), (IoPressureMute, AlertSignal.IoPressure),
+            (DockerVolumesMute, AlertSignal.DockerVolumes), (DockerSpaceMute, AlertSignal.DockerSpace),
+            (NetworkMountsMute, AlertSignal.NetworkMounts), (CollectorTimeoutsMute, AlertSignal.CollectorTimeouts),
+            (SampleTimeMute, AlertSignal.SampleTime),
         };
         AddLimitRow("PID use", "\uE9F5", 100, l => l.Pids, (l, p) => l with { Pids = p });
         AddLimitRow("Open files", "\uE8A5", 100, l => l.Files, (l, p) => l with { Files = p });
@@ -42,6 +45,11 @@ public sealed partial class ThresholdsPane : UserControl
         AddLimitRow("Memory pressure · Linux", "\uEEA0", 1, l => l.MemPressure, (l, p) => l with { MemPressure = p });
         AddLimitRow("Memory pressure · macOS", "\uEEA0", 1, l => l.MacMemPressure, (l, p) => l with { MacMemPressure = p });
         AddLimitRow("I/O pressure", "\uE950", 1, l => l.IoPressure, (l, p) => l with { IoPressure = p });
+        AddScoreRow(ThresholdMetric.DockerVolumes, "\uE7B8", l => l.DockerVolumes, (l, p) => l with { DockerVolumes = p });
+        AddScoreRow(ThresholdMetric.DockerSpace, "\uE74D", l => l.DockerSpace, (l, p) => l with { DockerSpace = p });
+        AddScoreRow(ThresholdMetric.NetworkMounts, "\uE968", l => l.NetworkMounts, (l, p) => l with { NetworkMounts = p });
+        AddScoreRow(ThresholdMetric.CollectorTimeouts, "\uE916", l => l.CollectorTimeouts, (l, p) => l with { CollectorTimeouts = p });
+        AddScoreRow(ThresholdMetric.SampleTime, "\uE823", l => l.SampleTime, (l, p) => l with { SampleTime = p });
         BuildAiRows();
         var remote = env.Backend is RemoteBackend;
         foreach (var (box, signal) in _mutes)
@@ -118,14 +126,20 @@ public sealed partial class ThresholdsPane : UserControl
         return grid;
     }
 
-    private void AddLimitRow(string title, string glyph, double scale,
+    private void AddScoreRow(ThresholdMetric m, string glyph,
         Func<HealthLimits, ThresholdPair> get, Func<HealthLimits, ThresholdPair, HealthLimits> set)
+        => AddLimitRow(m.Title(), glyph, m.Scale(), get, set, m.Unit(), ScoreLimitRows, m.InputMax());
+
+    private void AddLimitRow(string title, string glyph, double scale,
+        Func<HealthLimits, ThresholdPair> get, Func<HealthLimits, ThresholdPair, HealthLimits> set,
+        string unit = "%", StackPanel? panel = null, double? max = null)
     {
         var style = (Style)Resources["ThresholdNumberBox"];
         var caption = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
         var secondary = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
         var warn = new NumberBox { Style = style, Width = 130 };
         var critical = new NumberBox { Style = style, Width = 130 };
+        if (max is double top) warn.Maximum = critical.Maximum = top;
 
         var grid = new Grid { Style = (Style)Resources["SettingsRowGrid"], ColumnSpacing = 16 };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, new GridLength(36) })
@@ -136,10 +150,11 @@ public sealed partial class ThresholdsPane : UserControl
             Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
         }, 1));
-        grid.Children.Add(Placed(LabeledBox("Warn %", warn, caption, secondary, 0), 2));
-        grid.Children.Add(Placed(LabeledBox("Critical %", critical, caption, secondary, 16), 3));
+        var suffix = unit.Length == 0 ? "" : " " + unit;
+        grid.Children.Add(Placed(LabeledBox("Warn" + suffix, warn, caption, secondary, 0), 2));
+        grid.Children.Add(Placed(LabeledBox("Critical" + suffix, critical, caption, secondary, 16), 3));
 
-        HealthLimitRows.Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Child = grid });
+        (panel ?? HealthLimitRows).Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Child = grid });
         _limitRows.Add(new HealthLimitRow(scale, get, set, warn, critical));
     }
 

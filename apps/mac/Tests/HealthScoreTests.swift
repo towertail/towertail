@@ -67,6 +67,32 @@ final class HealthScoreTests: XCTestCase {
         XCTAssertEqual(s.tint, .warn)
     }
 
+    func testNewChecksScoreAndMute() {
+        let info = HealthInfo(
+            procs: 10,
+            mounts: MountInfo(local: 2, network: 282, virtual: 9),
+            docker: DockerInfo(volumes: 253, volumesUnused: 234, images: 34, imagesUnused: 24, containers: 17,
+                               containersStopped: 17, buildCache: 126,
+                               reclaimable: DockerBytes(volumes: 0, images: 0, containers: 0, buildCache: 0, total: 63_500_000_000)),
+            sampler: SamplerInfo(sampleMs: 900, timeouts10m: 1, timeoutCollectors: ["ports"])
+        )
+        let s = score(info: info)
+        func part(_ sig: HealthStatus.Signal) -> HealthScore.Part? { s.parts.first { $0.check == .signal(sig) } }
+        XCTAssertEqual(part(.dockerVolumes)?.score ?? 0, HealthScore.score(value: 234, warn: 50, critical: 200), accuracy: 0.01)
+        XCTAssertEqual(part(.dockerSpace)?.score ?? 0, HealthScore.score(value: 63.5e9, warn: 20e9, critical: 50e9), accuracy: 0.01)
+        XCTAssertEqual(part(.networkMounts)?.tint, .critical)
+        XCTAssertEqual(part(.collectorTimeouts)?.score, 80)
+        XCTAssertEqual(part(.sampleTime)?.value ?? 0, 0.9, accuracy: 0.001)
+        XCTAssertEqual(part(.sampleTime)?.limit, ThresholdPair(warn: 5, critical: 10))
+        XCTAssertEqual(part(.dockerVolumes)?.label, "Unused Docker volumes")
+        XCTAssertEqual(s.tint, .critical)
+
+        let muted = score(info: info, muted: MutedSignals([.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts]))
+        XCTAssertNil(muted.parts.first { $0.check == .signal(.dockerVolumes) })
+        XCTAssertEqual(muted.tint, .nominal)
+        XCTAssertNotNil(muted.parts.first { $0.check == .signal(.sampleTime) })
+    }
+
     func testNoPartsScores100() {
         let s = score()
         XCTAssertEqual(s.score, 100)

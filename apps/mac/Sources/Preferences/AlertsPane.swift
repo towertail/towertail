@@ -65,7 +65,7 @@ struct AlertsPane: View {
                             healthRow(m, title: "Memory pressure · macOS", help: "Memory in use (100 − free %)",
                                       pair: macPressureBinding, note: nil)
                         } else {
-                            healthRow(m, note: m == .inodes ? "At once" : nil)
+                            healthRow(m, note: m == .inodes ? "At once" : m.isScoreOnly ? "Score only, no alert" : nil)
                         }
                     }
                 }

@@ -26,14 +26,16 @@ final class WorkbenchSeries {
 
     private static let railMetrics = ["cpu", "mem", "load", "disk", "net_rx", "net_tx", "disk_read", "disk_write"]
     private static let healthMetrics = ["procs", "zombies", "pids", "files", "inodes"]
+    /// Docker volumes and mounts are counts, Docker space is in bytes, sample time is in seconds.
+    static let checkMetrics = ["docker_volumes", "docker_reclaim", "network_mounts", "collector_timeouts", "sample_time"]
 
-    /// The names for one tab. The server takes 16 at most. Mac hosts have the
-    /// pressure `mem_pressure`; Linux hosts have PSI.
+    /// The names for one tab. The server takes 24 at most; older servers take
+    /// 16. Mac hosts have the pressure `mem_pressure`; Linux hosts have PSI.
     static func metrics(for tab: HostTab, linux: Bool) -> [String] {
         let pressure = linux ? ["psi_mem", "psi_mem_full", "psi_io_full"] : ["mem_pressure"]
         switch tab {
         case .overview: return railMetrics + healthMetrics + pressure
-        case .health: return ["cpu", "mem", "disk"] + healthMetrics + pressure
+        case .health: return ["cpu", "mem", "disk"] + healthMetrics + pressure + checkMetrics
         case .processes, .agents: return ["cpu"]
         case .disks: return ["disk", "inodes", "disk_read", "disk_write"]
         case .alerts, .settings: return []
@@ -65,7 +67,7 @@ final class WorkbenchSeries {
         loading = true
         error = nil
         do {
-            async let history = loader.window(host: host, metrics: metrics, window: window, step: step)
+            async let history = Self.history(loader, host: host, metrics: metrics, window: window, step: step)
             async let mounts: RemoteDiskHistory? = tab == .disks ? loader.disks(host: host, window: window) : nil
             let (h, d) = try await (history, mounts)
             guard !Task.isCancelled, key == next else { return }
@@ -80,6 +82,19 @@ final class WorkbenchSeries {
             self.error = CloudHistoryError.message(error)
         }
         loading = false
+    }
+
+    /// A server older than the check metrics rejects their names with 400.
+    /// Then load again without them.
+    private static func history(
+        _ loader: any CloudHistoryLoader, host: UUID, metrics: [String], window: ClosedRange<Date>, step: Duration
+    ) async throws -> RemoteHistoryResponse {
+        do {
+            return try await loader.window(host: host, metrics: metrics, window: window, step: step)
+        } catch RemoteClient.RemoteError.http(400, _) where metrics.contains(where: checkMetrics.contains) {
+            let older = metrics.filter { !checkMetrics.contains($0) }
+            return try await loader.window(host: host, metrics: older, window: window, step: step)
+        }
     }
 
     /// The REST points of a metric, then the live points after the last one.
@@ -115,7 +130,7 @@ final class WorkbenchSeries {
     func scorePoints(thresholds t: MetricThresholds, muted: MutedSignals, linux: Bool) -> [MetricPoint] {
         var rows: [Date: [String: Double]] = [:]
         for name in ["cpu", "mem", "disk", "procs", "zombies", "pids", "files", "inodes",
-                     "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full"] {
+                     "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full"] + Self.checkMetrics {
             for p in series[name] ?? [] { rows[p.t, default: [:]][name] = p.v }
         }
         return rows.keys.sorted().compactMap { time in
@@ -133,6 +148,11 @@ final class WorkbenchSeries {
             add("pids", t[.pids], muted: muted.mutes(HealthStatus.Signal.pids))
             add("files", t[.files], muted: muted.mutes(HealthStatus.Signal.files))
             add("inodes", t[.inodes], muted: muted.mutes(HealthStatus.Signal.inodes))
+            add("docker_volumes", t[.dockerVolumes], muted: muted.mutes(HealthStatus.Signal.dockerVolumes))
+            add("docker_reclaim", t[.dockerSpace], muted: muted.mutes(HealthStatus.Signal.dockerSpace))
+            add("network_mounts", t[.networkMounts], muted: muted.mutes(HealthStatus.Signal.networkMounts))
+            add("collector_timeouts", t[.collectorTimeouts], muted: muted.mutes(HealthStatus.Signal.collectorTimeouts))
+            add("sample_time", t[.sampleTime], muted: muted.mutes(HealthStatus.Signal.sampleTime))
             if linux {
                 if let some = r["psi_mem"], !muted.mutes(HealthStatus.Signal.memPressure) {
                     scores.append(HealthScore.psiScore(some: some, full: r["psi_mem_full"] ?? 0, pair: t.health.memPressure))

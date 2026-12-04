@@ -62,7 +62,8 @@ private struct ThresholdField: View {
             Text(unit)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 10, alignment: .leading)
+                .frame(minWidth: 10, alignment: .leading)
+                .fixedSize()
         }
         .frame(width: ThresholdColumns.value)
         .onAppear { text = Self.format(value) }

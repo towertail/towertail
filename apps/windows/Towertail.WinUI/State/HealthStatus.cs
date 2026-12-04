@@ -4,14 +4,20 @@ namespace Towertail.WinUI.State;
 
 public enum HealthLevel { Nominal, Warn, Critical }
 
-public enum HealthSignal { Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes, LongProc }
+public enum HealthSignal
+{
+    Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes,
+    DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+    LongProc,
+}
 
 public sealed record HealthReason(HealthSignal Signal, HealthLevel Level, string Text);
 
 /// <summary>
 /// Host health verdict for one sample: the worst level across all rules plus one reason per
 /// rule that tripped, critical first. Mirrors the Mac HealthStatus. All limits come from
-/// <see cref="MetricThresholds"/>.
+/// <see cref="MetricThresholds"/>. Score-only reasons are in <see cref="Reasons"/> but do not
+/// set <see cref="Level"/> and are not in the texts of the card and the notification.
 /// </summary>
 public sealed record HealthStatus(
     HealthLevel Level,
@@ -21,15 +27,25 @@ public sealed record HealthStatus(
 {
     public static readonly HealthStatus Nominal = new(HealthLevel.Nominal, Array.Empty<HealthReason>(), null);
 
-    /// <summary>First reason plus "+N more", or null when nominal.</summary>
-    public string? Summary => Reasons.Count switch
-    {
-        0 => null,
-        1 => Reasons[0].Text,
-        _ => $"{Reasons[0].Text} +{Reasons.Count - 1} more",
-    };
+    /// <summary>The reasons that can alert: all except the score-only ones.</summary>
+    public IReadOnlyList<HealthReason> Alerting => Reasons.Where(r => !r.Signal.IsScoreOnly()).ToList();
 
-    public string Body => string.Join(" · ", Reasons.Select(r => r.Text));
+    /// <summary>First alerting reason plus "+N more", or null when there is none.</summary>
+    public string? Summary
+    {
+        get
+        {
+            var a = Alerting;
+            return a.Count switch
+            {
+                0 => null,
+                1 => a[0].Text,
+                _ => $"{a[0].Text} +{a.Count - 1} more",
+            };
+        }
+    }
+
+    public string Body => string.Join(" · ", Alerting.Select(r => r.Text));
 
     /// <summary>Worst level among the reasons for <paramref name="signal"/>.</summary>
     public HealthLevel TintOf(HealthSignal signal)
@@ -37,7 +53,7 @@ public sealed record HealthStatus(
 
     /// <summary>Worst level among the reasons not from <paramref name="signal"/>.</summary>
     public HealthLevel LevelExcluding(HealthSignal signal)
-        => Reasons.Where(r => r.Signal != signal).Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
+        => Alerting.Where(r => r.Signal != signal).Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
 
     /// <summary>
     /// Level for the health sustain window. Inodes alert at once like disk space, and long
@@ -47,8 +63,9 @@ public sealed record HealthStatus(
         => Unmuted(muted).Where(r => r.Signal is not (HealthSignal.Inodes or HealthSignal.LongProc))
             .Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
 
+    /// <summary>The alerting reasons that are not muted.</summary>
     public IReadOnlyList<HealthReason> Unmuted(MutedSignals muted)
-        => muted.IsEmpty ? Reasons : Reasons.Where(r => !muted.Mutes(r.Signal)).ToList();
+        => Alerting.Where(r => !muted.Mutes(r.Signal)).ToList();
 
     /// <summary>Notification body without the muted signals.</summary>
     public string BodyExcept(MutedSignals muted) => string.Join(" · ", Unmuted(muted).Select(r => r.Text));
@@ -104,12 +121,29 @@ public sealed record HealthStatus(
             }
         }
 
+        // Same texts as the server checks.
+        if (h?.Docker is { } dk && string.IsNullOrEmpty(dk.Error))
+        {
+            Add(reasons, HealthSignal.DockerVolumes, Ratio(dk.VolumesUnused, limits.DockerVolumes), $"{N(dk.VolumesUnused)} unused Docker volumes");
+            Add(reasons, HealthSignal.DockerSpace, Ratio(dk.Reclaimable.Total, limits.DockerSpace), $"Docker space to free {Gigabytes(dk.Reclaimable.Total)}");
+        }
+        if (h?.Mounts is { } mt)
+            Add(reasons, HealthSignal.NetworkMounts, Ratio(mt.Network, limits.NetworkMounts), $"{N(mt.Network)} network mounts");
+        if (h?.Sampler is { } sm)
+        {
+            var text = $"{N(sm.Timeouts10m)} collector timeouts in 10 min";
+            if (sm.TimeoutCollectors is { Count: > 0 } tc) text += $" ({string.Join(", ", tc)})";
+            Add(reasons, HealthSignal.CollectorTimeouts, Ratio(sm.Timeouts10m, limits.CollectorTimeouts), text);
+            var sec = sm.SampleMs / 1000.0;
+            Add(reasons, HealthSignal.SampleTime, Ratio(sec, limits.SampleTime), $"Sample took {sec.ToString("0.0", CultureInfo.InvariantCulture)} s");
+        }
+
         foreach (var p in longProcs ?? Array.Empty<LongProc>())
             Add(reasons, HealthSignal.LongProc, HealthLevel.Warn, LongProcText(p, now ?? DateTime.UtcNow));
 
         // Stable sort: critical first, rule order kept within a level.
         var ordered = reasons.OrderByDescending(r => r.Level).ToList();
-        var level = ordered.Count == 0 ? HealthLevel.Nominal : ordered[0].Level;
+        var level = ordered.Where(r => !r.Signal.IsScoreOnly()).Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
         return new HealthStatus(level, ordered, h, disks);
     }
 
@@ -135,6 +169,9 @@ public sealed record HealthStatus(
         => used is long u && max is long m && m > 0 ? (double)u / m : null;
 
     private static string N(int v) => v.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>Decimal GB with one digit, as on the server.</summary>
+    public static string Gigabytes(long bytes) => $"{(bytes / 1e9).ToString("0.0", CultureInfo.InvariantCulture)} GB";
     private static string Pct(double f) => $"{Math.Round(f * 100):0}%";
 }
 
@@ -150,6 +187,16 @@ public static class HealthSignalExtensions
         HealthSignal.Inodes => AlertSignal.Inodes,
         HealthSignal.MemPressure => AlertSignal.MemPressure,
         HealthSignal.IoPressure => AlertSignal.IoPressure,
+        HealthSignal.DockerVolumes => AlertSignal.DockerVolumes,
+        HealthSignal.DockerSpace => AlertSignal.DockerSpace,
+        HealthSignal.NetworkMounts => AlertSignal.NetworkMounts,
+        HealthSignal.CollectorTimeouts => AlertSignal.CollectorTimeouts,
+        HealthSignal.SampleTime => AlertSignal.SampleTime,
         _ => null,
     };
+
+    /// <summary>True for a check that counts only in the score.</summary>
+    public static bool IsScoreOnly(this HealthSignal s)
+        => s is HealthSignal.DockerVolumes or HealthSignal.DockerSpace or HealthSignal.NetworkMounts
+            or HealthSignal.CollectorTimeouts or HealthSignal.SampleTime;
 }

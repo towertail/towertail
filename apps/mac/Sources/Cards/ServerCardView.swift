@@ -111,7 +111,7 @@ struct ServerCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
-        .help(vm.health.reasons.map(\.text).joined(separator: "\n"))
+        .help(vm.health.alertReasons.map(\.text).joined(separator: "\n"))
     }
 
     private var header: some View {
@@ -250,10 +250,10 @@ struct ServerCardView: View {
         }
     }
 
-    /// Cloud sends a point every 30 s when nobody looks (5 s while the
-    /// popover shows the card), so the sparkline spans 30 min.
+    /// Cloud sends a point every 10 s when nobody looks (5 s while the
+    /// popover shows the card).
     private var sparklineInterval: Int {
-        vm.liveSource == .cloud ? 30 : serverSettings.pollingInterval(for: vm.kind)
+        vm.liveSource == .cloud ? 10 : serverSettings.pollingInterval(for: vm.kind)
     }
 
     private var metricGrid: some View {

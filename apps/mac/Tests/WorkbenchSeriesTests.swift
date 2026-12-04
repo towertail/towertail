@@ -23,6 +23,41 @@ final class WorkbenchSeriesTests: XCTestCase {
         XCTAssertLessThanOrEqual(fake.windowCalls.map(\.metrics.count).max() ?? 0, 16)
     }
 
+    func testHealthTabMetricsAtMost16() {
+        for linux in [true, false] {
+            let names = WorkbenchSeries.metrics(for: .health, linux: linux)
+            XCTAssertLessThanOrEqual(names.count, 16, "linux \(linux)")
+            XCTAssertEqual(Set(names).count, names.count)
+            for m in WorkbenchSeries.checkMetrics { XCTAssertTrue(names.contains(m), m) }
+        }
+        XCTAssertFalse(WorkbenchSeries.metrics(for: .overview, linux: true).contains("sample_time"))
+    }
+
+    func testOlderServerLoadsHealthWithoutCheckMetrics() async {
+        let fake = FakeCloudLoader()
+        fake.rejectedMetrics = Set(WorkbenchSeries.checkMetrics)
+        fake.windowSeries["procs"] = [(to, 300)]
+        let sut = WorkbenchSeries()
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), loader: fake)
+        XCTAssertNil(sut.error)
+        XCTAssertEqual(fake.windowCalls.count, 2)
+        XCTAssertFalse(fake.windowCalls[1].metrics.contains("docker_volumes"))
+        XCTAssertEqual(sut.series["procs"]?.first?.v, 300)
+    }
+
+    func testScorePointsUseCheckSeries() async {
+        let fake = FakeCloudLoader()
+        fake.windowSeries["docker_volumes"] = [(to, 250)]
+        fake.windowSeries["sample_time"] = [(to, 1)]
+        let sut = WorkbenchSeries()
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), loader: fake)
+        let t = MetricThresholds.defaults
+        let loud = sut.scorePoints(thresholds: t, muted: .empty, linux: false)
+        XCTAssertEqual(loud.last?.v ?? 100, HealthScore.score(value: 250, warn: 50, critical: 200), accuracy: 0.01)
+        let quiet = sut.scorePoints(thresholds: t, muted: MutedSignals([.dockerVolumes]), linux: false)
+        XCTAssertGreaterThan(quiet.last?.v ?? 0, 81)
+    }
+
     func testLivePointsAppendAfterLastRestPoint() async {
         let fake = FakeCloudLoader()
         fake.windowSeries["cpu"] = [(to.addingTimeInterval(-20), 50), (to.addingTimeInterval(-10), 100)]

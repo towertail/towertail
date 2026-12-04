@@ -111,7 +111,8 @@ struct WorkbenchFrame: Equatable {
         out[.health] = one("Score", WB.health, score)
         series = out
         var extra: [String: [MetricPoint]] = [:]
-        for name in ["procs", "zombies", "pids", "files", "inodes", "mem_pressure", "psi_mem", "psi_io_full"] {
+        for name in ["procs", "zombies", "pids", "files", "inodes", "mem_pressure", "psi_mem", "psi_io_full"]
+            + WorkbenchSeries.checkMetrics {
             extra[name] = pts(name, name == "procs" ? vm.procCount : nil)
         }
         named = extra

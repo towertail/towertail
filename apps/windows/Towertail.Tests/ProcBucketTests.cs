@@ -44,7 +44,7 @@ public sealed class ProcBucketTests
 
     [Fact]
     public void RawLabelNamesCadence()
-        => ProcBucket.Of(Now, Now).Label.Should().Be("each sample (live 5 s · idle 30 s)");
+        => ProcBucket.Of(Now, Now).Label.Should().Be("each sample (live 5 s · idle 10 s)");
 
     [Fact]
     public void TierNames()

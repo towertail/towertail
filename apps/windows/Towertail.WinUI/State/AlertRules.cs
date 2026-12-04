@@ -410,7 +410,11 @@ public sealed class SustainWindow
 
 /// <summary>A signal that the user can mute. Wire names match ThresholdMetric on the Mac.</summary>
 /// <remarks><c>Long</c> is the long-running process alert. Only a cloud rule set holds it.</remarks>
-public enum AlertSignal { Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure, Long }
+public enum AlertSignal
+{
+    Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure, Long,
+    DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+}
 
 /// <summary>
 /// Signals that send no notification and do not tint the tray icon

@@ -13,7 +13,9 @@ struct ThresholdPair: Codable, Sendable, Equatable {
 
 /// Host health limits other than process and zombie counts.
 /// PID use, open files and inodes are fractions. Linux pressure is PSI avg10
-/// percent. macOS pressure is the percent of memory in use.
+/// percent. macOS pressure is the percent of memory in use. Docker volumes
+/// and network mounts are counts. Docker space is in bytes. Collector
+/// timeouts are a count in 10 minutes. Sample time is in seconds.
 struct HealthLimits: Codable, Sendable, Equatable {
     var pids: ThresholdPair
     var files: ThresholdPair
@@ -23,8 +25,18 @@ struct HealthLimits: Codable, Sendable, Equatable {
     var ioPressure: ThresholdPair
     /// macOS memory in use (`mem_pressure_pct`), in percent.
     var macMemPressure: ThresholdPair
+    var dockerVolumes: ThresholdPair
+    var dockerSpace: ThresholdPair
+    var networkMounts: ThresholdPair
+    var collectorTimeouts: ThresholdPair
+    var sampleTime: ThresholdPair
 
     static let macMemPressureDefault = ThresholdPair(warn: 80, critical: 90)
+    static let dockerVolumesDefault = ThresholdPair(warn: 50, critical: 200)
+    static let dockerSpaceDefault = ThresholdPair(warn: 20e9, critical: 50e9)
+    static let networkMountsDefault = ThresholdPair(warn: 100, critical: 250)
+    static let collectorTimeoutsDefault = ThresholdPair(warn: 1, critical: 3)
+    static let sampleTimeDefault = ThresholdPair(warn: 5, critical: 10)
 
     static let defaults = HealthLimits(
         pids: ThresholdPair(warn: 0.70, critical: 0.90),
@@ -36,16 +48,29 @@ struct HealthLimits: Codable, Sendable, Equatable {
 
     init(pids: ThresholdPair, files: ThresholdPair, inodes: ThresholdPair,
          memPressure: ThresholdPair, ioPressure: ThresholdPair,
-         macMemPressure: ThresholdPair = HealthLimits.macMemPressureDefault) {
+         macMemPressure: ThresholdPair = HealthLimits.macMemPressureDefault,
+         dockerVolumes: ThresholdPair = HealthLimits.dockerVolumesDefault,
+         dockerSpace: ThresholdPair = HealthLimits.dockerSpaceDefault,
+         networkMounts: ThresholdPair = HealthLimits.networkMountsDefault,
+         collectorTimeouts: ThresholdPair = HealthLimits.collectorTimeoutsDefault,
+         sampleTime: ThresholdPair = HealthLimits.sampleTimeDefault) {
         self.pids = pids
         self.files = files
         self.inodes = inodes
         self.memPressure = memPressure
         self.ioPressure = ioPressure
         self.macMemPressure = macMemPressure
+        self.dockerVolumes = dockerVolumes
+        self.dockerSpace = dockerSpace
+        self.networkMounts = networkMounts
+        self.collectorTimeouts = collectorTimeouts
+        self.sampleTime = sampleTime
     }
 
-    enum CodingKeys: String, CodingKey { case pids, files, inodes, memPressure, ioPressure, macMemPressure }
+    enum CodingKeys: String, CodingKey {
+        case pids, files, inodes, memPressure, ioPressure, macMemPressure
+        case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -56,7 +81,12 @@ struct HealthLimits: Codable, Sendable, Equatable {
             inodes: try c.decodeIfPresent(ThresholdPair.self, forKey: .inodes) ?? d.inodes,
             memPressure: try c.decodeIfPresent(ThresholdPair.self, forKey: .memPressure) ?? d.memPressure,
             ioPressure: try c.decodeIfPresent(ThresholdPair.self, forKey: .ioPressure) ?? d.ioPressure,
-            macMemPressure: try c.decodeIfPresent(ThresholdPair.self, forKey: .macMemPressure) ?? d.macMemPressure
+            macMemPressure: try c.decodeIfPresent(ThresholdPair.self, forKey: .macMemPressure) ?? d.macMemPressure,
+            dockerVolumes: try c.decodeIfPresent(ThresholdPair.self, forKey: .dockerVolumes) ?? d.dockerVolumes,
+            dockerSpace: try c.decodeIfPresent(ThresholdPair.self, forKey: .dockerSpace) ?? d.dockerSpace,
+            networkMounts: try c.decodeIfPresent(ThresholdPair.self, forKey: .networkMounts) ?? d.networkMounts,
+            collectorTimeouts: try c.decodeIfPresent(ThresholdPair.self, forKey: .collectorTimeouts) ?? d.collectorTimeouts,
+            sampleTime: try c.decodeIfPresent(ThresholdPair.self, forKey: .sampleTime) ?? d.sampleTime
         )
     }
 }
@@ -65,11 +95,22 @@ struct HealthLimits: Codable, Sendable, Equatable {
 enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
     case cpu, mem, disk, procs, zombies
     case pids, files, inodes, memPressure, ioPressure
+    case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
 
     static let usage: [ThresholdMetric] = [.cpu, .mem, .disk]
-    static let health: [ThresholdMetric] = [.procs, .zombies, .pids, .files, .inodes, .memPressure, .ioPressure]
+    static let health: [ThresholdMetric] = [
+        .procs, .zombies, .pids, .files, .inodes, .memPressure, .ioPressure,
+        .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime,
+    ]
     /// Health checks behind "More checks" in the Alerts tab.
-    static let moreHealth: [ThresholdMetric] = [.pids, .files, .inodes, .memPressure, .ioPressure]
+    static let moreHealth: [ThresholdMetric] = [
+        .pids, .files, .inodes, .memPressure, .ioPressure,
+        .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime,
+    ]
+    /// Checks that change the health score but never alert (server `ScoreOnlyMetrics`).
+    static let scoreOnly: Set<ThresholdMetric> = [.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime]
+
+    var isScoreOnly: Bool { Self.scoreOnly.contains(self) }
 
     var id: String { rawValue }
 
@@ -85,6 +126,11 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         case .inodes: return "Inodes"
         case .memPressure: return "Memory pressure"
         case .ioPressure: return "I/O pressure"
+        case .dockerVolumes: return "Unused Docker volumes"
+        case .dockerSpace: return "Docker space to free"
+        case .networkMounts: return "Network mounts"
+        case .collectorTimeouts: return "Collector timeouts"
+        case .sampleTime: return "Sample time"
         }
     }
 
@@ -100,6 +146,10 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
             default: return "\(mac) \(linux)"
             }
         case .ioPressure: return "PSI avg10, full."
+        case .dockerSpace: return "Space that a Docker prune frees."
+        case .networkMounts: return "OrbStack makes one NFS mount for each Docker volume and image."
+        case .collectorTimeouts: return "Collector timeouts in the last 10 minutes."
+        case .sampleTime: return "Time that one sample takes on the host."
         default: return nil
         }
     }
@@ -109,15 +159,39 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .cpu, .mem, .disk, .pids, .files, .inodes: return true
         case .procs, .zombies, .memPressure, .ioPressure: return false
+        case .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime: return false
         }
     }
 
-    var isCount: Bool { self == .procs || self == .zombies }
+    var isCount: Bool {
+        switch self {
+        case .procs, .zombies, .dockerVolumes, .networkMounts, .collectorTimeouts: return true
+        default: return false
+        }
+    }
 
-    /// Factor from the stored value to the value the user edits.
-    var scale: Double { isFraction ? 100 : 1 }
-    var unit: String { isCount ? "" : "%" }
-    var range: ClosedRange<Double> { isCount ? 1...1_000_000 : 1...100 }
+    /// Factor from the stored value to the value the user edits. Docker
+    /// space edits in GB.
+    var scale: Double {
+        if self == .dockerSpace { return 1e-9 }
+        return isFraction ? 100 : 1
+    }
+
+    var unit: String {
+        switch self {
+        case .dockerSpace: return "GB"
+        case .sampleTime: return "s"
+        default: return isCount ? "" : "%"
+        }
+    }
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .dockerSpace: return 1...100_000
+        case .sampleTime: return 1...60
+        default: return isCount ? 1...1_000_000 : 1...100
+        }
+    }
 
     /// The alert rule that times this metric.
     var alertMetric: Metric {
@@ -140,7 +214,10 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
 
     func format(_ v: Double) -> String {
         if isCount { return Int(v).formatted(.number.grouping(.automatic)) }
-        return "\(Int((v * scale).rounded()))%"
+        switch self {
+        case .dockerSpace, .sampleTime: return "\(Int((v * scale).rounded())) \(unit)"
+        default: return "\(Int((v * scale).rounded()))%"
+        }
     }
 }
 
@@ -244,6 +321,11 @@ struct MetricThresholds: Sendable, Equatable, Codable {
             case .inodes: return health.inodes
             case .memPressure: return health.memPressure
             case .ioPressure: return health.ioPressure
+            case .dockerVolumes: return health.dockerVolumes
+            case .dockerSpace: return health.dockerSpace
+            case .networkMounts: return health.networkMounts
+            case .collectorTimeouts: return health.collectorTimeouts
+            case .sampleTime: return health.sampleTime
             }
         }
         set {
@@ -262,6 +344,11 @@ struct MetricThresholds: Sendable, Equatable, Codable {
             case .inodes: health.inodes = newValue
             case .memPressure: health.memPressure = newValue
             case .ioPressure: health.ioPressure = newValue
+            case .dockerVolumes: health.dockerVolumes = newValue
+            case .dockerSpace: health.dockerSpace = newValue
+            case .networkMounts: health.networkMounts = newValue
+            case .collectorTimeouts: health.collectorTimeouts = newValue
+            case .sampleTime: health.sampleTime = newValue
             }
         }
     }
@@ -292,11 +379,19 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
     var inodes: ThresholdPair?
     var memPressure: ThresholdPair?
     var ioPressure: ThresholdPair?
+    var dockerVolumes: ThresholdPair?
+    var dockerSpace: ThresholdPair?
+    var networkMounts: ThresholdPair?
+    var collectorTimeouts: ThresholdPair?
+    var sampleTime: ThresholdPair?
 
     init(cpu: ThresholdPair? = nil, mem: ThresholdPair? = nil, disk: ThresholdPair? = nil,
          procs: ThresholdPair? = nil, zombies: ThresholdPair? = nil,
          pids: ThresholdPair? = nil, files: ThresholdPair? = nil, inodes: ThresholdPair? = nil,
-         memPressure: ThresholdPair? = nil, ioPressure: ThresholdPair? = nil) {
+         memPressure: ThresholdPair? = nil, ioPressure: ThresholdPair? = nil,
+         dockerVolumes: ThresholdPair? = nil, dockerSpace: ThresholdPair? = nil,
+         networkMounts: ThresholdPair? = nil, collectorTimeouts: ThresholdPair? = nil,
+         sampleTime: ThresholdPair? = nil) {
         self.cpu = cpu
         self.mem = mem
         self.disk = disk
@@ -307,6 +402,11 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
         self.inodes = inodes
         self.memPressure = memPressure
         self.ioPressure = ioPressure
+        self.dockerVolumes = dockerVolumes
+        self.dockerSpace = dockerSpace
+        self.networkMounts = networkMounts
+        self.collectorTimeouts = collectorTimeouts
+        self.sampleTime = sampleTime
     }
 
     /// The old all-or-nothing override set CPU, memory and disk only.
@@ -331,6 +431,11 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
             case .inodes: return inodes
             case .memPressure: return memPressure
             case .ioPressure: return ioPressure
+            case .dockerVolumes: return dockerVolumes
+            case .dockerSpace: return dockerSpace
+            case .networkMounts: return networkMounts
+            case .collectorTimeouts: return collectorTimeouts
+            case .sampleTime: return sampleTime
             }
         }
         set {
@@ -345,6 +450,11 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
             case .inodes: inodes = newValue
             case .memPressure: memPressure = newValue
             case .ioPressure: ioPressure = newValue
+            case .dockerVolumes: dockerVolumes = newValue
+            case .dockerSpace: dockerSpace = newValue
+            case .networkMounts: networkMounts = newValue
+            case .collectorTimeouts: collectorTimeouts = newValue
+            case .sampleTime: sampleTime = newValue
             }
         }
     }

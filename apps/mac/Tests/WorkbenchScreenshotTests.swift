@@ -46,7 +46,8 @@ final class WorkbenchScreenshotTests: XCTestCase {
     }
 
     /// A host with 100 minutes of varied samples and a few busy processes.
-    private func filledVM(node: Node) -> ServerViewModel {
+    /// `checks` adds the Docker, mount and sampler blocks.
+    private func filledVM(node: Node, checks: Bool = false) -> ServerViewModel {
         let vm = ServerViewModel(id: node.id, hostname: "mbp", dnsName: "fritz@mbp", osArch: "macOS arm64")
         vm.everConnected = true
         var rule = LongProcRule.defaults
@@ -76,7 +77,9 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 mem: MemInfo(used: Int64(10_000_000_000 + 2_000_000_000 * wave), total: 16_000_000_000),
                 swap: MemInfo(used: 0, total: 0),
                 disks: [
-                    DiskSample(mount: "/", fs: "apfs", used: 400_000_000_000 + Int64(m) * 10_000_000, total: 1_000_000_000_000),
+                    DiskSample(mount: "/", fs: "apfs", used: 400_000_000_000 + Int64(m) * 10_000_000, total: 1_000_000_000_000,
+                               volumes: checks ? ["/System/Volumes/Data", "/System/Volumes/Preboot", "/System/Volumes/VM",
+                                                  "/System/Volumes/Update", "/System/Volumes/xarts", "/System/Volumes/iSCPreboot"] : nil),
                     DiskSample(mount: "/Volumes/Data", fs: "apfs", used: 880_000_000_000, total: 1_000_000_000_000),
                 ],
                 diskIO: DiskIOInfo(
@@ -84,11 +87,46 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 ),
                 net: NetInfo(rxBps: Int64(3 + 2 * wave) * mb, txBps: Int64(1 + wave) * mb, rxCum: 0, txCum: 0),
                 procs: ProcList(root: false, topN: 20, total: items.count, visible: items.count, items: items),
-                health: HealthInfo(procs: 640, zombies: 0, memPressure: 1),
+                health: checks ? Self.checksHealth(now: t) : HealthInfo(procs: 640, zombies: 0, memPressure: 1),
                 errors: []
             ), now: t)
         }
         return vm
+    }
+
+    /// The "before the prune" state of the approved preview.
+    private static func checksHealth(now: Date) -> HealthInfo {
+        let ts = { (age: TimeInterval) in SampleCodec.formatRFC3339UTC(now.addingTimeInterval(-age)) }
+        func run(_ name: String, _ tier: Int, _ ms: Int64, _ result: String = "ok", age: TimeInterval = 1) -> CollectorRun {
+            CollectorRun(name: name, tier: tier, tookMs: ms, result: result, lastTS: ts(age))
+        }
+        return HealthInfo(
+            procs: 817, zombies: 0, memPressure: 1, memPressurePct: 45,
+            mounts: MountInfo(local: 2, network: 282, virtual: 9, networkByType: ["nfs": 281, "smbfs": 1]),
+            docker: DockerInfo(
+                collectedTS: ts(5), volumes: 253, volumesUnused: 234, images: 34, imagesUnused: 24,
+                containers: 17, containersStopped: 17, buildCache: 126,
+                reclaimable: DockerBytes(volumes: 43_600_000_000, images: 12_300_000_000, containers: 700_000_000,
+                                         buildCache: 6_900_000_000, total: 63_500_000_000)
+            ),
+            sampler: SamplerInfo(sampleMs: 904, timeouts10m: 1, timeoutCollectors: ["ports"], collectors: [
+                run("cpu", 1, 4), run("mem", 1, 2), run("disks", 1, 3), run("net", 1, 5),
+                run("procs", 2, 380), run("ports", 2, 3000, "timeout", age: 40), run("health", 2, 120),
+                run("docker", 2, 90), run("mounts", 2, 6),
+            ])
+        )
+    }
+
+    /// The Health tab with the Sampler, Docker and Mounts cards. The cloud
+    /// loader gives the sparklines of the new checks.
+    func testHealthTabCardsRender() throws {
+        let node = Node.localMac()
+        let vm = filledVM(node: node, checks: true)
+        vm.liveSource = .cloud
+        let size = CGSize(width: 1280, height: 1500)
+        try render(cloudWindow(node, vm: vm, tab: .health, loader: cloudLoader()), size: size, name: "mac-health-cards", dark: false)
+        try render(cloudWindow(node, vm: vm, tab: .health, loader: cloudLoader()), size: size, name: "mac-health-cards-dark")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-health-cards.png").path))
     }
 
     func testEachTabRenders() throws {
@@ -250,6 +288,11 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 case "files": v = 0.2
                 case "inodes": v = 0.05
                 case "mem_pressure": v = 1
+                case "docker_volumes": v = 200 + 40 * w
+                case "docker_reclaim": v = (55 + 8 * w) * 1e9
+                case "network_mounts": v = 250 + 30 * w
+                case "collector_timeouts": v = max(0, (2 * w).rounded())
+                case "sample_time": v = 0.9 + 0.3 * w
                 default: v = 0
                 }
                 return (t, v)

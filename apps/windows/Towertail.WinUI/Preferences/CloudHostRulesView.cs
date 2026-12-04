@@ -199,13 +199,13 @@ public sealed class CloudHostRulesView : UserControl
         var muted = _model.IsMuted(m);
         var inherited = Org.Muted.Contains(m.Signal());
         var scale = m.Scale();
-        var max = m.IsCount() ? 10_000_000 : 100;
+        var max = m.InputMax();
         UIElement content;
         if (own is { } pair)
         {
             var warn = Number(Math.Round(pair.Warn * scale), 1, max, v => SetPair(m, new ThresholdPair(v / scale, pair.Critical).Clamped()));
             var crit = Number(Math.Round(pair.Critical * scale), 1, max, v => SetPair(m, new ThresholdPair(pair.Warn, v / scale).Clamped()));
-            var unit = m.IsCount() ? "" : "%";
+            var unit = m.Unit();
             content = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,

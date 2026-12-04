@@ -95,6 +95,13 @@ public sealed class WorkbenchData
         return _rows.Where(r => field(r) is not null).Select(r => new TimedValue(r.T, field(r)!.Value)).ToList();
     }
 
+    /// <summary>The points of one REST metric in the window, then the live points. A host that is not a cloud host has only the live points.</summary>
+    public IReadOnlyList<TimedValue> Named(string metric, MetricSeries? live = null)
+    {
+        if (Cloud is not null) return SeriesMath.In(Cloud.Points(metric, live), Window);
+        return live is null ? Array.Empty<TimedValue>() : Memory(live);
+    }
+
     public IReadOnlyList<ChartSeries> Lines(RailMetric m, bool dark)
     {
         Color C(int line = 0) => WB.Metric(m, dark, line);

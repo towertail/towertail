@@ -21,7 +21,16 @@ public sealed record Sample(
     [property: JsonPropertyName("ports")] PortList? Ports,
     [property: JsonPropertyName("errors")] IReadOnlyList<string> Errors,
     [property: JsonPropertyName("health")] HealthInfo? Health = null,
-    [property: JsonPropertyName("agents")] AgentList? Agents = null
+    [property: JsonPropertyName("agents")] AgentList? Agents = null,
+    // Each tier-2 collector that gave no fresh value.
+    [property: JsonPropertyName("skipped")] IReadOnlyList<SkippedCollector>? Skipped = null
+);
+
+/// <summary>A collector that sent its last good value, or none. <c>Reason</c> is timeout or busy.</summary>
+public sealed record SkippedCollector(
+    [property: JsonPropertyName("collector")] string Collector,
+    [property: JsonPropertyName("reason")] string Reason,
+    [property: JsonPropertyName("last_ts")] DateTime? LastTs = null
 );
 
 public sealed record HostInfo(
@@ -73,7 +82,9 @@ public sealed record DiskSample(
     [property: JsonPropertyName("used")] long Used,
     [property: JsonPropertyName("total")] long Total,
     [property: JsonPropertyName("inodes_used")] long? InodesUsed = null,
-    [property: JsonPropertyName("inodes_total")] long? InodesTotal = null
+    [property: JsonPropertyName("inodes_total")] long? InodesTotal = null,
+    // The other mount points of the same APFS container.
+    [property: JsonPropertyName("volumes")] IReadOnlyList<string>? Volumes = null
 );
 
 public sealed record NetInfo(
@@ -149,7 +160,59 @@ public sealed record HealthInfo(
     [property: JsonPropertyName("files_max")] long? FilesMax = null,
     [property: JsonPropertyName("psi")] PsiInfo? Psi = null,
     [property: JsonPropertyName("mem_pressure")] int? MemPressure = null,
-    [property: JsonPropertyName("mem_pressure_pct")] int? MemPressurePct = null
+    [property: JsonPropertyName("mem_pressure_pct")] int? MemPressurePct = null,
+    [property: JsonPropertyName("mounts")] MountInfo? Mounts = null,
+    [property: JsonPropertyName("docker")] DockerInfo? Docker = null,
+    [property: JsonPropertyName("sampler")] SamplerInfo? Sampler = null
+);
+
+/// <summary>The mounts by class. The sampler counts network mounts by type.</summary>
+public sealed record MountInfo(
+    [property: JsonPropertyName("local")] int Local,
+    [property: JsonPropertyName("network")] int Network,
+    [property: JsonPropertyName("virtual")] int Virtual,
+    [property: JsonPropertyName("network_by_type")] IReadOnlyDictionary<string, int>? NetworkByType = null
+);
+
+/// <summary>Docker usage from the Engine API. <c>Error</c> tells why the sampler could not read Docker; the counts are then 0.</summary>
+public sealed record DockerInfo(
+    // A string, because the cloud health brief sends it empty.
+    [property: JsonPropertyName("collected_ts")] string? CollectedTs,
+    [property: JsonPropertyName("volumes")] int Volumes,
+    [property: JsonPropertyName("volumes_unused")] int VolumesUnused,
+    [property: JsonPropertyName("images")] int Images,
+    [property: JsonPropertyName("images_unused")] int ImagesUnused,
+    [property: JsonPropertyName("containers")] int Containers,
+    [property: JsonPropertyName("containers_stopped")] int ContainersStopped,
+    [property: JsonPropertyName("build_cache")] int BuildCache,
+    [property: JsonPropertyName("reclaimable")] DockerBytes Reclaimable,
+    [property: JsonPropertyName("error")] string? Error = null
+);
+
+/// <summary>The bytes that a clean-up of unused Docker items frees.</summary>
+public sealed record DockerBytes(
+    [property: JsonPropertyName("volumes")] long Volumes,
+    [property: JsonPropertyName("images")] long Images,
+    [property: JsonPropertyName("containers")] long Containers,
+    [property: JsonPropertyName("build_cache")] long BuildCache,
+    [property: JsonPropertyName("total")] long Total
+);
+
+/// <summary>The health of the sampler itself.</summary>
+public sealed record SamplerInfo(
+    [property: JsonPropertyName("sample_ms")] long SampleMs,
+    [property: JsonPropertyName("timeouts_10m")] int Timeouts10m,
+    [property: JsonPropertyName("timeout_collectors")] IReadOnlyList<string>? TimeoutCollectors = null,
+    [property: JsonPropertyName("collectors")] IReadOnlyList<CollectorRun>? Collectors = null
+);
+
+/// <summary>The last run of one collector. <c>Result</c> is ok, timeout, busy, error or off.</summary>
+public sealed record CollectorRun(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("tier")] int Tier,
+    [property: JsonPropertyName("took_ms")] long TookMs,
+    [property: JsonPropertyName("result")] string Result,
+    [property: JsonPropertyName("last_ts")] DateTime? LastTs = null
 );
 
 public sealed record ZombieParent(

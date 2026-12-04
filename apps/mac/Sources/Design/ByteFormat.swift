@@ -10,6 +10,11 @@ enum ByteFormat {
         return String(format: "%.2f GB", v / 1_073_741_824)
     }
 
+    /// Decimal GB with one digit: "63.5 GB". The server texts use the same form.
+    nonisolated static func gigabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f GB", Double(bytes) / 1e9)
+    }
+
     /// Adaptive unit, so small values stay readable. 500 B/s stays in bytes,
     /// 120_000 B/s gives "117.2 KB/s".
     nonisolated static func rate(bytesPerSec: Double) -> String {
