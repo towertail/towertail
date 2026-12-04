@@ -154,6 +154,11 @@
                        Style="{ThemeResource CaptionTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap" Margin="1,8,0,0" />
+            <StackPanel x:Name="ScoreLimitRows" Spacing="4" Margin="0,8,0,0" />
+            <TextBlock Text="These checks count only in the health score. They send no notification and do not tint the tray icon. Docker space is in GB (10⁹ bytes). Collector timeouts are counted in 10 minutes."
+                       Style="{ThemeResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       TextWrapping="Wrap" Margin="1,8,0,0" />
             <Border Style="{StaticResource SettingsRowBorder}" Margin="0,8,0,0">
                 <StackPanel Padding="16,12,16,12" Spacing="4">
                     <TextBlock Text="Mute notifications" Style="{ThemeResource BodyStrongTextBlockStyle}" />
@@ -163,6 +168,13 @@
                         <CheckBox x:Name="InodesMute" Content="Inodes" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                         <CheckBox x:Name="MemPressureMute" Content="Memory pressure" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                         <CheckBox x:Name="IoPressureMute" Content="I/O pressure" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <CheckBox x:Name="DockerVolumesMute" Content="Docker volumes" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="DockerSpaceMute" Content="Docker space" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="NetworkMountsMute" Content="Network mounts" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="CollectorTimeoutsMute" Content="Collector timeouts" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="SampleTimeMute" Content="Sample time" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                     </StackPanel>
                 </StackPanel>
             </Border>

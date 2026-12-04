@@ -121,4 +121,58 @@ public sealed class SampleDecodingTests
         sample.Agents.Should().BeNull();
         sample.Procs!.Items[0].AgentPid.Should().BeNull();
     }
+
+    /// <summary>The new blocks of sampler 1.9.0, as in its docs/wire-format.md.</summary>
+    [Fact]
+    public void DecodesSamplerHealthBlocks()
+    {
+        var json = """
+            {"v":1,"ts":"2026-04-20T19:04:13.252Z","host":{"name":"h","os":"linux","arch":"arm64","kernel":"6","uptime_s":1,"sampler":"x"},
+             "cpu":{"pct":0,"load_1":0,"load_5":0,"load_15":0,"cores":1},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},
+             "disks":[{"mount":"/","fs":"ext4","used":1,"total":2,"volumes":["/mnt/shared"]},{"mount":"/data","fs":"xfs","used":1,"total":2}],
+             "health":{"procs":802,
+               "mounts":{"local":3,"network":3,"virtual":12,"network_by_type":{"nfs":2,"cifs":1}},
+               "docker":{"collected_ts":"2026-04-20T19:04:12.000Z","volumes":23,"volumes_unused":4,"images":34,"images_unused":24,
+                 "containers":17,"containers_stopped":15,"build_cache":126,
+                 "reclaimable":{"volumes":4909358876,"images":14433665111,"containers":666881273,"build_cache":6930850582,"total":26940755742}},
+               "sampler":{"sample_ms":904,"timeouts_10m":1,"timeout_collectors":["ports"],"collectors":[
+                 {"name":"cpu","tier":1,"took_ms":502,"result":"ok","last_ts":"2026-04-20T19:04:13.252Z"},
+                 {"name":"ports","tier":2,"took_ms":3000,"result":"timeout","last_ts":"2026-04-20T19:03:58.100Z"},
+                 {"name":"docker","tier":2,"took_ms":229,"result":"off"}]}},
+             "skipped":[{"collector":"ports","reason":"timeout","last_ts":"2026-04-20T19:41:55.001Z"},{"collector":"procs","reason":"busy"}],
+             "errors":[]}
+            """;
+        var s = SampleCodec.Decode(json);
+
+        var h = s.Health!;
+        h.Mounts.Should().NotBeNull();
+        (h.Mounts!.Local, h.Mounts.Network, h.Mounts.Virtual).Should().Be((3, 3, 12));
+        h.Mounts.NetworkByType.Should().Contain("nfs", 2).And.Contain("cifs", 1);
+        h.Docker!.VolumesUnused.Should().Be(4);
+        h.Docker.ContainersStopped.Should().Be(15);
+        h.Docker.Reclaimable.Total.Should().Be(26940755742);
+        h.Docker.Error.Should().BeNull();
+        h.Sampler!.SampleMs.Should().Be(904);
+        h.Sampler.Timeouts10m.Should().Be(1);
+        h.Sampler.TimeoutCollectors.Should().Equal("ports");
+        h.Sampler.Collectors.Should().HaveCount(3);
+        h.Sampler.Collectors![1].Should().Be(new CollectorRun("ports", 2, 3000, "timeout", new DateTime(2026, 4, 20, 19, 3, 58, 100, DateTimeKind.Utc)));
+        h.Sampler.Collectors[2].LastTs.Should().BeNull();
+        s.Skipped.Should().HaveCount(2);
+        s.Skipped![0].Should().Be(new SkippedCollector("ports", "timeout", new DateTime(2026, 4, 20, 19, 41, 55, 1, DateTimeKind.Utc)));
+        s.Skipped[1].LastTs.Should().BeNull();
+        s.Disks![0].Volumes.Should().Equal("/mnt/shared");
+        s.Disks[1].Volumes.Should().BeNull();
+    }
+
+    /// <summary>The cloud health brief sends an empty collected_ts and no collectors.</summary>
+    [Fact]
+    public void DecodesCloudHealthBrief()
+    {
+        var json = """{"procs":5,"inodes":0.4,"docker":{"collected_ts":"","volumes":1,"volumes_unused":1,"images":0,"images_unused":0,"containers":0,"containers_stopped":0,"build_cache":0,"reclaimable":{"volumes":0,"images":0,"containers":0,"build_cache":0,"total":0}},"sampler":{"sample_ms":500,"timeouts_10m":0}}""";
+        var b = System.Text.Json.JsonSerializer.Deserialize<Towertail.WinUI.Backend.HealthBrief>(json, SampleCodec.Options)!;
+        b.Inodes.Should().Be(0.4);
+        b.Info.Docker!.CollectedTs.Should().BeEmpty();
+        b.Info.Sampler!.Collectors.Should().BeNull();
+    }
 }

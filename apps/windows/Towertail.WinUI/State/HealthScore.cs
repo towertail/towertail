@@ -1,7 +1,12 @@
 namespace Towertail.WinUI.State;
 
 /// <summary>The checks that make the score.</summary>
-public enum HealthCheck { Cpu, Mem, Disk, Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes, LongProc }
+public enum HealthCheck
+{
+    Cpu, Mem, Disk, Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes,
+    DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+    LongProc,
+}
 
 /// <summary>One check of the score. <see cref="Limit"/> is null for a check with no limits.</summary>
 public sealed record HealthScorePart(HealthCheck Check, double Value, double Score, HealthLevel Level, ThresholdPair? Limit)
@@ -18,6 +23,11 @@ public sealed record HealthScorePart(HealthCheck Check, double Value, double Sco
         HealthCheck.MemPressure => ThresholdMetric.MemPressure.Title(),
         HealthCheck.IoPressure => ThresholdMetric.IoPressure.Title(),
         HealthCheck.Inodes => ThresholdMetric.Inodes.Title(),
+        HealthCheck.DockerVolumes => ThresholdMetric.DockerVolumes.Title(),
+        HealthCheck.DockerSpace => ThresholdMetric.DockerSpace.Title(),
+        HealthCheck.NetworkMounts => ThresholdMetric.NetworkMounts.Title(),
+        HealthCheck.CollectorTimeouts => ThresholdMetric.CollectorTimeouts.Title(),
+        HealthCheck.SampleTime => ThresholdMetric.SampleTime.Title(),
         _ => "Long-running process",
     };
 }
@@ -93,6 +103,22 @@ public sealed record HealthScore
         foreach (var x in disks ?? Array.Empty<DiskSample>())
             if (Frac(x.InodesUsed, x.InodesTotal) is double f && f > (inode ?? -1)) inode = f;
         if (inode is double i) Signal(HealthSignal.Inodes, HealthCheck.Inodes, i, t.HealthOrDefault.Inodes);
+
+        if (info is { } n)
+        {
+            var limits = t.HealthOrDefault;
+            if (n.Docker is { } dk && string.IsNullOrEmpty(dk.Error))
+            {
+                Signal(HealthSignal.DockerVolumes, HealthCheck.DockerVolumes, dk.VolumesUnused, limits.DockerVolumes);
+                Signal(HealthSignal.DockerSpace, HealthCheck.DockerSpace, dk.Reclaimable.Total, limits.DockerSpace);
+            }
+            if (n.Mounts is { } mt) Signal(HealthSignal.NetworkMounts, HealthCheck.NetworkMounts, mt.Network, limits.NetworkMounts);
+            if (n.Sampler is { } sm)
+            {
+                Signal(HealthSignal.CollectorTimeouts, HealthCheck.CollectorTimeouts, sm.Timeouts10m, limits.CollectorTimeouts);
+                Signal(HealthSignal.SampleTime, HealthCheck.SampleTime, sm.SampleMs / 1000.0, limits.SampleTime);
+            }
+        }
 
         if (longProcs.Count > 0 && !muted.Contains(AlertSignal.Long))
             Add(HealthCheck.LongProc, longProcs.Count, null, LongProcScore);

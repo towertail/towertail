@@ -11,6 +11,8 @@ public sealed class WorkbenchSeries
 {
     private static readonly string[] RailMetrics = { "cpu", "mem", "load", "disk", "net_rx", "net_tx", "disk_read", "disk_write" };
     private static readonly string[] HealthMetrics = { "procs", "zombies", "pids", "files", "inodes" };
+    // Only the health tab loads them. Docker space is in bytes, sample time in seconds.
+    private static readonly string[] CheckMetrics = { "docker_volumes", "docker_reclaim", "network_mounts", "collector_timeouts", "sample_time" };
 
     private readonly CloudHistoryCache _cache;
     private readonly object _gate = new();
@@ -39,7 +41,7 @@ public sealed class WorkbenchSeries
         return tab switch
         {
             HostTab.Overview => RailMetrics.Concat(HealthMetrics).Concat(pressure).ToList(),
-            HostTab.Health => new[] { "cpu", "mem", "disk" }.Concat(HealthMetrics).Concat(pressure).ToList(),
+            HostTab.Health => new[] { "cpu", "mem", "disk" }.Concat(HealthMetrics).Concat(CheckMetrics).Concat(pressure).ToList(),
             HostTab.Disks => new[] { "disk", "inodes", "disk_read", "disk_write" },
             HostTab.Agents => new[] { "agent_cpu" },
             _ => Array.Empty<string>(),
@@ -141,7 +143,7 @@ public sealed class WorkbenchSeries
         var rows = new Dictionary<DateTime, Dictionary<string, double>>();
         lock (_gate)
         {
-            foreach (var name in new[] { "cpu", "mem", "disk", "procs", "zombies", "pids", "files", "inodes", "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full" })
+            foreach (var name in new[] { "cpu", "mem", "disk", "procs", "zombies", "pids", "files", "inodes", "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full" }.Concat(CheckMetrics))
                 foreach (var p in _series.GetValueOrDefault(name) ?? Array.Empty<TimedValue>())
                 {
                     if (!rows.TryGetValue(p.T, out var row)) rows[p.T] = row = new();
@@ -166,6 +168,11 @@ public sealed class WorkbenchSeries
             Add("pids", 1, limits.Pids, muted.Mutes(HealthSignal.Pids));
             Add("files", 1, limits.Files, muted.Mutes(HealthSignal.Files));
             Add("inodes", 1, limits.Inodes, muted.Mutes(HealthSignal.Inodes));
+            Add("docker_volumes", 1, limits.DockerVolumes, muted.Mutes(HealthSignal.DockerVolumes));
+            Add("docker_reclaim", 1, limits.DockerSpace, muted.Mutes(HealthSignal.DockerSpace));
+            Add("network_mounts", 1, limits.NetworkMounts, muted.Mutes(HealthSignal.NetworkMounts));
+            Add("collector_timeouts", 1, limits.CollectorTimeouts, muted.Mutes(HealthSignal.CollectorTimeouts));
+            Add("sample_time", 1, limits.SampleTime, muted.Mutes(HealthSignal.SampleTime));
             if (linux)
             {
                 if (r.TryGetValue("psi_mem", out var some) && !muted.Mutes(HealthSignal.MemPressure))

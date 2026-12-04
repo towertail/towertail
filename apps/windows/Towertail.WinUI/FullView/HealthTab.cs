@@ -8,7 +8,10 @@ using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.FullView;
 
-/// <summary>The Health tab: the score, its history, one row per check, the raw signals and the long-running processes.</summary>
+/// <summary>
+/// The Health tab: the score, its history, one row per check, the Sampler, Docker and Mounts cards,
+/// the raw signals and the long-running processes. A card shows only when the sample has its block.
+/// </summary>
 public sealed class HealthTab : UserControl
 {
     private readonly MetricChart _chart = new();
@@ -18,6 +21,7 @@ public sealed class HealthTab : UserControl
     private readonly StackPanel _checks = new() { Spacing = 8, Padding = new Thickness(16, 4, 16, 12) };
     private readonly StackPanel _signals = new() { Spacing = 6, Padding = new Thickness(16, 4, 16, 12) };
     private readonly StackPanel _long = new() { Spacing = 6, Padding = new Thickness(16, 4, 16, 12) };
+    private readonly StackPanel _cards = new() { Spacing = 12 };
     private ServerViewModel? _vm;
     private WorkbenchCursor? _cursor;
     private WorkbenchData? _data;
@@ -53,6 +57,7 @@ public sealed class HealthTab : UserControl
 
         var sections = new StackPanel { Spacing = 12 };
         sections.Children.Add(Section("Checks", _checks));
+        sections.Children.Add(_cards);
         sections.Children.Add(Section("Signals", _signals));
         sections.Children.Add(Section("Long-running processes", _long));
         var scroll = new ScrollViewer { Content = sections, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -117,6 +122,7 @@ public sealed class HealthTab : UserControl
         if (hs.Parts.Count == 0) _checks.Children.Add(WB.Text("No checks yet.", 12, false, WB.Muted));
         foreach (var p in hs.Parts) _checks.Children.Add(CheckRow(p, dark));
 
+        RefreshCards(dark);
         RefreshSignals();
         RefreshLong();
     }
@@ -144,46 +150,319 @@ public sealed class HealthTab : UserControl
         _ring.Children.Add(canvas);
     }
 
-    private static string ValueOf(HealthScorePart p) => p.Check switch
+    private string ValueOf(HealthScorePart p) => p.Check switch
     {
         HealthCheck.Cpu or HealthCheck.Mem or HealthCheck.Disk or HealthCheck.Pids or HealthCheck.Files or HealthCheck.Inodes => (p.Value).ToString("P0", CultureInfo.InvariantCulture),
         HealthCheck.MemPressure => $"{p.Value:0}%",
         HealthCheck.IoPressure => $"{p.Value:0.0}%",
+        HealthCheck.DockerSpace => HealthStatus.Gigabytes((long)p.Value),
+        HealthCheck.SampleTime => $"{p.Value.ToString("0.0", CultureInfo.InvariantCulture)} s",
+        HealthCheck.CollectorTimeouts when _vm?.Health.Info?.Sampler?.TimeoutCollectors is { Count: > 0 } tc
+            => $"{N((long)p.Value)} ({string.Join(", ", tc)})",
         _ => N((long)p.Value),
+    };
+
+    /// <summary>The metric that holds the limits of a check. Null for the long-running process check.</summary>
+    private static ThresholdMetric? MetricOf(HealthCheck c) => c switch
+    {
+        HealthCheck.Cpu => ThresholdMetric.Cpu,
+        HealthCheck.Mem => ThresholdMetric.Mem,
+        HealthCheck.Disk => ThresholdMetric.Disk,
+        HealthCheck.Procs => ThresholdMetric.Procs,
+        HealthCheck.Zombies => ThresholdMetric.Zombies,
+        HealthCheck.Pids => ThresholdMetric.Pids,
+        HealthCheck.Files => ThresholdMetric.Files,
+        HealthCheck.Inodes => ThresholdMetric.Inodes,
+        HealthCheck.MemPressure => ThresholdMetric.MemPressure,
+        HealthCheck.IoPressure => ThresholdMetric.IoPressure,
+        HealthCheck.DockerVolumes => ThresholdMetric.DockerVolumes,
+        HealthCheck.DockerSpace => ThresholdMetric.DockerSpace,
+        HealthCheck.NetworkMounts => ThresholdMetric.NetworkMounts,
+        HealthCheck.CollectorTimeouts => ThresholdMetric.CollectorTimeouts,
+        HealthCheck.SampleTime => ThresholdMetric.SampleTime,
+        _ => null,
     };
 
     private static string LimitOf(HealthScorePart p)
     {
-        if (p.Limit is not { } l) return "";
-        return p.Check is HealthCheck.Procs or HealthCheck.Zombies or HealthCheck.MemPressure or HealthCheck.IoPressure
-            ? $"warn {l.Warn:0.##} · critical {l.Critical:0.##}"
-            : $"warn {l.Warn:P0} · critical {l.Critical:P0}";
+        if (p.Limit is not { } l || MetricOf(p.Check) is not { } m) return p.Check == HealthCheck.LongProc ? "over the CPU rule" : "";
+        // Pressure limits are stored in percent, not as fractions.
+        string F(double v) => m is ThresholdMetric.MemPressure or ThresholdMetric.IoPressure ? $"{v:0.##}%" : m.Format(v);
+        var text = $"warn {F(l.Warn)} · critical {F(l.Critical)}";
+        return m == ThresholdMetric.CollectorTimeouts ? text + ", in 10 min" : text;
+    }
+
+    /// <summary>The series of a check and its y range. Null when the check has no series.</summary>
+    private (IReadOnlyList<TimedValue> Points, double? Max)? SparkOf(HealthScorePart p, bool dark)
+    {
+        if (_vm is not { } vm || _data is not { } data) return null;
+        var linux = string.Equals(vm.HostOs, "linux", StringComparison.OrdinalIgnoreCase);
+        (IReadOnlyList<TimedValue>, double?) Rail(RailMetric m) => (data.Lines(m, dark)[0].Points, 100);
+        (IReadOnlyList<TimedValue>, double?) Named(string name, double? max = null, MetricSeries? live = null) => (data.Named(name, live), max);
+        (IReadOnlyList<TimedValue> Points, double? Max) src = p.Check switch
+        {
+            HealthCheck.Cpu => Rail(RailMetric.Cpu),
+            HealthCheck.Mem => Rail(RailMetric.Mem),
+            HealthCheck.Disk => Rail(RailMetric.Disk),
+            HealthCheck.Procs => Named("procs", live: vm.ProcCountSeries),
+            HealthCheck.Zombies => Named("zombies"),
+            HealthCheck.Pids => Named("pids", 1),
+            HealthCheck.Files => Named("files", 1),
+            HealthCheck.Inodes => Named("inodes", 1),
+            HealthCheck.MemPressure => Named(linux ? "psi_mem" : "mem_pressure", 100),
+            HealthCheck.IoPressure => Named("psi_io_full", 100),
+            HealthCheck.DockerVolumes => Named("docker_volumes"),
+            HealthCheck.DockerSpace => Named("docker_reclaim"),
+            HealthCheck.NetworkMounts => Named("network_mounts"),
+            HealthCheck.CollectorTimeouts => Named("collector_timeouts"),
+            HealthCheck.SampleTime => Named("sample_time"),
+            _ => (Array.Empty<TimedValue>(), null),
+        };
+        return src.Points.Count < 2 ? null : src;
+    }
+
+    private UIElement Spark(HealthScorePart p, Brush color, bool dark)
+    {
+        const double w = 120, h = 22;
+        var canvas = new Canvas { Width = w, Height = h, VerticalAlignment = VerticalAlignment.Center };
+        if (_data is null || SparkOf(p, dark) is not { } src) return canvas;
+        var (from, to) = _data.Window;
+        var span = Math.Max(1, (to - from).TotalSeconds);
+        var top = src.Max ?? Math.Max(1, src.Points.Max(v => v.Value) * 1.15);
+        var points = new PointCollection();
+        foreach (var v in src.Points)
+        {
+            var x = Math.Clamp((v.T - from).TotalSeconds / span, 0, 1) * w;
+            var y = h - 1 - Math.Clamp(v.Value / top, 0, 1) * (h - 2);
+            points.Add(new global::Windows.Foundation.Point(x, y));
+        }
+        canvas.Children.Add(new Polyline { Points = points, Stroke = color, StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round });
+        return canvas;
     }
 
     private UIElement CheckRow(HealthScorePart p, bool dark)
     {
         var color = WB.Brush(WB.Level(p.Level, dark));
         var grid = new Grid { ColumnSpacing = 12 };
-        foreach (var w in new[] { 180.0, 110.0, 0.0, 50.0 })
+        foreach (var w in new[] { 8.0, 180.0, 130.0, 120.0, 0.0, 30.0, 70.0 })
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(w) });
+        var dot = new Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center };
         var name = WB.Text(p.Label, 13);
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
         var value = WB.Text(ValueOf(p), 12, true, color, p.Level != HealthLevel.Nominal);
-        var barBack = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center };
+        value.TextTrimming = TextTrimming.CharacterEllipsis;
+        var limit = WB.Text(LimitOf(p), 12, true, WB.Faint);
+        limit.TextTrimming = TextTrimming.CharacterEllipsis;
+        var score = WB.Text(p.Score.ToString("0"), 12, true, WB.Muted);
+        score.HorizontalAlignment = HorizontalAlignment.Right;
+        var barBack = new Grid { Height = 5, VerticalAlignment = VerticalAlignment.Center };
         barBack.Children.Add(new Border { Background = WB.Stroke, CornerRadius = new CornerRadius(3) });
         var bar = new Border { Background = color, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left };
-        barBack.SizeChanged += (_, e) => bar.Width = e.NewSize.Width * Math.Clamp(p.Score / 100, 0, 1);
+        barBack.SizeChanged += (_, e) => bar.Width = e.NewSize.Width * Math.Clamp(p.Score / 100, 0.02, 1);
         barBack.Children.Add(bar);
-        ToolTipService.SetToolTip(barBack, LimitOf(p));
-        var score = WB.Text(p.Score.ToString("0"), 12, true, color);
-        score.HorizontalAlignment = HorizontalAlignment.Right;
-        Grid.SetColumn(value, 1);
-        Grid.SetColumn(barBack, 2);
-        Grid.SetColumn(score, 3);
-        grid.Children.Add(name);
-        grid.Children.Add(value);
-        grid.Children.Add(barBack);
-        grid.Children.Add(score);
+        var cells = new UIElement[] { dot, name, value, Spark(p, color, dark), limit, score, barBack };
+        for (var i = 0; i < cells.Length; i++)
+        {
+            Grid.SetColumn((FrameworkElement)cells[i], i);
+            grid.Children.Add(cells[i]);
+        }
         return grid;
+    }
+
+    // Sampler, Docker and Mounts cards.
+
+    private void RefreshCards(bool dark)
+    {
+        _cards.Children.Clear();
+        if (_vm?.Health is not { Info: { } h } status) return;
+        if (h.Sampler is { } sm) _cards.Children.Add(SamplerCard(sm, dark));
+        if (h.Docker is { } dk) _cards.Children.Add(DockerCard(dk, status, dark));
+        if (h.Mounts is { } mt) _cards.Children.Add(MountsCard(mt, status, dark));
+    }
+
+    /// <summary>A card with a title, a note at the right, a column header and the rows.</summary>
+    private static UIElement Card(string title, UIElement? note, (string Text, double Width, bool Right)[] columns, IEnumerable<UIElement> rows, UIElement? foot)
+    {
+        var body = new StackPanel { Spacing = 8, Padding = new Thickness(16, 4, 16, 12) };
+        var head = new Grid { Margin = new Thickness(16, 12, 16, 6), ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var h = WB.Text(title.ToUpperInvariant(), 11, true, WB.Muted);
+        h.CharacterSpacing = 80;
+        head.Children.Add(h);
+        if (note is FrameworkElement n)
+        {
+            n.HorizontalAlignment = HorizontalAlignment.Right;
+            Grid.SetColumn(n, 1);
+            head.Children.Add(n);
+        }
+        var cols = columns.Select(c => c.Width).ToArray();
+        var labels = columns.Select(c =>
+        {
+            var t = WB.Text(c.Text.ToUpperInvariant(), 10.5, true, WB.Muted);
+            t.CharacterSpacing = 60;
+            if (c.Right) t.HorizontalAlignment = HorizontalAlignment.Right;
+            return (UIElement)t;
+        });
+        body.Children.Add(TableRow(cols, labels.ToArray()));
+        foreach (var r in rows) body.Children.Add(r);
+        if (foot is not null) body.Children.Add(foot);
+        var s = new StackPanel();
+        s.Children.Add(head);
+        s.Children.Add(body);
+        return WB.Card(s);
+    }
+
+    /// <summary>One row of a card table. A width of 0 takes the free space.</summary>
+    private static Grid TableRow(double[] widths, UIElement[] cells)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        foreach (var w in widths)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(w) });
+        for (var i = 0; i < cells.Length; i++)
+        {
+            Grid.SetColumn((FrameworkElement)cells[i], i);
+            grid.Children.Add(cells[i]);
+        }
+        return grid;
+    }
+
+    private static TextBlock Right(TextBlock t)
+    {
+        t.HorizontalAlignment = HorizontalAlignment.Right;
+        return t;
+    }
+
+    private static StackPanel Inline(params TextBlock[] parts)
+    {
+        var p = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        foreach (var t in parts) p.Children.Add(t);
+        return p;
+    }
+
+    private static readonly Dictionary<string, string> CollectorTitles = new()
+    {
+        ["cpu"] = "CPU and load", ["mem"] = "Memory", ["swap"] = "Swap", ["disks"] = "Disks",
+        ["disk_io"] = "Disk I/O", ["net"] = "Network totals", ["host"] = "Host", ["procs"] = "Processes",
+        ["agents"] = "AI agents", ["ports"] = "Ports", ["health"] = "Health signals", ["mounts"] = "Mounts",
+        ["docker"] = "Docker",
+    };
+
+    private static string Took(long ms) => ms < 1000 ? $"{ms} ms" : $"{(ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)} s";
+
+    /// <summary>The dot color and the result text of one collector run. Off has no color.</summary>
+    private static (global::Windows.UI.Color? Tint, string Text) RunState(CollectorRun c, DateTime now, bool dark) => c.Result switch
+    {
+        "ok" => (WB.Ok(dark), c.Name == "mounts" ? "counted only" : "sent"),
+        "timeout" or "busy" => (WB.Warn(dark), c.LastTs is { } t
+            ? $"{c.Result}: skipped, last good value is {ShortDuration.Text(now - t.ToUniversalTime())} old"
+            : $"{c.Result}: skipped, no good value yet"),
+        "error" => (WB.Critical(dark), "error"),
+        _ => (null, c.Result),
+    };
+
+    private static UIElement SamplerCard(SamplerInfo sm, bool dark)
+    {
+        var sec = sm.SampleMs / 1000.0;
+        var timeouts = sm.Timeouts10m > 0;
+        var note = Inline(
+            WB.Text("last sample took", 12, true, WB.Muted),
+            WB.Text($"{sec.ToString("0.0", CultureInfo.InvariantCulture)} s", 13, false, null, true),
+            WB.Text(timeouts ? $"· {N(sm.Timeouts10m)} collector timeouts in 10 min" : "· sent on time", 12, true,
+                timeouts ? WB.Brush(WB.Warn(dark)) : WB.Muted));
+        var widths = new[] { 8.0, 150, 90, 80, 0 };
+        var now = DateTime.UtcNow;
+        var rows = (sm.Collectors ?? Array.Empty<CollectorRun>()).Select(c =>
+        {
+            var (tint, text) = RunState(c, now, dark);
+            var dot = new Ellipse { Width = 8, Height = 8, Fill = tint is { } d ? WB.Brush(d) : WB.Faint, VerticalAlignment = VerticalAlignment.Center };
+            return (UIElement)TableRow(widths, new UIElement[]
+            {
+                dot,
+                WB.Text(CollectorTitles.GetValueOrDefault(c.Name, c.Name), 13),
+                WB.Text(c.Tier == 1 ? "essential" : "secondary", 12, true, WB.Muted),
+                WB.Text(Took(c.TookMs), 12, true),
+                WB.Text(text, 12, false, c.Result == "ok" || tint is null ? WB.Muted : WB.Brush(tint.Value)),
+            });
+        }).ToList();
+        if (rows.Count == 0) rows.Add(WB.Text("The sampler sent no collector times.", 12, false, WB.Muted));
+        var foot = WB.Text("Essential: always in the sample, no child processes. Secondary: 3 s limit each; a late one sends its last good value and its age.", 11.5, true, WB.Muted);
+        foot.TextWrapping = TextWrapping.Wrap;
+        return Card("Sampler", note,
+            new[] { ("", 8.0, false), ("Collector", 150.0, false), ("Tier", 90.0, false), ("Time", 80.0, false), ("Result", 0.0, false) },
+            rows, foot);
+    }
+
+    private static UIElement DockerCard(DockerInfo dk, HealthStatus status, bool dark)
+    {
+        var note = WB.Text("from the Docker socket · 2 s limit", 12, true, WB.Muted);
+        var widths = new[] { 0.0, 64, 90, 110 };
+        if (!string.IsNullOrEmpty(dk.Error))
+        {
+            var err = WB.Text($"The sampler could not read Docker: {dk.Error}", 12, false, WB.Brush(WB.Warn(dark)));
+            err.TextWrapping = TextWrapping.Wrap;
+            return Card("Docker", note, Array.Empty<(string, double, bool)>(), new[] { err }, null);
+        }
+        var volumeTint = status.TintOf(HealthSignal.DockerVolumes);
+        UIElement Row(string label, int total, string unused, long free, HealthLevel level) => TableRow(widths, new UIElement[]
+        {
+            WB.Text(label, 13),
+            Right(WB.Text(N(total), 13)),
+            Right(WB.Text(unused, 13, false, level == HealthLevel.Nominal ? null : WB.Brush(WB.Level(level, dark)), true)),
+            Right(WB.Text(HealthStatus.Gigabytes(free), 13)),
+        });
+        var r = dk.Reclaimable;
+        var rows = new[]
+        {
+            Row("Volumes", dk.Volumes, N(dk.VolumesUnused), r.Volumes, volumeTint),
+            Row("Images", dk.Images, N(dk.ImagesUnused), r.Images, HealthLevel.Nominal),
+            Row("Containers", dk.Containers, $"{N(dk.ContainersStopped)} stopped", r.Containers, HealthLevel.Nominal),
+            Row("Build cache", dk.BuildCache, N(dk.BuildCache), r.BuildCache, HealthLevel.Nominal),
+        };
+        var spaceTint = status.TintOf(HealthSignal.DockerSpace);
+        var cmd = WB.Text("docker system prune --volumes", 12, true);
+        var cmdBox = new Border
+        {
+            Child = cmd, BorderBrush = WB.Stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var foot = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        foot.Children.Add(WB.Text($"A prune frees {HealthStatus.Gigabytes(r.Total)}", 13,
+            false, spaceTint == HealthLevel.Nominal ? null : WB.Brush(WB.Level(spaceTint, dark)), true));
+        Grid.SetColumn(cmdBox, 1);
+        foot.Children.Add(cmdBox);
+        return Card("Docker", note,
+            new[] { ("Item", 0.0, false), ("Total", 64.0, true), ("Unused", 90.0, true), ("Prune frees", 110.0, true) },
+            rows, foot);
+    }
+
+    private static UIElement MountsCard(MountInfo mt, HealthStatus status, bool dark)
+    {
+        var note = WB.Text("network mounts are counted, not measured", 12, true, WB.Muted);
+        var widths = new[] { 0.0, 64, 200 };
+        var netTint = status.TintOf(HealthSignal.NetworkMounts);
+        UIElement Row(string label, int count, string space, HealthLevel level) => TableRow(widths, new UIElement[]
+        {
+            WB.Text(label, 13),
+            Right(WB.Text(N(count), 13, false, level == HealthLevel.Nominal ? null : WB.Brush(WB.Level(level, dark)), true)),
+            Right(WB.Text(space, 12, true, WB.Muted)),
+        });
+        var disks = status.Disks ?? Array.Empty<DiskSample>();
+        var space = string.Join(" · ", disks.Select(d => d.Total > 0 ? $"{d.Mount} {(double)d.Used / d.Total:P0}" : d.Mount));
+        var rows = new List<UIElement> { Row("Local disks (measured)", mt.Local, space, HealthLevel.Nominal) };
+        foreach (var d in disks.Where(d => d.Volumes is { Count: > 0 }))
+            rows.Add(Row($"Other volumes in {d.Mount}", d.Volumes!.Count, "shown as 1 row", HealthLevel.Nominal));
+        if (mt.NetworkByType is { Count: > 0 } types)
+            foreach (var (type, count) in types.OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal))
+                rows.Add(Row($"Network: {type}", count, "not measured", netTint));
+        else if (mt.Network > 0)
+            rows.Add(Row("Network", mt.Network, "not measured", netTint));
+        rows.Add(Row("Virtual (tmpfs, overlay, proc)", mt.Virtual, "skipped", HealthLevel.Nominal));
+        return Card("Mounts", note,
+            new[] { ("Group", 0.0, false), ("Count", 64.0, true), ("Space", 200.0, true) },
+            rows, null);
     }
 
     private void RefreshSignals()

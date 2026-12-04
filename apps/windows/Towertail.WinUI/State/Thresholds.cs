@@ -34,12 +34,31 @@ public sealed record HealthLimits
     /// <summary>macOS memory in use, in percent.</summary>
     [JsonPropertyName("macMemPressure")]
     public ThresholdPair MacMemPressure { get; init; } = new(80, 90);
+    // The next checks count only in the score. The defaults are the server defaults.
+    /// <summary>Unused Docker volumes, a count.</summary>
+    [JsonPropertyName("dockerVolumes")]
+    public ThresholdPair DockerVolumes { get; init; } = new(50, 200);
+    /// <summary>Bytes that a Docker clean-up frees.</summary>
+    [JsonPropertyName("dockerSpace")]
+    public ThresholdPair DockerSpace { get; init; } = new(20e9, 50e9);
+    [JsonPropertyName("networkMounts")]
+    public ThresholdPair NetworkMounts { get; init; } = new(100, 250);
+    /// <summary>Collector timeouts in 10 minutes.</summary>
+    [JsonPropertyName("collectorTimeouts")]
+    public ThresholdPair CollectorTimeouts { get; init; } = new(1, 3);
+    /// <summary>Time of one sample, in seconds.</summary>
+    [JsonPropertyName("sampleTime")]
+    public ThresholdPair SampleTime { get; init; } = new(5, 10);
 
     public static HealthLimits Defaults => new();
 }
 
 /// <summary>Metrics that have a warn/critical pair a node can override.</summary>
-public enum ThresholdMetric { Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure }
+public enum ThresholdMetric
+{
+    Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure,
+    DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+}
 
 public static class ThresholdMetrics
 {
@@ -68,7 +87,12 @@ public static class ThresholdMetrics
         ThresholdMetric.Files => "Open files",
         ThresholdMetric.Inodes => "Inodes",
         ThresholdMetric.MemPressure => "Memory pressure",
-        _ => "I/O pressure",
+        ThresholdMetric.IoPressure => "I/O pressure",
+        ThresholdMetric.DockerVolumes => "Unused Docker volumes",
+        ThresholdMetric.DockerSpace => "Docker space to free",
+        ThresholdMetric.NetworkMounts => "Network mounts",
+        ThresholdMetric.CollectorTimeouts => "Collector timeouts",
+        _ => "Sample time",
     };
 
     /// <summary>Fraction metrics are stored as 0..1 and shown as percent.</summary>
@@ -76,14 +100,40 @@ public static class ThresholdMetrics
         => m is ThresholdMetric.Cpu or ThresholdMetric.Mem or ThresholdMetric.Disk
             or ThresholdMetric.Pids or ThresholdMetric.Files or ThresholdMetric.Inodes;
 
-    public static bool IsCount(this ThresholdMetric m) => m is ThresholdMetric.Procs or ThresholdMetric.Zombies;
+    public static bool IsCount(this ThresholdMetric m)
+        => m is ThresholdMetric.Procs or ThresholdMetric.Zombies
+            or ThresholdMetric.DockerVolumes or ThresholdMetric.NetworkMounts or ThresholdMetric.CollectorTimeouts;
 
-    /// <summary>Factor from the stored value to the value the user edits.</summary>
-    public static double Scale(this ThresholdMetric m) => m.IsFraction() ? 100 : 1;
+    /// <summary>Factor from the stored value to the value the user edits. Docker space is edited in GB.</summary>
+    public static double Scale(this ThresholdMetric m) => m switch
+    {
+        ThresholdMetric.DockerSpace => 1e-9,
+        _ => m.IsFraction() ? 100 : 1,
+    };
 
-    public static string Format(this ThresholdMetric m, double v)
-        => m.IsCount() ? ((int)v).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)
-            : $"{(int)Math.Round(v * m.Scale())}%";
+    /// <summary>The unit of the edited value. Counts have none.</summary>
+    public static string Unit(this ThresholdMetric m) => m switch
+    {
+        ThresholdMetric.DockerSpace => "GB",
+        ThresholdMetric.SampleTime => "s",
+        _ => m.IsCount() ? "" : "%",
+    };
+
+    /// <summary>The largest value that the user can edit.</summary>
+    public static double InputMax(this ThresholdMetric m) => m switch
+    {
+        ThresholdMetric.DockerSpace => 100_000,
+        ThresholdMetric.SampleTime => 600,
+        _ => m.IsCount() ? 10_000_000 : 100,
+    };
+
+    public static string Format(this ThresholdMetric m, double v) => m switch
+    {
+        _ when m.IsCount() => ((long)v).ToString("N0", System.Globalization.CultureInfo.InvariantCulture),
+        ThresholdMetric.DockerSpace or ThresholdMetric.SampleTime
+            => $"{(v * m.Scale()).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} {m.Unit()}",
+        _ => $"{(int)Math.Round(v * m.Scale())}%",
+    };
 }
 
 /// <summary>
@@ -100,7 +150,12 @@ public sealed record ThresholdOverrides(
     [property: JsonPropertyName("files"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? Files = null,
     [property: JsonPropertyName("inodes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? Inodes = null,
     [property: JsonPropertyName("memPressure"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? MemPressure = null,
-    [property: JsonPropertyName("ioPressure"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? IoPressure = null)
+    [property: JsonPropertyName("ioPressure"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? IoPressure = null,
+    [property: JsonPropertyName("dockerVolumes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? DockerVolumes = null,
+    [property: JsonPropertyName("dockerSpace"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? DockerSpace = null,
+    [property: JsonPropertyName("networkMounts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? NetworkMounts = null,
+    [property: JsonPropertyName("collectorTimeouts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? CollectorTimeouts = null,
+    [property: JsonPropertyName("sampleTime"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? SampleTime = null)
 {
     public ThresholdPair? Get(ThresholdMetric m) => m switch
     {
@@ -113,7 +168,12 @@ public sealed record ThresholdOverrides(
         ThresholdMetric.Files => Files,
         ThresholdMetric.Inodes => Inodes,
         ThresholdMetric.MemPressure => MemPressure,
-        _ => IoPressure,
+        ThresholdMetric.IoPressure => IoPressure,
+        ThresholdMetric.DockerVolumes => DockerVolumes,
+        ThresholdMetric.DockerSpace => DockerSpace,
+        ThresholdMetric.NetworkMounts => NetworkMounts,
+        ThresholdMetric.CollectorTimeouts => CollectorTimeouts,
+        _ => SampleTime,
     };
 
     /// <summary>Copy with one metric set, or cleared when <paramref name="pair"/> is null.</summary>
@@ -128,7 +188,12 @@ public sealed record ThresholdOverrides(
         ThresholdMetric.Files => this with { Files = pair },
         ThresholdMetric.Inodes => this with { Inodes = pair },
         ThresholdMetric.MemPressure => this with { MemPressure = pair },
-        _ => this with { IoPressure = pair },
+        ThresholdMetric.IoPressure => this with { IoPressure = pair },
+        ThresholdMetric.DockerVolumes => this with { DockerVolumes = pair },
+        ThresholdMetric.DockerSpace => this with { DockerSpace = pair },
+        ThresholdMetric.NetworkMounts => this with { NetworkMounts = pair },
+        ThresholdMetric.CollectorTimeouts => this with { CollectorTimeouts = pair },
+        _ => this with { SampleTime = pair },
     };
 
     [JsonIgnore]

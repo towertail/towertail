@@ -21,7 +21,8 @@ public sealed class WorkbenchSeriesTests
     [Theory]
     [InlineData(HostTab.Overview, true, 16)]
     [InlineData(HostTab.Overview, false, 14)]
-    [InlineData(HostTab.Health, true, 11)]
+    [InlineData(HostTab.Health, true, 16)]
+    [InlineData(HostTab.Health, false, 14)]
     [InlineData(HostTab.Disks, true, 4)]
     [InlineData(HostTab.Processes, true, 0)]
     [InlineData(HostTab.Agents, true, 1)]
@@ -87,6 +88,27 @@ public sealed class WorkbenchSeriesTests
 
         WorkbenchSeries.Append(rest, live).Select(p => p.Value).Should().Equal(1, 2, 3, 4);
         WorkbenchSeries.Append(rest, null).Should().Equal(rest);
+    }
+
+    [Fact]
+    public void HealthTabLoadsTheNewChecks()
+        => WorkbenchSeries.Metrics(HostTab.Health, true).Should().Contain(new[] { "docker_volumes", "docker_reclaim", "network_mounts", "collector_timeouts", "sample_time" });
+
+    [Fact]
+    public async Task ScoreCountsNewChecksUnlessMuted()
+    {
+        _source.Series = new()
+        {
+            ["cpu"] = [new RemoteHistoryPoint(T0, 0)],
+            ["docker_volumes"] = [new RemoteHistoryPoint(T0, 200)],
+            ["sample_time"] = [new RemoteHistoryPoint(T0, 6)],
+        };
+        await _series.LoadAsync(_host, HostTab.Health, _window, Step, true, TestContext.Current.CancellationToken);
+
+        _series.ScorePoints(MetricThresholds.Defaults, MutedSignals.None, true).Single().Value.Should().Be(40);
+        var muted = new MutedSignals(new[] { AlertSignal.DockerVolumes });
+        // Sample time 6 s: warn 5, critical 10.
+        _series.ScorePoints(MetricThresholds.Defaults, muted, true).Single().Value.Should().BeApproximately(80 - 39 * 0.2, 0.001);
     }
 
     [Fact]

@@ -168,7 +168,12 @@ public sealed record MetricThresholds(
         ThresholdMetric.Files => HealthOrDefault.Files,
         ThresholdMetric.Inodes => HealthOrDefault.Inodes,
         ThresholdMetric.MemPressure => HealthOrDefault.MemPressure,
-        _ => HealthOrDefault.IoPressure,
+        ThresholdMetric.IoPressure => HealthOrDefault.IoPressure,
+        ThresholdMetric.DockerVolumes => HealthOrDefault.DockerVolumes,
+        ThresholdMetric.DockerSpace => HealthOrDefault.DockerSpace,
+        ThresholdMetric.NetworkMounts => HealthOrDefault.NetworkMounts,
+        ThresholdMetric.CollectorTimeouts => HealthOrDefault.CollectorTimeouts,
+        _ => HealthOrDefault.SampleTime,
     };
 
     /// <summary>Copy with the pair of one metric replaced. Critical stays at or above warn.</summary>
@@ -187,7 +192,12 @@ public sealed record MetricThresholds(
             ThresholdMetric.Files => this with { Health = h with { Files = pair } },
             ThresholdMetric.Inodes => this with { Health = h with { Inodes = pair } },
             ThresholdMetric.MemPressure => this with { Health = h with { MemPressure = pair } },
-            _ => this with { Health = h with { IoPressure = pair } },
+            ThresholdMetric.IoPressure => this with { Health = h with { IoPressure = pair } },
+            ThresholdMetric.DockerVolumes => this with { Health = h with { DockerVolumes = pair } },
+            ThresholdMetric.DockerSpace => this with { Health = h with { DockerSpace = pair } },
+            ThresholdMetric.NetworkMounts => this with { Health = h with { NetworkMounts = pair } },
+            ThresholdMetric.CollectorTimeouts => this with { Health = h with { CollectorTimeouts = pair } },
+            _ => this with { Health = h with { SampleTime = pair } },
         };
     }
 

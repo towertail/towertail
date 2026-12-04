@@ -338,4 +338,76 @@ public sealed class HealthTests
         }
         finally { File.Delete(path); }
     }
+
+    private static DockerInfo Docker(int unused, long reclaim = 0, string? error = null)
+        => new("", 0, unused, 0, 0, 0, 0, 0, new DockerBytes(0, 0, 0, 0, reclaim), error);
+
+    private static SamplerInfo Sampler(long sampleMs, int timeouts = 0, params string[] collectors)
+        => new(sampleMs, timeouts, collectors.Length == 0 ? null : collectors);
+
+    [Fact]
+    public void DockerVolumesWarnAndCritical()
+    {
+        Eval(H() with { Docker = Docker(49) }).Reasons.Should().BeEmpty();
+        var warn = Eval(H() with { Docker = Docker(50) });
+        warn.Reasons.Should().ContainSingle().Which.Should().Be(new HealthReason(HealthSignal.DockerVolumes, HealthLevel.Warn, "50 unused Docker volumes"));
+        var crit = Eval(H() with { Docker = Docker(1234, reclaim: 26_940_755_742) });
+        crit.TintOf(HealthSignal.DockerVolumes).Should().Be(HealthLevel.Critical);
+        crit.Reasons.Select(r => r.Text).Should().Equal("1,234 unused Docker volumes", "Docker space to free 26.9 GB");
+        crit.TintOf(HealthSignal.DockerSpace).Should().Be(HealthLevel.Warn);
+    }
+
+    [Fact]
+    public void DockerWithErrorHasNoChecks()
+        => Eval(H() with { Docker = Docker(500, error: "permission denied") }).Reasons.Should().BeEmpty();
+
+    [Fact]
+    public void NetworkMountsRule()
+    {
+        Eval(H() with { Mounts = new MountInfo(3, 99, 12) }).Reasons.Should().BeEmpty();
+        Eval(H() with { Mounts = new MountInfo(3, 282, 12) }).Reasons.Should().ContainSingle()
+            .Which.Should().Be(new HealthReason(HealthSignal.NetworkMounts, HealthLevel.Critical, "282 network mounts"));
+    }
+
+    [Fact]
+    public void SampleTimeCritical()
+    {
+        Eval(H() with { Sampler = Sampler(904) }).Reasons.Should().BeEmpty();
+        Eval(H() with { Sampler = Sampler(5000) }).TintOf(HealthSignal.SampleTime).Should().Be(HealthLevel.Warn);
+        var crit = Eval(H() with { Sampler = Sampler(12_340) });
+        crit.Reasons.Should().ContainSingle().Which.Should().Be(new HealthReason(HealthSignal.SampleTime, HealthLevel.Critical, "Sample took 12.3 s"));
+    }
+
+    [Fact]
+    public void CollectorTimeoutsText()
+    {
+        Eval(H() with { Sampler = Sampler(900, 1, "ports") }).Reasons.Single().Text.Should().Be("1 collector timeouts in 10 min (ports)");
+        var crit = Eval(H() with { Sampler = Sampler(900, 3, "ports", "docker") });
+        crit.Reasons.Single().Should().Be(new HealthReason(HealthSignal.CollectorTimeouts, HealthLevel.Critical, "3 collector timeouts in 10 min (ports, docker)"));
+        Eval(H() with { Sampler = Sampler(900, 2) }).Reasons.Single().Text.Should().Be("2 collector timeouts in 10 min");
+    }
+
+    [Fact]
+    public void ScoreOnlyChecksDoNotAlert()
+    {
+        var st = Eval(H(6000) with { Docker = Docker(500), Sampler = Sampler(20_000) });
+        st.Reasons.Should().HaveCount(3);
+        st.Level.Should().Be(HealthLevel.Warn, "only processes can alert");
+        st.Summary.Should().Be("6,000 processes");
+        st.Body.Should().Be("6,000 processes");
+        st.Unmuted(MutedSignals.None).Should().ContainSingle(r => r.Signal == HealthSignal.Procs);
+        st.AlertWindowLevel(MutedSignals.None).Should().Be(HealthLevel.Warn);
+
+        var only = Eval(H() with { Docker = Docker(500) });
+        only.Level.Should().Be(HealthLevel.Nominal);
+        only.Summary.Should().BeNull();
+        only.TintOf(HealthSignal.DockerVolumes).Should().Be(HealthLevel.Critical);
+    }
+
+    [Fact]
+    public void NewLimitsComeFromThresholds()
+    {
+        var t = T with { Health = HealthLimits.Defaults with { DockerVolumes = new ThresholdPair(2, 4) } };
+        HealthStatus.Evaluate(H() with { Docker = Docker(3) }, null, t).TintOf(HealthSignal.DockerVolumes).Should().Be(HealthLevel.Warn);
+    }
 }

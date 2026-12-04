@@ -76,4 +76,44 @@ public sealed class HealthScoreTests
             Score(info).Level.Should().Be(status.Level, because: $"procs {procs}");
         }
     }
+
+    [Fact]
+    public void NewChecksScoreAndMute()
+    {
+        var info = new HealthInfo(100,
+            Mounts: new MountInfo(3, 50, 12),
+            Docker: new DockerInfo("", 0, 200, 0, 0, 0, 0, 0, new DockerBytes(0, 0, 0, 0, 35_000_000_000)),
+            Sampler: new SamplerInfo(12_000, 2, new[] { "ports" }));
+        var s = Score(info);
+        s.Parts.Select(p => p.Check).Should().Contain(new[]
+        {
+            HealthCheck.DockerVolumes, HealthCheck.DockerSpace, HealthCheck.NetworkMounts, HealthCheck.CollectorTimeouts, HealthCheck.SampleTime,
+        });
+        Part(s, HealthCheck.DockerVolumes).Score.Should().Be(40);
+        Part(s, HealthCheck.DockerSpace).Score.Should().BeApproximately(60.5, 0.01);
+        Part(s, HealthCheck.NetworkMounts).Score.Should().BeApproximately(90.5, 0.01);
+        Part(s, HealthCheck.CollectorTimeouts).Score.Should().BeApproximately(60.5, 0.01);
+        Part(s, HealthCheck.SampleTime).Score.Should().BeApproximately(32, 0.01);
+        Part(s, HealthCheck.SampleTime).Label.Should().Be("Sample time");
+        Part(s, HealthCheck.DockerVolumes).Label.Should().Be("Unused Docker volumes");
+        s.Worst!.Check.Should().Be(HealthCheck.SampleTime);
+        s.Level.Should().Be(HealthLevel.Critical);
+
+        var muted = new MutedSignals(new[]
+        {
+            AlertSignal.DockerVolumes, AlertSignal.DockerSpace, AlertSignal.NetworkMounts, AlertSignal.CollectorTimeouts, AlertSignal.SampleTime,
+        });
+        var quiet = Score(info, muted: muted);
+        quiet.Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
+        quiet.Level.Should().Be(HealthLevel.Nominal);
+    }
+
+    [Fact]
+    public void DockerWithErrorDoesNotScore()
+    {
+        var info = new HealthInfo(100, Docker: new DockerInfo("", 0, 0, 0, 0, 0, 0, 0, new DockerBytes(0, 0, 0, 0, 0), "no socket"));
+        Score(info).Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
+    }
+
+    private static HealthScorePart Part(HealthScore s, HealthCheck c) => s.Parts.Single(p => p.Check == c);
 }

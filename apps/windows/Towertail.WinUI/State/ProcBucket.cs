@@ -8,7 +8,7 @@ public sealed record ProcBucket(ProcBucketTier Tier, DateTime Start, TimeSpan Sp
 {
     public string Label => Tier switch
     {
-        ProcBucketTier.Raw => "each sample (live 5 s · idle 30 s)",
+        ProcBucketTier.Raw => "each sample (live 5 s · idle 10 s)",
         ProcBucketTier.Minute => "top 10 of each minute",
         _ => "top 5 of each hour",
     };
@@ -16,7 +16,7 @@ public sealed record ProcBucket(ProcBucketTier Tier, DateTime Start, TimeSpan Sp
     /// <summary>The key of the tier in the cache and in the request.</summary>
     public string TierName => Tier switch { ProcBucketTier.Raw => "raw", ProcBucketTier.Minute => "1m", _ => "1h" };
 
-    /// <summary>The bucket that holds <paramref name="t"/>. Raw has no fixed interval on the server (live 5 s, idle 30 s). The span of 10 s is the bucket of the request.</summary>
+    /// <summary>The bucket that holds <paramref name="t"/>. Raw has no fixed interval on the server (live 5 s, idle 10 s). The span of 10 s is the bucket of the request.</summary>
     public static ProcBucket Of(DateTime t, DateTime now)
     {
         var age = (now - t).TotalSeconds;

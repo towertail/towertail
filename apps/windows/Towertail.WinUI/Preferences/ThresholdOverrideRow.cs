@@ -60,7 +60,7 @@ public sealed class ThresholdOverrideRow : UserControl
     private NumberBox NewBox() => new()
     {
         Minimum = 1,
-        Maximum = Metric.IsCount() ? 10_000_000 : 100,
+        Maximum = Metric.InputMax(),
         SmallChange = Metric.IsCount() ? 100 : 5,
         LargeChange = Metric.IsCount() ? 1000 : 10,
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
