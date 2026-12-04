@@ -23,7 +23,7 @@ func invalidRules(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidRules, fmt.Sprintf(format, args...))
 }
 
-// ThresholdMetric names a signal. Ten names have a warn and critical pair
+// ThresholdMetric names a signal. Fifteen names have a warn and critical pair
 // (the keys of the Mac ThresholdOverrides). All names can be muted.
 type ThresholdMetric string
 
@@ -38,6 +38,12 @@ const (
 	MetricInodes      ThresholdMetric = "inodes"
 	MetricMemPressure ThresholdMetric = "memPressure"
 	MetricIOPressure  ThresholdMetric = "ioPressure"
+	// The next five checks are score only: see ScoreOnlyMetrics.
+	MetricDockerVolumes     ThresholdMetric = "dockerVolumes"
+	MetricDockerSpace       ThresholdMetric = "dockerSpace"
+	MetricNetworkMounts     ThresholdMetric = "networkMounts"
+	MetricCollectorTimeouts ThresholdMetric = "collectorTimeouts"
+	MetricSampleTime        ThresholdMetric = "sampleTime"
 	// MetricLong is the long-running process alert. It has no pair.
 	MetricLong ThresholdMetric = "long"
 	// MetricAgents is the AI session alert. It has no pair.
@@ -50,6 +56,13 @@ var (
 	// HealthMetrics are the checks of the health alert.
 	HealthMetrics = []ThresholdMetric{
 		MetricProcs, MetricZombies, MetricPIDs, MetricFiles, MetricInodes, MetricMemPressure, MetricIOPressure,
+		MetricDockerVolumes, MetricDockerSpace, MetricNetworkMounts, MetricCollectorTimeouts, MetricSampleTime,
+	}
+	// ScoreOnlyMetrics are the checks that add to the health score and show
+	// in the check list, but open no alert and send no notification.
+	// Remove this list when these checks may alert.
+	ScoreOnlyMetrics = []ThresholdMetric{
+		MetricDockerVolumes, MetricDockerSpace, MetricNetworkMounts, MetricCollectorTimeouts, MetricSampleTime,
 	}
 )
 
@@ -119,6 +132,13 @@ type HealthLimits struct {
 	MemPressure    ThresholdPair `json:"memPressure"`
 	IOPressure     ThresholdPair `json:"ioPressure"`
 	MacMemPressure ThresholdPair `json:"macMemPressure"`
+	// DockerVolumes and NetworkMounts are counts. DockerSpace is in bytes.
+	// CollectorTimeouts is a count in 10 minutes. SampleTime is in seconds.
+	DockerVolumes     ThresholdPair `json:"dockerVolumes"`
+	DockerSpace       ThresholdPair `json:"dockerSpace"`
+	NetworkMounts     ThresholdPair `json:"networkMounts"`
+	CollectorTimeouts ThresholdPair `json:"collectorTimeouts"`
+	SampleTime        ThresholdPair `json:"sampleTime"`
 }
 
 func DefaultHealthLimits() HealthLimits {
@@ -129,6 +149,12 @@ func DefaultHealthLimits() HealthLimits {
 		MemPressure:    ThresholdPair{10, 20},
 		IOPressure:     ThresholdPair{20, 40},
 		MacMemPressure: ThresholdPair{80, 90},
+
+		DockerVolumes:     ThresholdPair{50, 200},
+		DockerSpace:       ThresholdPair{20e9, 50e9},
+		NetworkMounts:     ThresholdPair{100, 250},
+		CollectorTimeouts: ThresholdPair{1, 3},
+		SampleTime:        ThresholdPair{5, 10},
 	}
 }
 
@@ -210,6 +236,16 @@ func (t MetricThresholds) Pair(m ThresholdMetric) ThresholdPair {
 		return t.Health.MemPressure
 	case MetricIOPressure:
 		return t.Health.IOPressure
+	case MetricDockerVolumes:
+		return t.Health.DockerVolumes
+	case MetricDockerSpace:
+		return t.Health.DockerSpace
+	case MetricNetworkMounts:
+		return t.Health.NetworkMounts
+	case MetricCollectorTimeouts:
+		return t.Health.CollectorTimeouts
+	case MetricSampleTime:
+		return t.Health.SampleTime
 	}
 	return ThresholdPair{}
 }
@@ -239,6 +275,16 @@ func (t *MetricThresholds) setPair(m ThresholdMetric, p ThresholdPair) {
 		t.Health.MemPressure = p
 	case MetricIOPressure:
 		t.Health.IOPressure = p
+	case MetricDockerVolumes:
+		t.Health.DockerVolumes = p
+	case MetricDockerSpace:
+		t.Health.DockerSpace = p
+	case MetricNetworkMounts:
+		t.Health.NetworkMounts = p
+	case MetricCollectorTimeouts:
+		t.Health.CollectorTimeouts = p
+	case MetricSampleTime:
+		t.Health.SampleTime = p
 	}
 }
 
@@ -268,6 +314,12 @@ type ThresholdOverrides struct {
 	Inodes      *ThresholdPair `json:"inodes,omitempty"`
 	MemPressure *ThresholdPair `json:"memPressure,omitempty"`
 	IOPressure  *ThresholdPair `json:"ioPressure,omitempty"`
+
+	DockerVolumes     *ThresholdPair `json:"dockerVolumes,omitempty"`
+	DockerSpace       *ThresholdPair `json:"dockerSpace,omitempty"`
+	NetworkMounts     *ThresholdPair `json:"networkMounts,omitempty"`
+	CollectorTimeouts *ThresholdPair `json:"collectorTimeouts,omitempty"`
+	SampleTime        *ThresholdPair `json:"sampleTime,omitempty"`
 }
 
 func (o *ThresholdOverrides) slot(m ThresholdMetric) **ThresholdPair {
@@ -292,6 +344,16 @@ func (o *ThresholdOverrides) slot(m ThresholdMetric) **ThresholdPair {
 		return &o.MemPressure
 	case MetricIOPressure:
 		return &o.IOPressure
+	case MetricDockerVolumes:
+		return &o.DockerVolumes
+	case MetricDockerSpace:
+		return &o.DockerSpace
+	case MetricNetworkMounts:
+		return &o.NetworkMounts
+	case MetricCollectorTimeouts:
+		return &o.CollectorTimeouts
+	case MetricSampleTime:
+		return &o.SampleTime
 	}
 	return nil
 }
@@ -757,6 +819,10 @@ type HealthCheck struct {
 	Text   string
 }
 
+// ScoreOnly reports whether the check adds to the score only. It opens no
+// alert.
+func (c HealthCheck) ScoreOnly() bool { return slices.Contains(ScoreOnlyMetrics, c.Metric) }
+
 // HealthChecks gives the checks of the health brief that are over their
 // limits, critical first. Muted checks are left out. It follows the Mac
 // rules. kernelCriticalOnly is true when the host overrides memory
@@ -817,10 +883,34 @@ func (t MetricThresholds) HealthChecks(h wire.HealthBrief, muted MutedSignals, k
 	if h.Inodes > 0 {
 		add(MetricInodes, level(h.Inodes, t.Health.Inodes), "Inodes "+pct(h.Inodes))
 	}
+	if d := h.Docker; d != nil {
+		n := d.VolumesUnused
+		add(MetricDockerVolumes, level(float64(n), t.Health.DockerVolumes), groupInt(n)+" unused Docker volumes")
+		b := d.Reclaimable.Total
+		add(MetricDockerSpace, level(float64(b), t.Health.DockerSpace), "Docker space to free "+gigabytes(b))
+	}
+	if m := h.Mounts; m != nil {
+		add(MetricNetworkMounts, level(float64(m.Network), t.Health.NetworkMounts), groupInt(m.Network)+" network mounts")
+	}
+	if s := h.Sampler; s != nil {
+		n := s.Timeouts10m
+		text := groupInt(n) + " collector timeouts in 10 min"
+		if len(s.TimeoutCollectors) > 0 {
+			text += " (" + strings.Join(s.TimeoutCollectors, ", ") + ")"
+		}
+		add(MetricCollectorTimeouts, level(float64(n), t.Health.CollectorTimeouts), text)
+		sec := float64(s.SampleMs) / 1000
+		add(MetricSampleTime, level(sec, t.Health.SampleTime), "Sample took "+strconv.FormatFloat(sec, 'f', 1, 64)+" s")
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].Tint == wire.TintCritical && out[j].Tint != wire.TintCritical
 	})
 	return out
+}
+
+// gigabytes writes bytes in decimal GB with one digit.
+func gigabytes(b int64) string {
+	return strconv.FormatFloat(float64(b)/1e9, 'f', 1, 64) + " GB"
 }
 
 func fraction(used, max *int64) (float64, bool) {
