@@ -99,6 +99,8 @@ final class FakeCloudLoader: CloudHistoryLoader {
     var detail: RemoteProcessDetail?
     var offenderBody: RemoteOffenders?
     var failWindow: Error?
+    /// A request with one of these names fails with 400, as an older server does.
+    var rejectedMetrics: Set<String> = []
     private(set) var detailRequests: [AgentKey] = []
     private(set) var stopRequests: [TreeStopTarget] = []
     var agentDetailResult: Result<AgentDetail, Error> = .failure(FakeCloudError.missing)
@@ -130,6 +132,7 @@ final class FakeCloudLoader: CloudHistoryLoader {
     func window(host: UUID, metrics: [String], window: ClosedRange<Date>, step: Duration) async throws -> RemoteHistoryResponse {
         windowCalls.append((metrics, window, step))
         if let failWindow { throw failWindow }
+        if metrics.contains(where: rejectedMetrics.contains) { throw RemoteClient.RemoteError.http(400, "unknown metric") }
         let f = ISO8601DateFormatter()
         let body = metrics.compactMap { m -> String? in
             guard let pts = windowProvider?(m, window, step) ?? windowSeries[m] else { return nil }

@@ -14,12 +14,14 @@ struct Sample: Decodable, Sendable {
     let ports: PortList?
     let health: HealthInfo?
     let agents: AgentList?
+    /// Tier-2 collectors that gave no fresh value in this sample.
+    var skipped: [SkippedCollector]? = nil
     let errors: [String]
 
     enum CodingKeys: String, CodingKey {
         case v, ts, host, cpu, mem, swap, disks
         case diskIO = "disk_io"
-        case net, procs, ports, health, agents, errors
+        case net, procs, ports, health, agents, skipped, errors
     }
 
     init(
@@ -36,6 +38,7 @@ struct Sample: Decodable, Sendable {
         ports: PortList? = nil,
         health: HealthInfo? = nil,
         agents: AgentList? = nil,
+        skipped: [SkippedCollector]? = nil,
         errors: [String]
     ) {
         self.v = v
@@ -51,7 +54,22 @@ struct Sample: Decodable, Sendable {
         self.ports = ports
         self.health = health
         self.agents = agents
+        self.skipped = skipped
         self.errors = errors
+    }
+}
+
+/// A tier-2 collector that sent its last good value, or none.
+struct SkippedCollector: Codable, Sendable, Equatable {
+    let collector: String
+    /// `timeout` or `busy`. Clients ignore other values.
+    let reason: String
+    /// RFC 3339 text of the last good value. Nil when there is none.
+    var lastTS: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case collector, reason
+        case lastTS = "last_ts"
     }
 }
 
@@ -153,11 +171,14 @@ struct DiskSample: Decodable, Sendable {
     let total: Int64
     var inodesUsed: Int64? = nil
     var inodesTotal: Int64? = nil
+    /// The other mount points of the same APFS container.
+    var volumes: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case mount, fs, used, total
         case inodesUsed = "inodes_used"
         case inodesTotal = "inodes_total"
+        case volumes
     }
 }
 
@@ -174,6 +195,10 @@ struct HealthInfo: Codable, Sendable, Equatable {
     var psi: PSIInfo? = nil
     var memPressure: Int? = nil
     var memPressurePct: Int? = nil
+    var mounts: MountInfo? = nil
+    /// Nil when the host has no Docker socket.
+    var docker: DockerInfo? = nil
+    var sampler: SamplerInfo? = nil
 
     enum CodingKeys: String, CodingKey {
         case procs, zombies
@@ -185,6 +210,102 @@ struct HealthInfo: Codable, Sendable, Equatable {
         case psi
         case memPressure = "mem_pressure"
         case memPressurePct = "mem_pressure_pct"
+        case mounts, docker, sampler
+    }
+}
+
+/// Mount counts by class. Network mounts are counted by file system type.
+struct MountInfo: Codable, Sendable, Equatable {
+    let local: Int
+    let network: Int
+    let virtual: Int
+    var networkByType: [String: Int]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case local, network, virtual
+        case networkByType = "network_by_type"
+    }
+}
+
+/// Docker usage from the Engine API.
+struct DockerInfo: Codable, Sendable, Equatable {
+    /// RFC 3339 text. Empty or nil in the Cloud health brief.
+    var collectedTS: String? = nil
+    let volumes: Int
+    let volumesUnused: Int
+    let images: Int
+    let imagesUnused: Int
+    let containers: Int
+    let containersStopped: Int
+    let buildCache: Int
+    let reclaimable: DockerBytes
+    /// Why the sampler could not read Docker. The counts are then 0.
+    var error: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case collectedTS = "collected_ts"
+        case volumes
+        case volumesUnused = "volumes_unused"
+        case images
+        case imagesUnused = "images_unused"
+        case containers
+        case containersStopped = "containers_stopped"
+        case buildCache = "build_cache"
+        case reclaimable, error
+    }
+
+    /// True when the counts are real values.
+    var isRead: Bool { error?.isEmpty ?? true }
+}
+
+/// Bytes that a clean-up of the unused items frees.
+struct DockerBytes: Codable, Sendable, Equatable {
+    let volumes: Int64
+    let images: Int64
+    let containers: Int64
+    let buildCache: Int64
+    let total: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case volumes, images, containers
+        case buildCache = "build_cache"
+        case total
+    }
+}
+
+/// The health of the sampler itself.
+struct SamplerInfo: Codable, Sendable, Equatable {
+    let sampleMs: Int64
+    let timeouts10m: Int
+    var timeoutCollectors: [String]? = nil
+    /// Nil in the Cloud health brief.
+    var collectors: [CollectorRun]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case sampleMs = "sample_ms"
+        case timeouts10m = "timeouts_10m"
+        case timeoutCollectors = "timeout_collectors"
+        case collectors
+    }
+}
+
+/// The last run of one collector.
+struct CollectorRun: Codable, Sendable, Equatable {
+    let name: String
+    let tier: Int
+    let tookMs: Int64
+    /// `ok`, `timeout`, `busy`, `error` or `off`. Clients ignore other values.
+    let result: String
+    /// RFC 3339 text of the last good value. Nil when there is none.
+    var lastTS: String? = nil
+
+    var lastDate: Date? { lastTS.flatMap(SampleCodec.parseRFC3339UTC) }
+
+    enum CodingKeys: String, CodingKey {
+        case name, tier
+        case tookMs = "took_ms"
+        case result
+        case lastTS = "last_ts"
     }
 }
 

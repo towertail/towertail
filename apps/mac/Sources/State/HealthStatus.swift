@@ -5,6 +5,7 @@ import Foundation
 struct HealthStatus: Sendable, Equatable {
     enum Signal: Sendable, Hashable {
         case procs, zombies, pids, files, memPressure, ioPressure, inodes, longProc
+        case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
     }
 
     struct Reason: Sendable, Equatable {
@@ -19,15 +20,19 @@ struct HealthStatus: Sendable, Equatable {
 
     static let empty = HealthStatus(reasons: [], info: nil)
 
+    /// Reasons that can alert. Score-only reasons are not in it.
+    var alertReasons: [Reason] { reasons.filter { !$0.signal.isScoreOnly } }
+
+    /// Tint of the alert reasons. The card and the host state use it.
     var tint: ThresholdTint {
-        if reasons.contains(where: { $0.tint == .critical }) { return .critical }
-        if reasons.contains(where: { $0.tint == .warn }) { return .warn }
+        if alertReasons.contains(where: { $0.tint == .critical }) { return .critical }
+        if alertReasons.contains(where: { $0.tint == .warn }) { return .warn }
         return .nominal
     }
 
     /// Tint for the health sustain window. Inodes alert at once like disk
-    /// space, and long processes have their own sustain time. Muted signals
-    /// do not count.
+    /// space, and long processes have their own sustain time. Muted and
+    /// score-only signals do not count.
     func alertTint(muted: MutedSignals) -> ThresholdTint {
         let rest = reasons(unmuted: muted).filter { $0.signal != .inodes && $0.signal != .longProc }
         if rest.contains(where: { $0.tint == .critical }) { return .critical }
@@ -40,12 +45,13 @@ struct HealthStatus: Sendable, Equatable {
         self.info = info
     }
 
+    /// The alert reasons that are not muted.
     func reasons(unmuted muted: MutedSignals) -> [Reason] {
-        reasons.filter { !muted.mutes($0.signal) }
+        alertReasons.filter { !muted.mutes($0.signal) }
     }
 
     func alertTint(of signal: Signal, muted: MutedSignals) -> ThresholdTint {
-        muted.mutes(signal) ? .nominal : tint(of: signal)
+        muted.mutes(signal) || signal.isScoreOnly ? .nominal : tint(of: signal)
     }
 
     /// `kernelCriticalOnly`: with no pressure number, only the kernel
@@ -100,6 +106,24 @@ struct HealthStatus: Sendable, Equatable {
                 add(.ioPressure, ThresholdTint(value: p.ioFull, warn: t.health.ioPressure.warn, critical: t.health.ioPressure.critical),
                     "I/O pressure \(Int(p.ioFull.rounded()))%")
             }
+            // The texts are the same as the server texts.
+            if let d = h.docker, d.isRead {
+                add(.dockerVolumes, Self.level(Double(d.volumesUnused), t.health.dockerVolumes),
+                    "\(Self.count(d.volumesUnused)) unused Docker volumes")
+                add(.dockerSpace, Self.level(Double(d.reclaimable.total), t.health.dockerSpace),
+                    "Docker space to free \(ByteFormat.gigabytes(d.reclaimable.total))")
+            }
+            if let m = h.mounts {
+                add(.networkMounts, Self.level(Double(m.network), t.health.networkMounts),
+                    "\(Self.count(m.network)) network mounts")
+            }
+            if let s = h.sampler {
+                var text = "\(Self.count(s.timeouts10m)) collector timeouts in 10 min"
+                if let names = s.timeoutCollectors, !names.isEmpty { text += " (\(names.joined(separator: ", ")))" }
+                add(.collectorTimeouts, Self.level(Double(s.timeouts10m), t.health.collectorTimeouts), text)
+                let sec = Double(s.sampleMs) / 1000
+                add(.sampleTime, Self.level(sec, t.health.sampleTime), "Sample took \(String(format: "%.1f", sec)) s")
+            }
         }
         if disks == nil, let f = inodeRatio {
             add(.inodes, ThresholdTint(value: f, warn: t.health.inodes.warn, critical: t.health.inodes.critical),
@@ -125,10 +149,11 @@ struct HealthStatus: Sendable, Equatable {
         reasons.first(where: { $0.signal == signal })?.tint ?? .nominal
     }
 
-    /// First reason plus "+N more", for the compact card line.
+    /// First alert reason plus "+N more", for the compact card line.
     var summary: String? {
-        guard let first = reasons.first else { return nil }
-        return reasons.count > 1 ? "\(first.text) +\(reasons.count - 1) more" : first.text
+        let list = alertReasons
+        guard let first = list.first else { return nil }
+        return list.count > 1 ? "\(first.text) +\(list.count - 1) more" : first.text
     }
 
     /// "OrbStack Helper 85% for 3h".
@@ -139,6 +164,10 @@ struct HealthStatus: Sendable, Equatable {
     static func fraction(_ used: Int64?, _ max: Int64?) -> Double? {
         guard let used, let max, max > 0 else { return nil }
         return Double(used) / Double(max)
+    }
+
+    private static func level(_ v: Double, _ p: ThresholdPair) -> ThresholdTint {
+        ThresholdTint(value: v, warn: p.warn, critical: p.critical)
     }
 
     static func count(_ n: Int) -> String {
@@ -161,7 +190,15 @@ extension HealthStatus.Signal {
         case .memPressure: return .memPressure
         case .ioPressure: return .ioPressure
         case .inodes: return .inodes
+        case .dockerVolumes: return .dockerVolumes
+        case .dockerSpace: return .dockerSpace
+        case .networkMounts: return .networkMounts
+        case .collectorTimeouts: return .collectorTimeouts
+        case .sampleTime: return .sampleTime
         case .longProc: return nil
         }
     }
+
+    /// The signal changes the score but never alerts.
+    var isScoreOnly: Bool { metric?.isScoreOnly ?? false }
 }

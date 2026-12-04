@@ -18,11 +18,27 @@ struct HealthTab: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 checks
+                if let sampler = info?.sampler {
+                    SamplerCard(info: sampler, limit: vm.thresholds.health.sampleTime)
+                }
+                if info?.docker != nil || info?.mounts != nil {
+                    HStack(alignment: .top, spacing: 12) {
+                        if let docker = info?.docker {
+                            DockerCard(info: docker, limits: vm.thresholds.health)
+                        }
+                        if let mounts = info?.mounts {
+                            MountsCard(info: mounts, disks: vm.latestDisks, limit: vm.thresholds.health.networkMounts)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if !vm.longProcs.isEmpty { longRunning }
             }
             .padding(.horizontal, 14).padding(.bottom, 12)
         }
     }
+
+    private var info: HealthInfo? { vm.health.info }
 
     private var pinned: Date? {
         if case .pinned(let t) = model.mode { return t }
@@ -144,7 +160,7 @@ struct HealthTab: View {
     private func checkRow(_ p: HealthScore.Part) -> some View {
         HStack(spacing: 10) {
             Circle().fill(p.tint.color).frame(width: 8, height: 8)
-            Text(p.label).font(.system(size: 13)).frame(width: 150, alignment: .leading).lineLimit(1)
+            Text(p.label).font(.system(size: 13)).frame(width: 170, alignment: .leading).lineLimit(1)
             Text(valueText(p)).font(.system(size: 13, weight: .medium).monospacedDigit())
                 .foregroundStyle(p.tint.valueColor)
                 .frame(width: 130, alignment: .leading).lineLimit(1)
@@ -177,6 +193,11 @@ struct HealthTab: View {
                     case .inodes: return ("inodes", 0...1)
                     case .memPressure: return (vm.hostOS == "linux" ? "psi_mem" : "mem_pressure", 0...100)
                     case .ioPressure: return ("psi_io_full", 0...100)
+                    case .dockerVolumes: return ("docker_volumes", nil)
+                    case .dockerSpace: return ("docker_reclaim", nil)
+                    case .networkMounts: return ("network_mounts", nil)
+                    case .collectorTimeouts: return ("collector_timeouts", nil)
+                    case .sampleTime: return ("sample_time", nil)
                     case .longProc: return ("", nil)
                     }
                 }()
@@ -209,6 +230,12 @@ struct HealthTab: View {
                 }
                 return String(format: "%.0f%%", p.value)
             case .ioPressure: return String(format: "%.0f%%", p.value)
+            case .dockerVolumes, .networkMounts: return HealthStatus.count(Int(p.value))
+            case .dockerSpace: return ByteFormat.gigabytes(Int64(p.value))
+            case .collectorTimeouts:
+                let names = info?.sampler?.timeoutCollectors ?? []
+                return HealthStatus.count(Int(p.value)) + (names.isEmpty ? "" : " (\(names.joined(separator: ", ")))")
+            case .sampleTime: return String(format: "%.1f s", p.value)
             }
         }
     }
@@ -222,13 +249,17 @@ struct HealthTab: View {
             switch p.check {
             case .cpu, .mem, .disk, .signal(.pids), .signal(.files), .signal(.inodes): return percent(v)
             case .signal(.memPressure), .signal(.ioPressure): return String(format: "%.0f%%", v)
+            case .signal(.dockerSpace): return ThresholdMetric.dockerSpace.format(v)
+            case .signal(.sampleTime): return ThresholdMetric.sampleTime.format(v)
             case .signal: return HealthStatus.count(Int(v))
             }
         }
         if case .signal(.memPressure) = p.check, vm.health.info?.memPressurePct == nil, vm.health.info?.psi == nil {
             return ""
         }
-        return "warn \(f(l.warn)) · critical \(f(l.critical))"
+        let text = "warn \(f(l.warn)) · critical \(f(l.critical))"
+        if case .signal(.collectorTimeouts) = p.check { return text + ", in 10 min" }
+        return text
     }
 
     private func percent(_ ratio: Double) -> String { "\(Int((ratio * 100).rounded()))%" }

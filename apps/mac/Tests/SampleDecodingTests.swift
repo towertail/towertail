@@ -190,6 +190,35 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertEqual(sample.ports?.items.count, 2)
         XCTAssertEqual(sample.health?.zombies, 219)
         XCTAssertEqual(sample.health?.memPressurePct, 58)
+        XCTAssertEqual(sample.disks?.first?.volumes, ["/mnt/shared"])
+        XCTAssertEqual(sample.health?.docker?.volumesUnused, 4)
+        XCTAssertEqual(sample.health?.docker?.reclaimable.total, 26_940_755_742)
+        XCTAssertEqual(sample.health?.mounts?.network, 3)
+        XCTAssertEqual(sample.health?.mounts?.networkByType?["nfs"], 2)
+        XCTAssertEqual(sample.health?.sampler?.sampleMs, 904)
+        XCTAssertEqual(sample.health?.sampler?.timeoutCollectors, ["ports"])
+        XCTAssertEqual(sample.health?.sampler?.collectors?.map(\.name), ["cpu", "ports", "docker"])
+        XCTAssertEqual(sample.health?.sampler?.collectors?[1].result, "timeout")
+        XCTAssertEqual(sample.skipped?.first?.collector, "ports")
+        XCTAssertEqual(sample.skipped?.first?.reason, "timeout")
+    }
+
+    /// The Cloud brief has an empty `collected_ts` and no collector list. An old sample has no new block.
+    func testDecodesHealthBriefPartsAndOldSample() throws {
+        let brief = #"{"procs":5,"mounts":{"local":1,"network":0,"virtual":4},"docker":{"collected_ts":"","volumes":2,"volumes_unused":1,"images":0,"images_unused":0,"containers":0,"containers_stopped":0,"build_cache":0,"reclaimable":{"volumes":1,"images":0,"containers":0,"build_cache":0,"total":1}},"sampler":{"sample_ms":1500,"timeouts_10m":0}}"#
+        let h = try SampleCodec.decoder().decode(HealthInfo.self, from: Data(brief.utf8))
+        XCTAssertEqual(h.docker?.volumesUnused, 1)
+        XCTAssertTrue(h.docker?.isRead == true)
+        XCTAssertNil(h.sampler?.collectors)
+        XCTAssertNil(h.mounts?.networkByType)
+
+        let failed = #"{"procs":5,"docker":{"collected_ts":"2026-04-20T19:04:12.000Z","volumes":0,"volumes_unused":0,"images":0,"images_unused":0,"containers":0,"containers_stopped":0,"build_cache":0,"reclaimable":{"volumes":0,"images":0,"containers":0,"build_cache":0,"total":0},"error":"permission denied"}}"#
+        XCTAssertFalse(try SampleCodec.decoder().decode(HealthInfo.self, from: Data(failed.utf8)).docker?.isRead ?? true)
+
+        let old = try SampleCodec.decoder().decode(HealthInfo.self, from: Data(#"{"procs":5}"#.utf8))
+        XCTAssertNil(old.docker)
+        XCTAssertNil(old.mounts)
+        XCTAssertNil(old.sampler)
     }
 
     func testDecodesAgentsBlock() throws {

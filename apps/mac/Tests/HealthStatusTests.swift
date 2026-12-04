@@ -252,6 +252,95 @@ final class HealthStatusTests: XCTestCase {
         XCTAssertEqual(s.tint(of: .pids), .warn)
     }
 
+    func testHealthLimitsDecodeMissingNewKeys() throws {
+        let old = #"{"pids":{"warn":0.5,"critical":0.6},"files":{"warn":0.8,"critical":0.95}}"#
+        let h = try JSONDecoder().decode(HealthLimits.self, from: Data(old.utf8))
+        XCTAssertEqual(h.pids, ThresholdPair(warn: 0.5, critical: 0.6))
+        XCTAssertEqual(h.dockerVolumes, ThresholdPair(warn: 50, critical: 200))
+        XCTAssertEqual(h.dockerSpace, ThresholdPair(warn: 20e9, critical: 50e9))
+        XCTAssertEqual(h.networkMounts, ThresholdPair(warn: 100, critical: 250))
+        XCTAssertEqual(h.collectorTimeouts, ThresholdPair(warn: 1, critical: 3))
+        XCTAssertEqual(h.sampleTime, ThresholdPair(warn: 5, critical: 10))
+        XCTAssertEqual(MetricThresholds.defaults.health.sampleTime, h.sampleTime)
+
+        let set = #"{"dockerVolumes":{"warn":10,"critical":20},"sampleTime":{"warn":2,"critical":4}}"#
+        let custom = try JSONDecoder().decode(HealthLimits.self, from: Data(set.utf8))
+        XCTAssertEqual(custom.dockerVolumes, ThresholdPair(warn: 10, critical: 20))
+        XCTAssertEqual(custom.sampleTime, ThresholdPair(warn: 2, critical: 4))
+        XCTAssertEqual(try JSONDecoder().decode(HealthLimits.self, from: JSONEncoder().encode(custom)), custom)
+
+        // The server keys of the overrides and the mutes.
+        let o = try JSONDecoder().decode(ThresholdOverrides.self, from: Data(#"{"networkMounts":{"warn":5,"critical":9}}"#.utf8))
+        XCTAssertEqual(o.overridden, [.networkMounts])
+        XCTAssertEqual(MetricThresholds.effective(global: defaults, override: o).health.networkMounts, ThresholdPair(warn: 5, critical: 9))
+        let m = try JSONDecoder().decode(MutedSignals.self, from: Data(#"["collectorTimeouts","dockerSpace"]"#.utf8))
+        XCTAssertTrue(m.mutes(HealthStatus.Signal.collectorTimeouts))
+        XCTAssertTrue(m.mutes(HealthStatus.Signal.dockerSpace))
+        XCTAssertEqual(ThresholdMetric.moreHealth.suffix(5), [.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime])
+    }
+
+    // MARK: new checks
+
+    private func docker(unused: Int, reclaim: Int64 = 0, error: String? = nil) -> DockerInfo {
+        DockerInfo(volumes: unused + 10, volumesUnused: unused, images: 0, imagesUnused: 0, containers: 0,
+                   containersStopped: 0, buildCache: 0,
+                   reclaimable: DockerBytes(volumes: 0, images: 0, containers: 0, buildCache: 0, total: reclaim),
+                   error: error)
+    }
+
+    func testDockerVolumesWarnAndCritical() {
+        let warn = HealthStatus(info: HealthInfo(procs: 1, docker: docker(unused: 50)), disks: nil, thresholds: defaults)
+        XCTAssertEqual(warn.tint(of: .dockerVolumes), .warn)
+        XCTAssertTrue(warn.reasons.contains { $0.text == "50 unused Docker volumes" })
+
+        let crit = HealthStatus(info: HealthInfo(procs: 1, docker: docker(unused: 234, reclaim: 63_500_000_000)),
+                                disks: nil, thresholds: defaults)
+        XCTAssertEqual(crit.tint(of: .dockerVolumes), .critical)
+        XCTAssertEqual(crit.tint(of: .dockerSpace), .critical)
+        XCTAssertTrue(crit.reasons.contains { $0.text == "Docker space to free 63.5 GB" })
+        // Score only: no alert, no host tint, no card line.
+        XCTAssertEqual(crit.tint, .nominal)
+        XCTAssertEqual(crit.alertTint(muted: .empty), .nominal)
+        XCTAssertEqual(crit.alertTint(of: .dockerVolumes, muted: .empty), .nominal)
+        XCTAssertTrue(crit.alertReasons.isEmpty)
+        XCTAssertTrue(crit.reasons(unmuted: .empty).isEmpty)
+        XCTAssertNil(crit.summary)
+
+        let quiet = HealthStatus(info: HealthInfo(procs: 1, docker: docker(unused: 49)), disks: nil, thresholds: defaults)
+        XCTAssertEqual(quiet.tint(of: .dockerVolumes), .nominal)
+        let failed = HealthStatus(info: HealthInfo(procs: 1, docker: docker(unused: 500, error: "permission denied")),
+                                  disks: nil, thresholds: defaults)
+        XCTAssertTrue(failed.reasons.isEmpty, "a Docker read error gives no check")
+    }
+
+    func testSampleTimeCritical() {
+        let info = HealthInfo(procs: 1, sampler: SamplerInfo(sampleMs: 10_400, timeouts10m: 0))
+        let h = HealthStatus(info: info, disks: nil, thresholds: defaults)
+        XCTAssertEqual(h.tint(of: .sampleTime), .critical)
+        XCTAssertEqual(h.reasons.map(\.text), ["Sample took 10.4 s"])
+        let ok = HealthStatus(info: HealthInfo(procs: 1, sampler: SamplerInfo(sampleMs: 904, timeouts10m: 0)),
+                              disks: nil, thresholds: defaults)
+        XCTAssertTrue(ok.reasons.isEmpty)
+    }
+
+    func testCollectorTimeoutsText() {
+        let one = HealthStatus(
+            info: HealthInfo(procs: 1, sampler: SamplerInfo(sampleMs: 900, timeouts10m: 1, timeoutCollectors: ["ports"])),
+            disks: nil, thresholds: defaults)
+        XCTAssertEqual(one.reasons.first?.text, "1 collector timeouts in 10 min (ports)")
+        XCTAssertEqual(one.tint(of: .collectorTimeouts), .warn)
+        let three = HealthStatus(
+            info: HealthInfo(procs: 1, sampler: SamplerInfo(sampleMs: 900, timeouts10m: 3)),
+            disks: nil, thresholds: defaults)
+        XCTAssertEqual(three.reasons.first?.text, "3 collector timeouts in 10 min")
+        XCTAssertEqual(three.tint(of: .collectorTimeouts), .critical)
+        let mounts = HealthStatus(
+            info: HealthInfo(procs: 1, mounts: MountInfo(local: 2, network: 282, virtual: 9)),
+            disks: nil, thresholds: defaults)
+        XCTAssertEqual(mounts.reasons.first?.text, "282 network mounts")
+        XCTAssertEqual(mounts.tint(of: .networkMounts), .critical)
+    }
+
     // MARK: history
 
     func testHistoryRoundTripsProcsAndMigratesOldTable() async throws {

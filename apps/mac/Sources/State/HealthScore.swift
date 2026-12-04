@@ -70,6 +70,15 @@ struct HealthScore: Sendable, Equatable {
                 signal(.memPressure, Double(level), t.health.memPressure, score: s)
             }
             if let p = h.psi { signal(.ioPressure, p.ioFull, t.health.ioPressure) }
+            if let d = h.docker, d.isRead {
+                signal(.dockerVolumes, Double(d.volumesUnused), t.health.dockerVolumes)
+                signal(.dockerSpace, Double(d.reclaimable.total), t.health.dockerSpace)
+            }
+            if let m = h.mounts { signal(.networkMounts, Double(m.network), t.health.networkMounts) }
+            if let s = h.sampler {
+                signal(.collectorTimeouts, Double(s.timeouts10m), t.health.collectorTimeouts)
+                signal(.sampleTime, Double(s.sampleMs) / 1000, t.health.sampleTime)
+            }
         }
         let inode = (disks ?? []).compactMap { HealthStatus.fraction($0.inodesUsed, $0.inodesTotal) }.max()
             ?? (disks == nil ? inodeRatio : nil)
@@ -105,16 +114,7 @@ extension HealthScore.Check {
         case .mem: return "Memory"
         case .disk: return "Disk"
         case .signal(let s):
-            switch s {
-            case .procs: return ThresholdMetric.procs.title
-            case .zombies: return ThresholdMetric.zombies.title
-            case .pids: return ThresholdMetric.pids.title
-            case .files: return ThresholdMetric.files.title
-            case .memPressure: return ThresholdMetric.memPressure.title
-            case .ioPressure: return ThresholdMetric.ioPressure.title
-            case .inodes: return ThresholdMetric.inodes.title
-            case .longProc: return "Long-running process"
-            }
+            return s.metric?.title ?? "Long-running process"
         }
     }
 }

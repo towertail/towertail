@@ -16,13 +16,13 @@ struct ProcBucket: Hashable, Sendable {
 
     var label: String {
         switch tier {
-        case .raw: return "each sample (live 5 s · idle 30 s)"
+        case .raw: return "each sample (live 5 s · idle 10 s)"
         case .minute: return "top 10 of each minute"
         case .hour: return "top 5 of each hour"
         }
     }
 
-    /// Raw has no fixed interval on the server (live 5 s, idle 30 s). The span of 10 s is the bucket of the request.
+    /// Raw has no fixed interval on the server (live 5 s, idle 10 s). The span of 10 s is the bucket of the request.
     static func of(_ t: Date, now: Date) -> ProcBucket {
         let age = now.timeIntervalSince(t)
         let (tier, span, limit): (Tier, TimeInterval, Int)

@@ -13,5 +13,14 @@
   { "value": 5000,    "warn": 5000, "critical": 20000, "score": 80,    "tint": "warn" },
   { "value": 12500,   "warn": 5000, "critical": 20000, "score": 60.5,  "tint": "warn" },
   { "value": 20000,   "warn": 5000, "critical": 20000, "score": 40,    "tint": "critical" },
-  { "value": 40000,   "warn": 5000, "critical": 20000, "score": 0,     "tint": "critical" }
+  { "value": 40000,   "warn": 5000, "critical": 20000, "score": 0,     "tint": "critical" },
+  { "value": 49,          "warn": 50,   "critical": 200,  "score": 81.38, "tint": "nominal" },
+  { "value": 234,         "warn": 50,   "critical": 200,  "score": 33.2,  "tint": "critical" },
+  { "value": 24.8e9,      "warn": 20e9, "critical": 50e9, "score": 73.76, "tint": "warn" },
+  { "value": 63.5e9,      "warn": 20e9, "critical": 50e9, "score": 29.2,  "tint": "critical" },
+  { "value": 282,         "warn": 100,  "critical": 250,  "score": 34.88, "tint": "critical" },
+  { "value": 0,           "warn": 1,    "critical": 3,    "score": 100,   "tint": "nominal" },
+  { "value": 1,           "warn": 1,    "critical": 3,    "score": 80,    "tint": "warn" },
+  { "value": 0.9,         "warn": 5,    "critical": 10,   "score": 96.58, "tint": "nominal" },
+  { "value": 10.4,        "warn": 5,    "critical": 10,   "score": 38.4,  "tint": "critical" }
 ]

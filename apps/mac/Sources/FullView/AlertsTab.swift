@@ -21,7 +21,7 @@ struct AlertsTab: View {
     private var current: some View {
         VStack(alignment: .leading, spacing: 0) {
             KLabel("Now").padding(.horizontal, 14).padding(.vertical, 10)
-            let reasons = vm.health.reasons
+            let reasons = vm.health.alertReasons
             if reasons.isEmpty, vm.agentOffenders.isEmpty {
                 Text("No open alert on this host.")
                     .font(.callout).foregroundStyle(.secondary)
