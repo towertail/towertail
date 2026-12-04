@@ -199,3 +199,37 @@ func TestMetricNames(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskTier(t *testing.T) {
+	day := 24 * time.Hour
+	for _, tc := range []struct {
+		age  time.Duration
+		want tier
+	}{
+		{day, tierRaw},
+		{7 * day, tierRaw},
+		{8 * day, tierDisk1h},
+		{300 * day, tierDisk1h},
+	} {
+		if got := diskTier(tc.age); got != tc.want {
+			t.Errorf("diskTier(%v) = %v, want %v", tc.age, got, tc.want)
+		}
+	}
+}
+
+func TestDiskBucket(t *testing.T) {
+	day := 24 * time.Hour
+	for _, tc := range []struct {
+		span, floor, want time.Duration
+	}{
+		{time.Hour, time.Minute, time.Minute},
+		{2 * day, time.Minute, 12 * time.Minute},
+		{30 * day, time.Hour, 3 * time.Hour},
+		{10 * day, time.Hour, time.Hour},
+		{365 * day, time.Hour, 36 * time.Hour},
+	} {
+		if got := diskBucket(tc.span, tc.floor); got != tc.want {
+			t.Errorf("diskBucket(%v, %v) = %v, want %v", tc.span, tc.floor, got, tc.want)
+		}
+	}
+}

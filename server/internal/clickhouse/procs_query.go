@@ -642,20 +642,46 @@ type DiskPoint struct {
 	InodesTotal uint64
 }
 
-// diskBucket gives about 240 points for each mount, 1 minute at least.
-func diskBucket(span time.Duration) time.Duration {
-	return max(time.Minute, (span / 240).Truncate(time.Minute))
+// tierDisk1h is the rollup of the disks table.
+var tierDisk1h = tier{"disks_1h", "ts_hour", time.Hour}
+
+// diskRawAge is the TTL of the raw disks table.
+const diskRawAge = 7 * 24 * time.Hour
+
+// diskTier chooses the raw table when the range starts at most 7 days ago,
+// else the 1 hour rollup.
+func diskTier(age time.Duration) tier {
+	if age <= diskRawAge {
+		return tierRaw
+	}
+	return tierDisk1h
+}
+
+// diskBucket gives about 240 points for each mount, the floor at least.
+func diskBucket(span, floor time.Duration) time.Duration {
+	return max(floor, (span / 240).Truncate(floor))
 }
 
 // DiskHistory gives the use of each mount of the node in the range, and
-// the bucket of the points.
+// the bucket of the points. A range that starts more than 7 days ago reads
+// the 1 hour rollup.
 func (c *Client) DiskHistory(ctx context.Context, q RangeQuery) ([]DiskPoint, time.Duration, error) {
-	bucket := diskBucket(q.To.Sub(q.From))
-	sql := fmt.Sprintf("SELECT mount, argMax(fs, ts), toStartOfInterval(ts, INTERVAL %d SECOND) AS t, "+
-		"argMax(used, ts), argMax(total, ts), toUInt64(ifNull(max(inodes_used), 0)), toUInt64(ifNull(max(inodes_total), 0)) FROM %s "+
-		"WHERE org_id = ? AND node_id = ? AND ts BETWEEN ? AND ? "+
-		"GROUP BY mount, t ORDER BY mount, t", int64(bucket/time.Second), c.table("disks"))
-	rows, err := c.conn.Query(ctx, sql, q.OrgID, q.NodeID, q.From, q.To)
+	t := diskTier(time.Since(q.From))
+	table, tsCol, floor := "disks", "ts", time.Minute
+	cols := "argMax(fs, ts), toStartOfInterval(ts, INTERVAL %d SECOND) AS t, " +
+		"argMax(used, ts), argMax(total, ts), toUInt64(ifNull(max(inodes_used), 0)), toUInt64(ifNull(max(inodes_total), 0))"
+	from := q.From
+	if t == tierDisk1h {
+		table, tsCol, floor = t.table, t.ts, t.bucket
+		cols = "argMaxMerge(fs), toStartOfInterval(ts_hour, INTERVAL %d SECOND) AS t, " +
+			"argMaxMerge(used), argMaxMerge(total), toUInt64(ifNull(maxMerge(inodes_used), 0)), toUInt64(ifNull(maxMerge(inodes_total), 0))"
+		from = from.Truncate(time.Hour)
+	}
+	bucket := diskBucket(q.To.Sub(q.From), floor)
+	sql := fmt.Sprintf("SELECT mount, "+cols+" FROM %s "+
+		"WHERE org_id = ? AND node_id = ? AND %s BETWEEN ? AND ? "+
+		"GROUP BY mount, t ORDER BY mount, t", int64(bucket/time.Second), c.table(table), tsCol)
+	rows, err := c.conn.Query(ctx, sql, q.OrgID, q.NodeID, from, q.To)
 	if err != nil {
 		return nil, 0, err
 	}
