@@ -9,6 +9,7 @@ struct ProcessPanelHost: View {
     var node: Node? = nil
     var onIgnore: ((String, LongProcIgnore.Scope) -> Void)? = nil
     private let isCloud: Bool
+    private let breakdown: WindowServerBreakdownModel?
 
     @Environment(ServerSettings.self) private var settings
     @State private var panel: ProcessPanelModel
@@ -38,6 +39,8 @@ struct ProcessPanelHost: View {
             source = LocalProcessSource(vm: vm)
         }
         isCloud = vm.liveSource == .cloud && cloud != nil
+        breakdown = WindowServerBreakdownModel.applies(to: ref, hostKind: node?.kind, liveSource: vm.liveSource)
+            ? model.windowServerBreakdown(procs: vm) : nil
         _panel = State(initialValue: ProcessPanelModel(ref: ref, source: source))
     }
 
@@ -62,6 +65,7 @@ struct ProcessPanelHost: View {
             longRunningFor: longProc.map { $0.highFor(at: Date()) },
             bucketLabel: isCloud ? ProcBucket.of(model.effectiveTimestamp(latest: latest) ?? Date(), now: Date()).label : "each sample",
             alerts: alerts,
+            breakdown: breakdown,
             onIgnore: { name, scope in onIgnore?(name, scope) },
             onCompare: { model.compare(ref) },
             onKill: { if let pid = livePid { killTarget = KillTarget(pid: pid, name: ref.name) } },
@@ -69,6 +73,7 @@ struct ProcessPanelHost: View {
         )
         .processKillFlow(node: node, target: $killTarget)
         .task(id: key) { await panel.load(window: frame.window) }
+        .task { await breakdown?.run() }
     }
 
     /// The window moves each second. A key of 10 s (60 s for Cloud) steps reloads rarely.

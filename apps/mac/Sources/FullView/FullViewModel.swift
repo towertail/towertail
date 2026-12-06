@@ -215,6 +215,17 @@ final class FullViewModel {
         return m
     }
 
+    /// The WindowServer breakdown. It keeps its history for the life of the window.
+    /// Not observed: the panel host makes it during a view update.
+    @ObservationIgnored private var windowServerModel: WindowServerBreakdownModel?
+
+    func windowServerBreakdown(procs: any BreakdownProcSource) -> WindowServerBreakdownModel {
+        if let m = windowServerModel { return m }
+        let m = WindowServerBreakdownModel.live(procs: procs)
+        windowServerModel = m
+        return m
+    }
+
     /// Committed zoom range. When set, the charts show only this window.
     /// A new zoom replaces the current one.
     var zoomRange: ClosedRange<Date>?

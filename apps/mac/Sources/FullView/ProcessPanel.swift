@@ -26,6 +26,8 @@ struct ProcessPanel: View {
     var longRunningFor: TimeInterval? = nil
     var bucketLabel = "each sample"
     var alerts: [ProcessAlertLine] = []
+    /// The "Who makes it draw" section. Set for WindowServer on this Mac only.
+    var breakdown: WindowServerBreakdownModel? = nil
     var stopNote = "Stop process is only for local and SSH hosts. The sampler of a cloud host does not stop processes."
     let onIgnore: (String, LongProcIgnore.Scope) -> Void
     let onCompare: () -> Void
@@ -50,6 +52,7 @@ struct ProcessPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     commandBox
                     nowBlock
+                    if let breakdown { WindowServerBreakdownSection(model: breakdown) }
                     cpuBlock
                     memoryBlock
                     factsBlock
