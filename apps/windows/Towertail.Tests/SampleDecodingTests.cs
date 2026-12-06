@@ -34,6 +34,8 @@ public sealed class SampleDecodingTests
         sample.Procs.Items[1].Repo.Should().Be("/srv/app");
         sample.Procs.Items[1].Parent.Should().Be("pm2");
         sample.Procs.Items[1].ReadBps.Should().BeNull();
+        sample.Procs.Items[0].GpuPct.Should().BeNull("omitted gpu_pct should decode as null");
+        sample.Procs.Items[1].GpuPct.Should().BeApproximately(3.4, 0.0001);
         sample.DiskIo!.Devices.Should().HaveCount(1);
         sample.Ports!.Items.Should().HaveCount(2);
         sample.Health!.Zombies.Should().Be(219);

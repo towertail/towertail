@@ -187,6 +187,8 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertEqual(sample.procs?.items[1].cwd, "/srv/app/web")
         XCTAssertEqual(sample.procs?.items[1].repo, "/srv/app")
         XCTAssertEqual(sample.procs?.items[1].parent, "pm2")
+        XCTAssertNil(sample.procs?.items[0].gpuPct)
+        XCTAssertEqual(sample.procs?.items[1].gpuPct, 3.4)
         XCTAssertEqual(sample.ports?.items.count, 2)
         XCTAssertEqual(sample.health?.zombies, 219)
         XCTAssertEqual(sample.health?.memPressurePct, 58)

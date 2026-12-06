@@ -143,7 +143,9 @@ public sealed record ProcSample(
     // The process key of the cloud. Null for local and SSH hosts.
     [property: JsonPropertyName("key")] string? Key = null,
     // Pid of the AI agent that owns the row.
-    [property: JsonPropertyName("agent_pid")] int? AgentPid = null
+    [property: JsonPropertyName("agent_pid")] int? AgentPid = null,
+    // GPU busy percent. Null when the host is not macOS.
+    [property: JsonPropertyName("gpu_pct")] double? GpuPct = null
 );
 
 /// <summary>
