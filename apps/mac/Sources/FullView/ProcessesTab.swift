@@ -145,55 +145,86 @@ struct ProcessesTab: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Table(offenders, selection: Binding(
-                    get: { selected?.id },
-                    set: { key in
-                        let ref = offenders.first { $0.id == key }?.ref
-                        model.offenderSelected = ref
-                        if let ref { model.openProcess = ref }
-                    }
-                )) {
-                    TableColumn("#") { o in Text("\(ranks[o.id] ?? 0)").foregroundStyle(.secondary).monospacedDigit() }
-                        .width(28)
-                    TableColumn("Process") { o in
-                        HStack(spacing: 6) {
-                            Text(o.ref.name).fontWeight(.semibold).lineLimit(1)
-                            if !o.ref.cmd.isEmpty, o.ref.cmd != o.ref.name {
-                                Text(o.ref.cmd).font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(WB.faint).lineLimit(1)
-                            }
-                        }
-                    }
-                    .width(min: 120)
-                    TableColumn("Session") { o in sessionCell(o) }
-                        .width(min: 90, ideal: 150, max: 220)
-                    TableColumn("Avg") { o in
-                        HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 2).fill(WB.cpu.opacity(0.55))
-                                .frame(width: CGFloat(o.avg / maxAvg) * 36, height: 5)
-                            Text(String(format: "%.1f%%", o.avg)).monospacedDigit()
-                        }
-                    }
-                    .width(min: 80, ideal: 96, max: 110)
-                    TableColumn("Peak") { o in
-                        Text(String(format: "%.1f%%", o.peak)).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .width(min: 56, ideal: 68, max: 80)
-                    TableColumn("Memory peak") { o in Text(ByteFormat.size(o.rssMax)).monospacedDigit() }
-                        .width(min: 76, ideal: 90, max: 100)
-                    TableColumn("Time ≥ 50% CPU") { o in
-                        Text(o.highFor > 0 ? ShortDuration.long(o.highFor) : "—").monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .width(min: 76, ideal: 100, max: 120)
-                    TableColumn("Over the window") { o in sparkline(o) }
-                        .width(min: 70, ideal: 100, max: 140)
-                    TableColumn("") { o in rowMenu(o) }
-                        .width(34)
-                }
+                offenderTable(ranks: ranks, maxAvg: maxAvg)
             }
         }
         .wbCard(fill: WB.sidebar)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var offenderSelection: Binding<String?> {
+        Binding(
+            get: { selected?.id },
+            set: { key in
+                let ref = offenders.first { $0.id == key }?.ref
+                model.offenderSelected = ref
+                if let ref { model.openProcess = ref }
+            }
+        )
+    }
+
+    /// A column `if` in a table needs macOS 14.4. The target is 14.0, so there are two tables.
+    @ViewBuilder
+    private func offenderTable(ranks: [String: Int], maxAvg: Double) -> some View {
+        if offenders.contains(where: { $0.gpuAvg != nil }) {
+            Table(offenders, selection: offenderSelection) {
+                offenderLeadColumns(ranks: ranks, maxAvg: maxAvg)
+                TableColumn("GPU avg") { o in
+                    Text(o.gpuAvg.map { String(format: "%.1f%%", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary)
+                }
+                .width(min: 60, ideal: 72, max: 84)
+                offenderTailColumns
+            }
+        } else {
+            Table(offenders, selection: offenderSelection) {
+                offenderLeadColumns(ranks: ranks, maxAvg: maxAvg)
+                offenderTailColumns
+            }
+        }
+    }
+
+    @TableColumnBuilder<Offender, Never>
+    private func offenderLeadColumns(ranks: [String: Int], maxAvg: Double) -> some TableColumnContent<Offender, Never> {
+        TableColumn("#") { o in Text("\(ranks[o.id] ?? 0)").foregroundStyle(.secondary).monospacedDigit() }
+            .width(28)
+        TableColumn("Process") { o in
+            HStack(spacing: 6) {
+                Text(o.ref.name).fontWeight(.semibold).lineLimit(1)
+                if !o.ref.cmd.isEmpty, o.ref.cmd != o.ref.name {
+                    Text(o.ref.cmd).font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(WB.faint).lineLimit(1)
+                }
+            }
+        }
+        .width(min: 120)
+        TableColumn("Session") { o in sessionCell(o) }
+            .width(min: 90, ideal: 150, max: 220)
+        TableColumn("Avg") { o in
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(WB.cpu.opacity(0.55))
+                    .frame(width: CGFloat(o.avg / maxAvg) * 36, height: 5)
+                Text(String(format: "%.1f%%", o.avg)).monospacedDigit()
+            }
+        }
+        .width(min: 80, ideal: 96, max: 110)
+        TableColumn("Peak") { o in
+            Text(String(format: "%.1f%%", o.peak)).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .width(min: 56, ideal: 68, max: 80)
+    }
+
+    @TableColumnBuilder<Offender, Never>
+    private var offenderTailColumns: some TableColumnContent<Offender, Never> {
+        TableColumn("Memory peak") { o in Text(ByteFormat.size(o.rssMax)).monospacedDigit() }
+            .width(min: 76, ideal: 90, max: 100)
+        TableColumn("Time ≥ 50% CPU") { o in
+            Text(o.highFor > 0 ? ShortDuration.long(o.highFor) : "—").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .width(min: 76, ideal: 100, max: 120)
+        TableColumn("Over the window") { o in sparkline(o) }
+            .width(min: 70, ideal: 100, max: 140)
+        TableColumn("") { o in rowMenu(o) }
+            .width(34)
     }
 
     @ViewBuilder

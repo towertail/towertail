@@ -259,6 +259,18 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertNil(sample.procs?.items.first?.agentPid)
     }
 
+    func testProcGPUPctDecodes() throws {
+        let json = #"{"v":1,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"darwin","arch":"arm64","kernel":"24","uptime_s":1,"sampler":"x"},"cpu":{"pct":10,"load_1":0,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"procs":{"root":false,"top_n":1,"total":1,"visible":1,"items":[{"pid":421,"name":"WindowServer","cpu_pct":9,"rss":2,"gpu_pct":12.5}]},"errors":[]}"#
+        let sample = try SampleCodec.decode(Data(json.utf8))
+        XCTAssertEqual(sample.procs?.items.first?.gpuPct, 12.5)
+    }
+
+    func testProcGPUPctMissingIsNil() throws {
+        let json = #"{"v":1,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"darwin","arch":"arm64","kernel":"24","uptime_s":1,"sampler":"x"},"cpu":{"pct":10,"load_1":0,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"procs":{"root":false,"top_n":1,"total":1,"visible":1,"items":[{"pid":421,"name":"WindowServer","cpu_pct":9,"rss":2}]},"errors":[]}"#
+        let sample = try SampleCodec.decode(Data(json.utf8))
+        XCTAssertNil(sample.procs?.items.first?.gpuPct)
+    }
+
     func testAgentNamesAndFields() {
         XCTAssertEqual(AgentNames.agent("gemini"), "Gemini CLI")
         XCTAssertEqual(AgentNames.agent("aider"), "Aider")

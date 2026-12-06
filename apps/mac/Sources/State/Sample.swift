@@ -421,6 +421,8 @@ struct ProcSample: Codable, Sendable, Identifiable, Equatable {
     let key: String?
     /// Pid of the AI agent that owns the row.
     let agentPid: Int32?
+    /// GPU use of the process in percent. Nil when the sampler does not send it.
+    let gpuPct: Double?
 
     var id: Int32 { pid }
 
@@ -435,6 +437,7 @@ struct ProcSample: Codable, Sendable, Identifiable, Equatable {
         case readBps = "read_bps"
         case writeBps = "write_bps"
         case agentPid = "agent_pid"
+        case gpuPct = "gpu_pct"
     }
 
     init(
@@ -456,10 +459,12 @@ struct ProcSample: Codable, Sendable, Identifiable, Equatable {
         readBps: Int64? = nil,
         writeBps: Int64? = nil,
         key: String? = nil,
-        agentPid: Int32? = nil
+        agentPid: Int32? = nil,
+        gpuPct: Double? = nil
     ) {
         self.key = key
         self.agentPid = agentPid
+        self.gpuPct = gpuPct
         self.pid = pid
         self.ppid = ppid
         self.name = name

@@ -47,6 +47,24 @@ final class OffenderRankingTests: XCTestCase {
         XCTAssertNil(OffenderRanking(snapshots: s, window: window, by: .cpu).top(10).first?.session)
     }
 
+    func testGPUAvgNilWithoutData() {
+        let s = snaps { _ in [proc(1, "a", cpu: 10)] }
+        let top = OffenderRanking(snapshots: s, window: window, by: .cpu).top(10)
+        XCTAssertNil(top.first?.gpuAvg)
+    }
+
+    func testGPUAvgAveragesSnapshotsWithGPU() {
+        // Half of the snapshots have no GPU value. Two pids of one command add up in a snapshot.
+        let s = snaps { i in
+            i < 30
+                ? [ProcSample(pid: 1, name: "x", cmd: "x", user: "u", cpuPct: 1, rss: 1, threads: 1, startTS: nil, gpuPct: 4),
+                   ProcSample(pid: 2, name: "x", cmd: "x", user: "u", cpuPct: 1, rss: 1, threads: 1, startTS: nil, gpuPct: 6)]
+                : [proc(1, "x", cpu: 1, cmd: "x")]
+        }
+        let top = OffenderRanking(snapshots: s, window: window, by: .cpu).top(10)
+        XCTAssertEqual(top.first?.gpuAvg ?? -1, 10, accuracy: 0.001)
+    }
+
     func testSeriesHas60Points() {
         let s = snaps { _ in [proc(1, "a", cpu: 10)] }
         let top = OffenderRanking(snapshots: s, window: window, by: .cpu).top(1)

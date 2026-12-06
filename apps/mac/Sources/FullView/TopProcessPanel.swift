@@ -12,6 +12,8 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
     let threads: Int32?
     let started: Date?
     let session: AgentLabel?
+    /// GPU % of the process. Nil when the sampler does not send it.
+    let gpuPct: Double?
 
     /// Commands repeat, so a raw row needs its PID in the id.
     var id: String { ref.pid.map { "\($0)#\(ref.key)" } ?? ref.key }
@@ -20,7 +22,7 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
     init(
         ref: ProcessRef, user: String? = nil, cpuPct: Double, cpuPctMax: Double? = nil,
         rss: Int64, ioBps: Double? = nil, threads: Int32? = nil, started: Date? = nil,
-        session: AgentLabel? = nil
+        session: AgentLabel? = nil, gpuPct: Double? = nil
     ) {
         self.ref = ref
         self.user = user
@@ -31,13 +33,14 @@ struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
         self.threads = threads
         self.started = started
         self.session = session
+        self.gpuPct = gpuPct
     }
 
     init(_ row: ProcRow, sample: ProcSample, session: AgentLabel? = nil) {
         self.init(
             ref: .local(sample), user: sample.user, cpuPct: row.cpuPct, rss: row.rss,
             ioBps: row.readBps < 0 && row.writeBps < 0 ? nil : row.ioTotalBps,
-            threads: sample.threads, started: sample.startTS, session: session
+            threads: sample.threads, started: sample.startTS, session: session, gpuPct: sample.gpuPct
         )
     }
 }
@@ -171,8 +174,14 @@ struct TopProcessPanel: View {
         }
     }
 
+    @ViewBuilder
     private var rawTable: some View {
-        compact || width < Self.fullTableWidth ? AnyView(compactTable) : AnyView(fullTable)
+        if compact || width < Self.fullTableWidth {
+            compactTable
+        } else {
+            // A column `if` in a table needs macOS 14.4. The target is 14.0, so there are two tables.
+            fullTable(gpu: rows.contains { $0.gpuPct != nil })
+        }
     }
 
     private var compactTable: some View {
@@ -185,31 +194,57 @@ struct TopProcessPanel: View {
         }
     }
 
-    private var fullTable: some View {
-        Table(rows, selection: $selection) {
-            pidColumn
-            TableColumn("Process") { r in nameCell(r) }
-                .width(min: 120)
-            TableColumn("Session") { r in sessionCell(r.session) }
-                .width(min: 90, ideal: 140, max: 200)
-            TableColumn("User") { r in Text(r.user ?? "—").lineLimit(1).foregroundStyle(.secondary) }
-                .width(min: 50, ideal: 76, max: 96)
-            cpuColumn
-            memoryColumn
-            TableColumn("I/O") { r in
-                Text(r.ioBps.map(ProcessTable.formatIORate) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+    @ViewBuilder
+    private func fullTable(gpu: Bool) -> some View {
+        if gpu {
+            Table(rows, selection: $selection) {
+                fullLeadColumns
+                gpuColumn
+                fullTailColumns
             }
-            .width(min: 56, ideal: 72, max: 90)
-            TableColumn("Threads") { r in
-                Text(r.threads.map(String.init) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+        } else {
+            Table(rows, selection: $selection) {
+                fullLeadColumns
+                fullTailColumns
             }
-            .width(min: 48, ideal: 56, max: 64)
-            TableColumn("Started") { r in
-                Text(r.started.map { ShortDuration.age(Date().timeIntervalSince($0)) + " ago" } ?? "—")
-                    .lineLimit(1).foregroundStyle(.secondary)
-            }
-            .width(min: 64, ideal: 76, max: 96)
         }
+    }
+
+    @TableColumnBuilder<ProcessSnapshotRow, Never>
+    private var fullLeadColumns: some TableColumnContent<ProcessSnapshotRow, Never> {
+        pidColumn
+        TableColumn("Process") { r in nameCell(r) }
+            .width(min: 120)
+        TableColumn("Session") { r in sessionCell(r.session) }
+            .width(min: 90, ideal: 140, max: 200)
+        TableColumn("User") { r in Text(r.user ?? "—").lineLimit(1).foregroundStyle(.secondary) }
+            .width(min: 50, ideal: 76, max: 96)
+        cpuColumn
+    }
+
+    @TableColumnBuilder<ProcessSnapshotRow, Never>
+    private var fullTailColumns: some TableColumnContent<ProcessSnapshotRow, Never> {
+        memoryColumn
+        TableColumn("I/O") { r in
+            Text(r.ioBps.map(ProcessTable.formatIORate) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .width(min: 56, ideal: 72, max: 90)
+        TableColumn("Threads") { r in
+            Text(r.threads.map(String.init) ?? "—").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .width(min: 48, ideal: 56, max: 64)
+        TableColumn("Started") { r in
+            Text(r.started.map { ShortDuration.age(Date().timeIntervalSince($0)) + " ago" } ?? "—")
+                .lineLimit(1).foregroundStyle(.secondary)
+        }
+        .width(min: 64, ideal: 76, max: 96)
+    }
+
+    private var gpuColumn: some TableColumnContent<ProcessSnapshotRow, Never> {
+        TableColumn("GPU %") { r in
+            Text(r.gpuPct.map { String(format: "%.1f", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary)
+        }
+        .width(min: 56, ideal: 66, max: 80)
     }
 
     private var pidColumn: some TableColumnContent<ProcessSnapshotRow, Never> {

@@ -17,6 +17,8 @@ struct Offender: Identifiable, Sendable, Equatable {
     var variant = ""
     /// The AI session of the newest row. Nil for a cloud row: rollups have no session.
     var session: AgentLabel? = nil
+    /// Average GPU % over the snapshots that have it. Nil when the sampler sends none.
+    var gpuAvg: Double? = nil
 
     var id: String { ref.key + variant }
 
@@ -67,6 +69,8 @@ struct OffenderRanking: Sendable {
         var highFor = 0.0
         var perSnap: [Int: Double] = [:]
         var agentPid: Int32?
+        var gpuSum = 0.0
+        var gpuCount = 0
     }
 
     private let offenders: [Offender]
@@ -87,13 +91,14 @@ struct OffenderRanking: Sendable {
         for (i, snap) in snaps.enumerated() {
             let dt = i + 1 < snaps.count ? snaps[i + 1].t.timeIntervalSince(snap.t) : (i > 0 ? snap.t.timeIntervalSince(snaps[i - 1].t) : 0)
             let bucket = step > 0 ? min(points - 1, Int(snap.t.timeIntervalSince(window.lowerBound) / step)) : 0
-            var perGroup: [String: (cpu: Double, rss: Int64, io: Double, ref: ProcessRef, agent: (pid: Int32, cpu: Double)?)] = [:]
+            var perGroup: [String: (cpu: Double, rss: Int64, io: Double, ref: ProcessRef, agent: (pid: Int32, cpu: Double)?, gpu: Double?)] = [:]
             for p in snap.items {
                 let ref = ProcessRef.local(p)
-                var g = perGroup[ref.key] ?? (0, 0, 0, ref, nil)
+                var g = perGroup[ref.key] ?? (0, 0, 0, ref, nil, nil)
                 g.cpu += p.cpuPct
                 g.rss += p.rss
                 g.io += Double(max(p.readBps ?? 0, 0) + max(p.writeBps ?? 0, 0))
+                if let gpu = p.gpuPct { g.gpu = (g.gpu ?? 0) + gpu }
                 // The heaviest row of the group that has a session.
                 if let a = p.agentPid, p.cpuPct >= (g.agent?.cpu ?? -1) { g.agent = (a, p.cpuPct) }
                 perGroup[ref.key] = g
@@ -102,6 +107,10 @@ struct OffenderRanking: Sendable {
                 var acc = groups[key] ?? Acc(ref: g.ref)
                 acc.sum += g.cpu
                 acc.ioSum += g.io
+                if let gpu = g.gpu {
+                    acc.gpuSum += gpu
+                    acc.gpuCount += 1
+                }
                 acc.peak = max(acc.peak, g.cpu)
                 acc.rssMax = max(acc.rssMax, g.rss)
                 if g.cpu >= Self.highCPU { acc.highFor += dt }
@@ -123,6 +132,7 @@ struct OffenderRanking: Sendable {
             }
             var offender = Offender(ref: acc.ref, avg: avg, peak: acc.peak, rssMax: acc.rssMax, highFor: acc.highFor, series: series)
             offender.session = acc.agentPid.flatMap { sessions[$0] }
+            offender.gpuAvg = acc.gpuCount > 0 ? acc.gpuSum / Double(acc.gpuCount) : nil
             return (offender, key)
         }
         offenders = ranked
