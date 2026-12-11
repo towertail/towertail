@@ -1,10 +1,6 @@
 package scan
 
 import (
-	"bytes"
-	"compress/gzip"
-	"encoding/json"
-	"io"
 	"strings"
 
 	"github.com/towertail/sampler/pkg/schema"
@@ -104,22 +100,4 @@ func (t Tree) Find(path string) Hit {
 		segs = segs[len(names):]
 	}
 	return h
-}
-
-// ReadResult decodes the gzip body of a scan result.
-func ReadResult(gz []byte) (schema.ScanResult, error) {
-	var r schema.ScanResult
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
-	if err != nil {
-		return r, err
-	}
-	defer zr.Close()
-	lr := &io.LimitedReader{R: zr, N: MaxResultJSONBytes + 1}
-	if err := json.NewDecoder(lr).Decode(&r); err != nil {
-		return r, err
-	}
-	if lr.N <= 0 {
-		return r, ErrTooLarge
-	}
-	return r, nil
 }

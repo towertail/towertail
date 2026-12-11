@@ -15,6 +15,7 @@ import (
 
 	"github.com/towertail/towertail/server/internal/actions"
 	"github.com/towertail/towertail/server/internal/assistant"
+	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/internal/mcp"
 	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/internal/scan"
@@ -133,7 +134,7 @@ func countOf(n int) (c struct {
 
 func newTestWriter() (*assistantWriter, *fakeWriterActions, *fakeWriterTools, *fakeSuggester) {
 	fa, ft, fs := &fakeWriterActions{backup: uuid.New()}, &fakeWriterTools{}, &fakeSuggester{}
-	w := newAssistantWriter(fa, ft, fs, fakeHosts{store.Node{ID: uuid.New(), DisplayName: "web-1"}}, nil)
+	w := newAssistantWriter(fa, ft, fs, fakeHosts{store.Node{ID: uuid.New(), DisplayName: "web-1"}}, nil, nil)
 	w.now = func() time.Time { return time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC) }
 	return w, fa, ft, fs
 }
@@ -305,7 +306,7 @@ func newScanWriter(allow bool, fs writerScans) (*assistantWriter, store.Node) {
 
 func newScanWriterWith(allow bool, tools *fakeWriterTools, fs writerScans) (*assistantWriter, store.Node) {
 	n := store.Node{ID: uuid.New(), DisplayName: "web-1", AllowDiskScan: allow}
-	return newAssistantWriter(&fakeWriterActions{}, tools, &fakeSuggester{}, fakeHosts{n}, fs), n
+	return newAssistantWriter(&fakeWriterActions{}, tools, &fakeSuggester{}, fakeHosts{n}, fs, nil), n
 }
 
 func TestWriterStartDiskScanRefresh(t *testing.T) {
@@ -407,5 +408,75 @@ func TestWriterStartDiskScanRefused(t *testing.T) {
 	}
 	if _, err = w.Apply(ctx, testActor, ch, nil); !errors.As(err, &ce) || ce.Message != "disk scans are off" {
 		t.Fatalf("apply with no scan manager: %v", err)
+	}
+}
+
+type fakeWriterCleanup struct {
+	plan     cleanup.Plan
+	same     bool
+	reqs     []cleanup.Request
+	dismiss  []uuid.UUID
+	dismissE error
+}
+
+func (f *fakeWriterCleanup) Draft(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID, cleanup.Selection) (cleanup.Plan, error) {
+	return f.plan, nil
+}
+
+func (f *fakeWriterCleanup) Request(_ context.Context, _, _ uuid.UUID, r cleanup.Request) (cleanup.Plan, bool, error) {
+	f.reqs = append(f.reqs, r)
+	p := f.plan
+	p.ID = uuid.New()
+	return p, f.same, nil
+}
+
+func (f *fakeWriterCleanup) Dismiss(_ context.Context, _, id, _ uuid.UUID) (cleanup.Plan, error) {
+	f.dismiss = append(f.dismiss, id)
+	return cleanup.Plan{}, f.dismissE
+}
+
+func TestAssistantWriterCleanup(t *testing.T) {
+	fc := &fakeWriterCleanup{plan: cleanup.Plan{Digest: "abc", TotalBytes: 1_500_000_000, Items: []cleanup.Item{{ID: "x/1"}, {ID: "x/2"}}}}
+	n := store.Node{ID: uuid.New(), DisplayName: "web-1"}
+	w := newAssistantWriter(&fakeWriterActions{}, &fakeWriterTools{}, &fakeSuggester{}, fakeHosts{n}, nil, fc)
+	ctx := context.Background()
+	in := json.RawMessage(`{"host":"web-1","item_ids":["x/1","x/2"],"digest":"abc"}`)
+	ch, err := w.Plan(ctx, testActor, "request_cleanup_approval", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := assistant.ChangeRow{ID: "r1", Target: "web-1", Field: "cleanup plan", Old: "none", New: "ask admins to approve 2 items, 1.5 GB", Checked: true}
+	if len(ch.Rows) != 1 || ch.Rows[0] != row || ch.Kind != "alerts" || len(fc.reqs) != 0 {
+		t.Fatalf("change = %+v", ch)
+	}
+	if _, err := w.Plan(ctx, testActor, "request_cleanup_approval", json.RawMessage(`{"host":"web-1","item_ids":["x/1"],"digest":"old"}`)); err == nil || !strings.Contains(err.Error(), "Make the plan again") {
+		t.Fatalf("wrong digest: %v", err)
+	}
+
+	ap, err := w.Apply(ctx, testActor, ch, []string{"r1"})
+	if err != nil || ap.PlanID == uuid.Nil || len(fc.reqs) != 1 || fc.reqs[0].Source != cleanup.SourceAI || *fc.reqs[0].By != testActor.UserID {
+		t.Fatalf("apply: %+v, %v, requests %+v", ap, err, fc.reqs)
+	}
+	if err := w.Undo(ctx, testActor, ch, ap); err != nil || len(fc.dismiss) != 1 || fc.dismiss[0] != ap.PlanID {
+		t.Fatalf("undo: %v, dismiss %v", err, fc.dismiss)
+	}
+	fc.dismissE = cleanup.ErrFinal
+	var ce *codedError
+	if err := w.Undo(ctx, testActor, ch, ap); !errors.As(err, &ce) || ce.Status != http.StatusConflict || !strings.Contains(ce.Message, "An admin acted") {
+		t.Fatalf("undo after an order: %v", err)
+	}
+
+	fc.same = true
+	ap, err = w.Apply(ctx, testActor, ch, []string{"r1"})
+	if err != nil || ap.PlanID != uuid.Nil {
+		t.Fatalf("same: %+v, %v", ap, err)
+	}
+	if err := w.Undo(ctx, testActor, ch, ap); !errors.As(err, &ce) || ce.Status != http.StatusConflict {
+		t.Fatalf("undo of a plan that was there: %v", err)
+	}
+
+	w = newAssistantWriter(&fakeWriterActions{}, &fakeWriterTools{}, &fakeSuggester{}, fakeHosts{n}, nil, nil)
+	if _, err := w.Plan(ctx, testActor, "request_cleanup_approval", in); err == nil || err.Error() != "cleanup plans are off" {
+		t.Fatalf("off: %v", err)
 	}
 }

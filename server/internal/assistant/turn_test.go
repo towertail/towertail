@@ -73,7 +73,7 @@ var readSpecs = []mcp.ToolSpec{
 	{Name: "host_metrics", Title: "Host metrics", Description: "metrics", InputSchema: json.RawMessage(`{"type":"object"}`), ReadOnly: true},
 }
 
-var writeNames = []string{"ack_alert", "snooze_alert", "snooze_host", "start_disk_scan", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change"}
+var writeNames = []string{"ack_alert", "snooze_alert", "snooze_host", "start_disk_scan", "request_cleanup_approval", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change"}
 
 type fakeTools struct {
 	mu     sync.Mutex
@@ -809,9 +809,9 @@ func TestWriteToolsByRoleAndRule(t *testing.T) {
 		want []string
 	}{
 		{store.RoleViewer, store.AIChangesAlertsAndRules, nil},
-		{store.RoleMember, store.AIChangesAlerts, []string{"ack_alert", "mute_metric", "snooze_alert", "snooze_host", "start_disk_scan"}},
-		{store.RoleMember, store.AIChangesAlertsAndRules, []string{"ack_alert", "mute_metric", "snooze_alert", "snooze_host", "start_disk_scan"}},
-		{store.RoleAdmin, store.AIChangesAlerts, []string{"ack_alert", "mute_metric", "snooze_alert", "snooze_host", "start_disk_scan"}},
+		{store.RoleMember, store.AIChangesAlerts, []string{"ack_alert", "mute_metric", "request_cleanup_approval", "snooze_alert", "snooze_host", "start_disk_scan"}},
+		{store.RoleMember, store.AIChangesAlertsAndRules, []string{"ack_alert", "mute_metric", "request_cleanup_approval", "snooze_alert", "snooze_host", "start_disk_scan"}},
+		{store.RoleAdmin, store.AIChangesAlerts, []string{"ack_alert", "mute_metric", "request_cleanup_approval", "snooze_alert", "snooze_host", "start_disk_scan"}},
 		{store.RoleAdmin, store.AIChangesAlertsAndRules, writeNames},
 		{store.RoleAdmin, store.AIChangesOff, nil},
 	}

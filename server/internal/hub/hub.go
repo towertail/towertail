@@ -231,6 +231,19 @@ func (h *Hub) PublishAgentDetail(orgID uuid.UUID, job wire.AgentDetailJob) {
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)
 }
 
+// PublishCleanupPlan sends cleanup_plan_updated to the clients of the
+// org that see the node of the plan.
+func (h *Hub) PublishCleanupPlan(orgID uuid.UUID, p wire.CleanupPlan) {
+	nodeID := p.NodeID
+	msg := wire.WSMessage{Type: "cleanup_plan_updated", NodeID: &nodeID, Plan: &p}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		h.log.Error("hub: marshal cleanup plan", "err", err)
+		return
+	}
+	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+}
+
 // BroadcastOrg sends a pre-serialised frame to every client in the
 // given org. Used by the API layer for node_updated / settings_updated.
 func (h *Hub) BroadcastOrg(orgID uuid.UUID, msg wire.WSMessage) {

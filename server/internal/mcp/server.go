@@ -131,6 +131,8 @@ type Options struct {
 	Settings SettingsReader
 	// Scans is nil when disk scans are off.
 	Scans Scans
+	// Cleanup is nil when cleanup plans are off.
+	Cleanup CleanupPlans
 	// OrgInfo is nil on a self-hosted server.
 	OrgInfo OrgInfo
 	// AppURL is the base URL of the dashboard. Empty means no url in
@@ -156,6 +158,7 @@ type setServer struct {
 type Server struct {
 	q        Queries
 	scans    Scans
+	cleanup  CleanupPlans
 	orgInfo  OrgInfo
 	settings SettingsReader
 	actions  Actions
@@ -176,6 +179,7 @@ func New(q Queries, o Options) *Server {
 	s := &Server{
 		q:        q,
 		scans:    o.Scans,
+		cleanup:  o.Cleanup,
 		orgInfo:  o.OrgInfo,
 		settings: o.Settings,
 		actions:  o.Actions,
@@ -192,7 +196,7 @@ func New(q Queries, o Options) *Server {
 	for _, set := range toolSets {
 		s.sets[set] = &setServer{srv: sdk.NewServer(
 			&sdk.Implementation{Name: "towertail", Version: o.Version},
-			&sdk.ServerOptions{Instructions: instructions},
+			&sdk.ServerOptions{Instructions: instructionsFor(set)},
 		)}
 		s.sets[set].srv.AddReceivingMiddleware(s.recordCalls)
 	}
@@ -212,6 +216,8 @@ func New(q Queries, o Options) *Server {
 	addToolV1(s, withScanSchema(readTool("disk_scans", "Disk scans", "Get the disk scans of one host: the newest 5 jobs and, for the newest finished full scan or a job_id, the file system, the 20 largest entries and the cleanup recommendations. With path, also get that folder and its largest children from the stored tree. Depth gives more levels of children. This starts no scan. To start a new scan, use start_disk_scan.")), s.diskScans, &v1Form{Description: "Get the disk scans of one host: the newest 5 jobs and, for the newest finished scan or a job_id, the file system, the 20 largest entries and the cleanup recommendations.", DropIn: []string{"path", "depth"}, Drop: []string{"refresh_of", "folder", "mode", "fallback", "incremental", "origin"}})
 	addLatestTool(s, writeTool("start_disk_scan", "Start disk scan", "Start a disk scan of one host. The root is optional. The default is the default of the sampler. With path, scan one folder. Below a finished full scan, this refreshes that scan with its limits. Max_depth and min_bytes set the limits. Mode incremental reads again only the folders that changed. It needs a paid plan. The host must allow disk scans. If a scan runs already, the result gives that job with active true. Call disk_scans with the job_id later to read the result. Needs the scope alerts:write and the role member. The result has the job and change.", false), s.startDiskScan)
 	addLatestTool(s, readTool("disk_scan_diff", "Disk scan diff", "Compare two finished disk scans of one host: the folders and files that grew or shrank, new and removed items, and the space that no folder holds. From is a job ID, previous (default) or a span such as 24h or 7d. To is the newest scan by default. With path and depth, compare one folder. This starts no scan."), s.diskScanDiff)
+	addLatestTool(s, readTool("plan_disk_cleanup", "Plan disk cleanup", "Plan a disk cleanup of one host from its newest finished full disk scan, or from job_id. The plan has the items of the safe recommendations. Review recommendations go in only with rec_ids or review. With item_ids, plan only those items. Each item has one known action, an absolute path and its bytes. The result has the total and a digest. This deletes nothing and stores nothing. Items that need root are skipped. Cleanup plans need a paid plan."), s.planDiskCleanup)
+	addLatestTool(s, writeTool("request_cleanup_approval", "Ask for cleanup approval", "Ask the admins to approve a disk cleanup plan of one host: give the item_ids and the digest of plan_disk_cleanup. The plan waits for 7 days. This deletes nothing. An admin approves on a device with a passkey. No tool can approve. A plan with the same digest that waits already gives that plan with same true. Needs the scope alerts:write and the role member. The result has the plan and change.", true), s.requestCleanupApproval)
 	addTool(s, readTool("alert_stats", "Alert statistics", "Get the statistics of the alerts of a range: the totals, the notifications (and the ones sent by email), the alerts and notifications by host, kind, rule and channel, the metrics that flap (many short alerts) and the alert starts over time. Use it first to find why alerts came."), s.alertStats)
 	addTool(s, readTool("explain_change", "Explain a metric change", "Find the level shifts of one metric of one host over a range, such as a jump of CPU use. For the largest shift, get the processes that rose or fell (CPU, memory or disk I/O, by metric) and the alerts of the host that started around it. Use it to find why a metric changed."), s.explainChange)
 	addToolV1(s, readTool("suggest_thresholds", "Test alert limits", "Replay the stored cpu, mem or disk values of one host, or of the hosts on the organization limits, under the current limits and other pairs of limits. Each pair gives the number of alerts, critical alerts and notifications that it would have made, with the time spent over each limit. Compare with the alerts that really happened. The data is the 1 minute rollup, so the counts are approximate. The metrics agent_cpu, agent_host_cpu, agent_mem and agents_total_cpu replay the limits of the AI session rule."), s.suggestThresholds, &v1Form{Description: "Replay the stored cpu, mem or disk values of one host, or of the hosts on the organization limits, under the current limits and other pairs of limits. Each pair gives the number of alerts, critical alerts and notifications that it would have made, with the time spent over each limit. Compare with the alerts that really happened. The data is the 1 minute rollup, so the counts are approximate.", Inputs: map[string]string{"metric": suggestMetricV1, "candidates": suggestCandidatesV1}})

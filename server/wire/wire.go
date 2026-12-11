@@ -123,6 +123,8 @@ type WSMessage struct {
 	Alert   *Alert          `json:"alert,omitempty"`
 	// AgentJob is the job of an agent_detail_updated frame.
 	AgentJob *AgentDetailJob `json:"agentJob,omitempty"`
+	// Plan is the plan of a cleanup_plan_updated frame.
+	Plan *CleanupPlan `json:"plan,omitempty"`
 }
 
 // ClientMessage is sent client → server: subscribe (legacy mode), view

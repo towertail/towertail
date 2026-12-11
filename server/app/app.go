@@ -23,6 +23,7 @@ import (
 	"github.com/towertail/towertail/server/internal/assistant"
 	"github.com/towertail/towertail/server/internal/auth"
 	"github.com/towertail/towertail/server/internal/channels"
+	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/hub"
 	"github.com/towertail/towertail/server/internal/mcp"
@@ -44,6 +45,9 @@ const reachabilitySweepInterval = 10 * time.Second
 // with no result.
 const detailSweepInterval = 5 * time.Second
 
+// cleanupSweepInterval is the time between two sweeps of the cleanup plans.
+const cleanupSweepInterval = 10 * time.Minute
+
 // agentSweepInterval is the time between two sweeps of the agent registry.
 const agentSweepInterval = 10 * time.Minute
 
@@ -62,6 +66,7 @@ type App struct {
 	alerter *alerter.Engine
 	calls   *aicalls.Log // nil when ClickHouse is off
 	scans   *scan.Manager
+	cleanup *cleanup.Manager
 	agents  *agents.Registry
 	details *agents.DetailManager
 	api     *api.Server
@@ -161,6 +166,12 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 	care, _ := b.limits.(DiskCareLimits)
 	a.scans = scan.NewManager(scanStore, a.store, a.hub, care, a.agents, a.log, nil)
 	daily := scan.NewScheduler(a.scans, a.store, a.agents, a.log, nil)
+	planStore, err := cleanup.NewStore(scanDB)
+	if err != nil {
+		return nil, fmt.Errorf("open cleanup plan store: %w", err)
+	}
+	// The scan manager is the plan gate: it permits all orgs with no gate.
+	a.cleanup = cleanup.NewManager(planStore, a.scans, a.scans, a.hub, a.log, nil)
 
 	aiStore := assistantStore(a.store)
 	if aiStore != nil && cfg.Assistant.Enabled() {
@@ -195,6 +206,7 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		Hub:            a.hub,
 		Alerter:        a.alerter,
 		Scans:          a.scans,
+		Cleanup:        a.cleanup,
 		DailyScans:     daily,
 		Agents:         a.agents,
 		Details:        a.details,
@@ -257,6 +269,7 @@ func (a *App) Run(ctx context.Context) error {
 		}()
 	}
 	go a.scans.Run(ctx, scanSweepInterval)
+	go a.cleanup.Run(ctx, cleanupSweepInterval)
 	go a.alerter.Run(ctx, reachabilitySweepInterval)
 	go a.details.Run(ctx, detailSweepInterval)
 	go a.sweepAgents(ctx)

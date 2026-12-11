@@ -425,7 +425,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scan_diff", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
+	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scan_diff", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "plan_disk_cleanup", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
 	want = append(want, latestWriteToolNames...)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
@@ -711,8 +711,13 @@ func TestToolsRegistrationOrder(t *testing.T) {
 		t.Fatal("v1 has disk_scan_diff")
 	}
 	latestOld := slices.DeleteFunc(slices.Clone(latest), func(n string) bool {
-		return n == "ai_sessions" || n == "start_disk_scan" || n == "disk_scan_diff"
+		return n == "ai_sessions" || n == "start_disk_scan" || n == "disk_scan_diff" || n == "plan_disk_cleanup" || n == "request_cleanup_approval"
 	})
+	for _, n := range []string{"plan_disk_cleanup", "request_cleanup_approval"} {
+		if !slices.Contains(latest, n) || slices.Contains(names, n) {
+			t.Fatalf("%s: latest = %v, v1 = %v", n, latest, names)
+		}
+	}
 	if !slices.Equal(latestOld, names) {
 		t.Fatalf("latest without new tools = %v, want %v", latestOld, names)
 	}
@@ -742,6 +747,9 @@ func TestInstructions(t *testing.T) {
 		got := cs.InitializeResult().Instructions
 		if got == "" || len(got) > 2048 {
 			t.Errorf("%s: instructions have %d bytes, want 1 to 2048", set, len(got))
+		}
+		if strings.Contains(got, "plan_disk_cleanup") != (set == ToolSetLatest) {
+			t.Errorf("%s: cleanup line: %q", set, got)
 		}
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/towertail/towertail/server/internal/alerter"
 	"github.com/towertail/towertail/server/internal/assistant"
 	"github.com/towertail/towertail/server/internal/auth"
+	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/hub"
 	"github.com/towertail/towertail/server/internal/mcp"
@@ -70,6 +71,7 @@ type Server struct {
 	overs         agentOvers
 	samples       samplePublisher
 	scans         *scan.Manager
+	cleanup       *cleanup.Manager
 	dailyScans    dailyScans
 	agents        *agents.Registry
 	details       *agents.DetailManager
@@ -107,6 +109,9 @@ type Deps struct {
 	Hub     *hub.Hub
 	Alerter *alerter.Engine
 	Scans   *scan.Manager
+	// Cleanup keeps the disk cleanup plans. Nil turns off the cleanup
+	// routes (503) and the cleanup tools.
+	Cleanup *cleanup.Manager
 	// DailyScans starts the daily disk scans. Nil turns off the daily
 	// scan routes (503).
 	DailyScans *scan.Scheduler
@@ -237,6 +242,7 @@ func New(d Deps) *Server {
 		hub:           d.Hub,
 		alerter:       d.Alerter,
 		scans:         d.Scans,
+		cleanup:       d.Cleanup,
 		agents:        d.Agents,
 		details:       details,
 		limits:        d.Limits,
@@ -282,6 +288,9 @@ func New(d Deps) *Server {
 		// A nil *scan.Manager in the interface would not be nil.
 		if d.Scans != nil {
 			o.Scans = d.Scans
+		}
+		if d.Cleanup != nil {
+			o.Cleanup = d.Cleanup
 		}
 		m := mcp.New(s.query, o)
 		if d.Config.MCP.Enabled {
@@ -394,6 +403,10 @@ func (s *Server) registerRoutes() {
 	read.GET("/disk-scans/:job", s.handleGetDiskScan)
 	read.GET("/disk-scans/:job/result", s.handleGetDiskScanResult)
 	read.GET("/agents/details/:job", s.handleGetAgentDetail)
+	// Cleanup plans delete nothing. No route approves a plan.
+	read.GET("/nodes/:id/cleanup-plans", s.handleListCleanupPlans, s.needCleanup)
+	read.POST("/nodes/:id/cleanup-plans/draft", s.handleCleanupDraft, s.needCleanup)
+	read.GET("/cleanup-plans/:plan", s.handleGetCleanupPlan, s.needCleanup)
 
 	viewer := requireRole(store.RoleViewer)
 	write.POST("/auth/logout", s.handleLogout, viewer)
@@ -419,6 +432,8 @@ func (s *Server) registerRoutes() {
 	write.POST("/disk-scans/:job/cancel", s.handleCancelDiskScan, member)
 	write.POST("/nodes/:id/daily-scan/hint", s.handleDailyScanHint, member)
 	write.POST("/nodes/:id/agents/detail", s.handleRequestAgentDetail, member)
+	write.POST("/nodes/:id/cleanup-plans", s.handleRequestCleanupPlan, member, s.needCleanup)
+	write.POST("/cleanup-plans/:plan/dismiss", s.handleDismissCleanupPlan, member, s.needCleanup)
 
 	write.POST("/nodes", s.handleCreateNode, admin)
 	write.PUT("/nodes/:id", s.handleUpdateNode, admin)
@@ -598,6 +613,10 @@ func newAssistantService(d Deps, s *Server, m *mcp.Server) *assistant.Service {
 	if s.scans != nil {
 		scans = s.scans
 	}
-	w := newAssistantWriter(s.actions, m, s.query, s.query, scans)
+	var plans writerCleanup // stays nil, not a nil *cleanup.Manager
+	if s.cleanup != nil {
+		plans = s.cleanup
+	}
+	w := newAssistantWriter(s.actions, m, s.query, s.query, scans, plans)
 	return assistant.NewService(d.Config.Assistant, model, m, w, d.AssistantStore, d.AssistantPlans, settingsSource{d.Store}, d.Log)
 }

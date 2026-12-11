@@ -16,6 +16,7 @@ import (
 
 	"github.com/towertail/towertail/server/internal/actions"
 	"github.com/towertail/towertail/server/internal/assistant"
+	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/internal/mcp"
 	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/internal/scan"
@@ -52,6 +53,14 @@ type writerTools interface {
 	DiskScanRequestFor(ctx context.Context, orgID uuid.UUID, node store.Node, in mcp.StartDiskScanIn) (wire.DiskScanRequest, error)
 }
 
+// writerCleanup is the part of cleanup.Manager that the writer uses. It
+// has no method that approves a plan.
+type writerCleanup interface {
+	Draft(ctx context.Context, orgID, nodeID uuid.UUID, jobID *uuid.UUID, sel cleanup.Selection) (cleanup.Plan, error)
+	Request(ctx context.Context, orgID, nodeID uuid.UUID, r cleanup.Request) (cleanup.Plan, bool, error)
+	Dismiss(ctx context.Context, orgID, id, by uuid.UUID) (cleanup.Plan, error)
+}
+
 // writerScans is the part of scan.Manager that the writer uses.
 type writerScans interface {
 	Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire.DiskScanRequest) (scan.Job, error)
@@ -71,12 +80,13 @@ type assistantWriter struct {
 	tools   writerTools
 	suggest Suggester
 	hosts   HostResolver
-	scans   writerScans // nil when disk scans are off
+	scans   writerScans   // nil when disk scans are off
+	cleanup writerCleanup // nil when cleanup plans are off
 	now     func() time.Time
 }
 
-func newAssistantWriter(a writerActions, t writerTools, sg Suggester, h HostResolver, sc writerScans) *assistantWriter {
-	return &assistantWriter{actions: a, tools: t, suggest: sg, hosts: h, scans: sc, now: time.Now}
+func newAssistantWriter(a writerActions, t writerTools, sg Suggester, h HostResolver, sc writerScans, cl writerCleanup) *assistantWriter {
+	return &assistantWriter{actions: a, tools: t, suggest: sg, hosts: h, scans: sc, cleanup: cl, now: time.Now}
 }
 
 func assistantActor(a assistant.Actor) actions.Actor {
@@ -174,6 +184,22 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 			row = "refresh of " + req.Root
 		}
 		return alertChange(tool, input, assistant.ChangeRow{Target: n.DisplayName, Field: "disk scan", Old: "none", New: row}), nil
+	case "request_cleanup_approval":
+		in, n, err := w.cleanupInput(ctx, a.OrgID, input)
+		if err != nil {
+			return assistant.Change{}, err
+		}
+		p, err := w.cleanup.Draft(ctx, a.OrgID, n.ID, in.job, cleanup.Selection{ItemIDs: in.ItemIDs})
+		if err != nil {
+			return assistant.Change{}, writerError(cleanupError(err))
+		}
+		if !strings.EqualFold(strings.TrimSpace(in.Digest), p.Digest) {
+			return assistant.Change{}, writerError(cleanupError(cleanup.ErrDigest))
+		}
+		return alertChange(tool, input, assistant.ChangeRow{
+			Target: n.DisplayName, Field: "cleanup plan", Old: "none",
+			New: fmt.Sprintf("ask admins to approve %d items, %s", len(p.Items), byteText(p.TotalBytes)),
+		}), nil
 	case "mute_metric":
 		in, err := decodeInput[mcp.MuteMetricIn](input)
 		if err != nil {
@@ -204,6 +230,51 @@ func (w *assistantWriter) scanHost(ctx context.Context, orgID uuid.UUID, ref str
 			Message: "disk scans are off for host " + n.DisplayName + ". A user can turn them on in the host settings."}
 	}
 	return n, nil
+}
+
+type cleanupIn struct {
+	mcp.RequestCleanupApprovalIn
+	job *uuid.UUID
+}
+
+// cleanupInput decodes the input of request_cleanup_approval and resolves
+// its host. It refuses when cleanup plans are off.
+func (w *assistantWriter) cleanupInput(ctx context.Context, orgID uuid.UUID, input json.RawMessage) (cleanupIn, store.Node, error) {
+	off := &codedError{Status: http.StatusBadRequest, Code: "bad_request", Message: "cleanup plans are off"}
+	if w.cleanup == nil {
+		return cleanupIn{}, store.Node{}, off
+	}
+	raw, err := decodeInput[mcp.RequestCleanupApprovalIn](input)
+	if err != nil {
+		return cleanupIn{}, store.Node{}, err
+	}
+	in := cleanupIn{RequestCleanupApprovalIn: raw}
+	if len(in.ItemIDs) == 0 || strings.TrimSpace(in.Digest) == "" {
+		return in, store.Node{}, errors.New("item_ids and digest are required: call plan_disk_cleanup first")
+	}
+	if strings.TrimSpace(in.JobID) != "" {
+		id, err := parseUUID("job_id", in.JobID)
+		if err != nil {
+			return in, store.Node{}, err
+		}
+		in.job = &id
+	}
+	n, err := w.hosts.ResolveHost(ctx, orgID, in.Host)
+	return in, n, err
+}
+
+// byteText gives a size with a decimal unit, for example 1.2 GB.
+func byteText(b int64) string {
+	const unit = 1000
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	v, i := float64(b), -1
+	for v >= unit && i < 4 {
+		v /= unit
+		i++
+	}
+	return fmt.Sprintf("%.1f %cB", v, "kMGTP"[i])
 }
 
 func alertChange(tool string, input json.RawMessage, row assistant.ChangeRow) assistant.Change {
@@ -408,6 +479,24 @@ func (w *assistantWriter) Apply(ctx context.Context, a assistant.Actor, c assist
 			return ap, writerError(scanError(err))
 		}
 		return ap, nil
+	case "request_cleanup_approval":
+		in, n, err := w.cleanupInput(ctx, actor.OrgID, input)
+		if err != nil {
+			return ap, writerError(err)
+		}
+		by := actor.By
+		p, same, err := w.cleanup.Request(ctx, actor.OrgID, n.ID, cleanup.Request{
+			JobID: in.job, Selection: cleanup.Selection{ItemIDs: in.ItemIDs}, Digest: in.Digest,
+			Source: cleanup.SourceAI, By: &by, Client: store.ClientAI, Note: in.Note,
+		})
+		if err != nil {
+			return ap, writerError(cleanupError(err))
+		}
+		// A plan that waited already is not this change, so Undo leaves it.
+		if !same {
+			ap.PlanID = p.ID
+		}
+		return ap, nil
 	case "mute_metric":
 		in, err := decodeInput[mcp.MuteMetricIn](input)
 		if err != nil {
@@ -431,6 +520,16 @@ func (w *assistantWriter) Apply(ctx context.Context, a assistant.Actor, c assist
 // Undo takes back an applied change.
 func (w *assistantWriter) Undo(ctx context.Context, a assistant.Actor, c assistant.Change, ap assistant.Applied) error {
 	actor := assistantActor(a)
+	if c.Tool == "request_cleanup_approval" {
+		if ap.PlanID == uuid.Nil || w.cleanup == nil {
+			return &codedError{Status: http.StatusConflict, Code: "conflict", Message: "This plan was there before this change. Dismiss it in the plan list."}
+		}
+		_, err := w.cleanup.Dismiss(ctx, actor.OrgID, ap.PlanID, actor.By)
+		if errors.Is(err, cleanup.ErrFinal) {
+			return &codedError{Status: http.StatusConflict, Code: "conflict", Message: "An admin acted on this plan. It cannot be undone."}
+		}
+		return writerError(cleanupError(err))
+	}
 	if c.Kind == "rules" {
 		if ap.BackupID == uuid.Nil {
 			return nil // no rule changed, so nothing to restore

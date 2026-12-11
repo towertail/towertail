@@ -40,12 +40,12 @@ var toolGroups = map[string]string{
 	"host_metrics":  "history",
 	"top_processes": "processes", "process_history": "processes", "ai_sessions": "processes",
 	"alerts": "alerts", "get_alert": "alerts", "host_rules": "alerts",
-	"disks": "disks", "disk_scans": "disks", "disk_scan_diff": "disks",
+	"disks": "disks", "disk_scans": "disks", "disk_scan_diff": "disks", "plan_disk_cleanup": "disks",
 	"alert_stats": "analysis", "explain_change": "analysis", "suggest_thresholds": "analysis",
 	"reference": "reference", "whoami": "reference",
 	"search": "search", "fetch": "search",
 	"ack_alert": "changes", "snooze_alert": "changes", "snooze_host": "changes", "start_disk_scan": "changes", "mute_metric": "changes",
-	"set_thresholds": "changes", "ignore_process": "changes", "undo_rules_change": "changes",
+	"set_thresholds": "changes", "ignore_process": "changes", "undo_rules_change": "changes", "request_cleanup_approval": "changes",
 }
 
 // Group gives the group of a tool. An unknown tool gives an empty text.

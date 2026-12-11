@@ -28,7 +28,7 @@ import (
 var writeToolNames = []string{"ack_alert", "snooze_alert", "snooze_host", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change"}
 
 // latestWriteToolNames adds the write tools that /mcp/v1 does not have.
-var latestWriteToolNames = append(slices.Clone(writeToolNames), "start_disk_scan")
+var latestWriteToolNames = append(slices.Clone(writeToolNames), "start_disk_scan", "request_cleanup_approval")
 
 // fakeAlertReader holds alert rows for the actions service.
 type fakeAlertReader map[uuid.UUID]clickhouse.AlertRow
@@ -648,8 +648,8 @@ func TestWriteToolsNeedActions(t *testing.T) {
 	user := uuid.New()
 	tok := store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindOAuth, UserID: &user, Scopes: []store.Scope{store.ScopeAlertsWrite}}
 	s := New(f, Options{Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Settings: st})
-	if got := len(s.Tools(ToolSetLatest)); got != 28 {
-		t.Fatalf("%d tools, want 28", got)
+	if got := len(s.Tools(ToolSetLatest)); got != 30 {
+		t.Fatalf("%d tools, want 30", got)
 	}
 	_, _, err = s.ackAlert(ctxOf(tok, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
 	if err == nil || err.Error() != "Changes are not available on this server." {

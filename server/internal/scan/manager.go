@@ -1,13 +1,10 @@
 package scan
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -462,21 +459,9 @@ type resultFacts struct {
 
 // checkResult decodes the gzip body as a scan result line.
 func checkResult(gz []byte) (resultFacts, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	r, err := ReadResult(gz)
 	if err != nil {
-		return resultFacts{}, fmt.Errorf("%w: body is not gzip", ErrBadInput)
-	}
-	defer zr.Close()
-	lr := &io.LimitedReader{R: zr, N: MaxResultJSONBytes + 1}
-	var r schema.ScanResult
-	if err := json.NewDecoder(lr).Decode(&r); err != nil {
-		if lr.N <= 0 {
-			return resultFacts{}, ErrTooLarge
-		}
-		return resultFacts{}, fmt.Errorf("%w: %v", ErrBadInput, err)
-	}
-	if lr.N <= 0 {
-		return resultFacts{}, ErrTooLarge
+		return resultFacts{}, err
 	}
 	if r.T != schema.ScanLineResult || r.V != schema.ScanVersion {
 		return resultFacts{}, fmt.Errorf("%w: not a v%d result line", ErrBadInput, schema.ScanVersion)

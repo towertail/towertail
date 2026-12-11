@@ -24,7 +24,20 @@ To find how long a process runs, use top_processes or process_history. started_a
 
 Write tools change alerts or rules. They need a write scope, a role and the org setting Changes by AI. A tool that the caller cannot use gives a tool error. set_thresholds, ignore_process and an org mute_metric save a rules backup. The result gives change.backup_id. undo_rules_change restores it.`
 
-// Instructions gives the facts text of the MCP initialize result. The
-// embedded assistant uses it too, so it has the same facts as external
-// clients.
-func Instructions() string { return instructions }
+// cleanupInstructions is for ToolSetLatest only: /mcp/v1 has no cleanup tools.
+const cleanupInstructions = `
+
+Disk cleanup: plan_disk_cleanup makes a plan and request_cleanup_approval asks the admins. Towertail deletes only after an admin approves with a passkey.`
+
+// instructionsFor gives the instructions of the tool set.
+func instructionsFor(set ToolSet) string {
+	if set == ToolSetLatest {
+		return instructions + cleanupInstructions
+	}
+	return instructions
+}
+
+// Instructions gives the facts text of the MCP initialize result of the
+// latest set. The embedded assistant uses it too, so it has the same facts
+// as external clients.
+func Instructions() string { return instructionsFor(ToolSetLatest) }

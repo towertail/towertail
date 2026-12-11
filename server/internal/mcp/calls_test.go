@@ -221,8 +221,8 @@ func TestNoCallLog(t *testing.T) {
 func TestGroupCoversAllTools(t *testing.T) {
 	s := newServer(newFake())
 	tools := s.Tools(ToolSetLatest)
-	if len(toolGroups) != 28 || len(tools) != 28 {
-		t.Fatalf("groups = %d, tools = %d, want 28", len(toolGroups), len(tools))
+	if len(toolGroups) != 30 || len(tools) != 30 {
+		t.Fatalf("groups = %d, tools = %d, want 30", len(toolGroups), len(tools))
 	}
 	var changes []string
 	for _, tl := range tools {

@@ -20,14 +20,16 @@ var writeKinds = map[string]struct {
 	kind string
 	role store.Role
 }{
-	"ack_alert":         {"alerts", store.RoleMember},
-	"snooze_alert":      {"alerts", store.RoleMember},
-	"snooze_host":       {"alerts", store.RoleMember},
-	"start_disk_scan":   {"alerts", store.RoleMember},
-	"mute_metric":       {"alerts", store.RoleMember},
-	"set_thresholds":    {"rules", store.RoleAdmin},
-	"ignore_process":    {"rules", store.RoleAdmin},
-	"undo_rules_change": {"rules", store.RoleAdmin},
+	"ack_alert":       {"alerts", store.RoleMember},
+	"snooze_alert":    {"alerts", store.RoleMember},
+	"snooze_host":     {"alerts", store.RoleMember},
+	"start_disk_scan": {"alerts", store.RoleMember},
+	// It asks for approval and deletes nothing.
+	"request_cleanup_approval": {"alerts", store.RoleMember},
+	"mute_metric":              {"alerts", store.RoleMember},
+	"set_thresholds":           {"rules", store.RoleAdmin},
+	"ignore_process":           {"rules", store.RoleAdmin},
+	"undo_rules_change":        {"rules", store.RoleAdmin},
 }
 
 const showChartSchema = `{"type":"object","properties":{

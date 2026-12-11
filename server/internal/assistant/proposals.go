@@ -69,6 +69,7 @@ type Impact struct {
 type Applied struct {
 	BackupID uuid.UUID       `json:"backupId,omitzero"` // rules changes
 	Inverse  json.RawMessage `json:"inverse,omitempty"` // the undo call of an alert action
+	PlanID   uuid.UUID       `json:"planId,omitzero"`   // a cleanup plan that the apply made
 	Rows     []string        `json:"rows"`
 }
 
