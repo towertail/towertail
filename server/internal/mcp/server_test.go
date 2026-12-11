@@ -425,7 +425,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
+	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scan_diff", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
 	want = append(want, latestWriteToolNames...)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
@@ -704,10 +704,15 @@ func TestToolsRegistrationOrder(t *testing.T) {
 	if slices.Contains(names, "ai_sessions") || slices.Contains(names, "start_disk_scan") {
 		t.Fatal("v1 has a tool that came after the freeze")
 	}
-	if j := slices.Index(latest, "disk_scans"); j < 0 || latest[j+1] != "start_disk_scan" {
-		t.Fatalf("latest = %v, want start_disk_scan after disk_scans", latest)
+	if j := slices.Index(latest, "disk_scans"); j < 0 || latest[j+1] != "start_disk_scan" || latest[j+2] != "disk_scan_diff" {
+		t.Fatalf("latest = %v, want start_disk_scan and disk_scan_diff after disk_scans", latest)
 	}
-	latestOld := slices.DeleteFunc(slices.Clone(latest), func(n string) bool { return n == "ai_sessions" || n == "start_disk_scan" })
+	if slices.Contains(names, "disk_scan_diff") {
+		t.Fatal("v1 has disk_scan_diff")
+	}
+	latestOld := slices.DeleteFunc(slices.Clone(latest), func(n string) bool {
+		return n == "ai_sessions" || n == "start_disk_scan" || n == "disk_scan_diff"
+	})
 	if !slices.Equal(latestOld, names) {
 		t.Fatalf("latest without new tools = %v, want %v", latestOld, names)
 	}

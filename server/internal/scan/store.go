@@ -17,10 +17,12 @@ import (
 // or running job.
 var ErrActive = errors.New("scan: node has an active job")
 
-// Retention of the results.
+// Retention of the results. A 7 day diff needs a full result that is 7
+// days old, so the newest full result of each UTC day stays for KeepDays.
 const (
 	KeepResults = 3
-	ResultTTL   = 7 * 24 * time.Hour
+	KeepDays    = 8
+	ResultTTL   = KeepDays * 24 * time.Hour
 )
 
 var (
@@ -158,9 +160,10 @@ func (s *Store) Result(_ context.Context, id uuid.UUID) ([]byte, error) {
 	return out, err
 }
 
-// Prune keeps the last KeepResults jobs with a result for each node. It
-// deletes the jobs in a final state that finished more than ResultTTL
-// before now, with their results. It gives the number of deleted jobs.
+// Prune keeps the last KeepResults jobs with a result for each node, and
+// the newest done full job of each UTC day. It deletes the jobs in a final
+// state that finished more than ResultTTL before now, with their results.
+// It gives the number of deleted jobs.
 func (s *Store) Prune(_ context.Context, now time.Time) (int, error) {
 	deleted := 0
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -180,7 +183,12 @@ func (s *Store) Prune(_ context.Context, now time.Time) (int, error) {
 		sort.Slice(all, func(a, b int) bool { return all[a].CreatedTS.After(all[b].CreatedTS) })
 
 		type nodeKey struct{ org, node uuid.UUID }
+		type dayKey struct {
+			nodeKey
+			day string
+		}
 		withResult := map[nodeKey]int{}
+		days := map[dayKey]bool{}
 		for _, j := range all {
 			if !j.State.Final() {
 				continue
@@ -190,7 +198,13 @@ func (s *Store) Prune(_ context.Context, now time.Time) (int, error) {
 			if j.ResultBytes > 0 {
 				k := nodeKey{j.OrgID, j.NodeID}
 				withResult[k]++
-				drop = drop || withResult[k] > KeepResults
+				daily := false
+				if j.State == StateDone && j.RefreshOf == "" {
+					d := dayKey{k, j.finishedOrCreated().UTC().Format(time.DateOnly)}
+					daily = !days[d]
+					days[d] = true
+				}
+				drop = drop || withResult[k] > KeepResults && !daily
 			}
 			if !drop {
 				continue

@@ -287,6 +287,59 @@ func TestDiskScanResultEndpoint(t *testing.T) {
 	}
 }
 
+func TestDiskScanDiffEndpoint(t *testing.T) {
+	e := newScanEnv(t)
+	base := "/v1/nodes/" + e.on.String() + "/disk-scans/diff"
+	wantCodeOf := func(rec *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		wantCode(t, rec, status)
+		var env wire.APIErrorEnvelope
+		decode(t, rec.Body.Bytes(), &env)
+		if env.Error.Code != code {
+			t.Fatalf("code = %q, want %q: %s", env.Error.Code, code, rec.Body)
+		}
+	}
+	finish := func(name string) wire.DiskScanJob {
+		data, err := os.ReadFile("../scan/testdata/diff/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := e.request(e.on)
+		wantCode(t, e.do(http.MethodPut, "/v1/disk-scans/"+j.ID.String()+"/result", e.samplerOn, gzipBytes(data), "Content-Encoding", "gzip"), http.StatusNoContent)
+		return j
+	}
+
+	wantCodeOf(e.do(http.MethodGet, base, e.user, nil), http.StatusConflict, "no_base")
+	from := finish("from.json")
+	wantCodeOf(e.do(http.MethodGet, base, e.user, nil), http.StatusConflict, "no_base")
+	to := finish("to.json")
+
+	rec := e.do(http.MethodGet, base+"?from=previous&depth=3", e.user, nil)
+	wantCode(t, rec, http.StatusOK)
+	var d wire.DiskScanDiff
+	decode(t, rec.Body.Bytes(), &d)
+	if d.From.ID != from.ID || d.To.ID != to.ID || d.To.State != "done" || d.Root != "/" || d.Change != 100 || len(d.Entries) != 9 {
+		t.Fatalf("diff: %s", rec.Body)
+	}
+	if d.Unscanned == nil || d.Unscanned.Change != 500 || d.Entries[0].Path != "/home" || d.Entries[0].FromBytes == nil {
+		t.Fatalf("diff: %s", rec.Body)
+	}
+	rec = e.do(http.MethodGet, base+"?from="+from.ID.String()+"&to="+to.ID.String()+"&path=/var", e.user, nil)
+	wantCode(t, rec, http.StatusOK)
+	decode(t, rec.Body.Bytes(), &d)
+	if d.Path != "/var" || len(d.Entries) != 2 {
+		t.Fatalf("path: %s", rec.Body)
+	}
+
+	wantCodeOf(e.do(http.MethodGet, base+"?path=/etc", e.user, nil), http.StatusUnprocessableEntity, "path_not_in_scan")
+	wantCodeOf(e.do(http.MethodGet, base+"?from=soon", e.user, nil), http.StatusBadRequest, "bad_request")
+	wantCodeOf(e.do(http.MethodGet, base+"?depth=9", e.user, nil), http.StatusBadRequest, "bad_request")
+	wantCodeOf(e.do(http.MethodGet, base+"?from="+from.ID.String()+"&since=1h&to=x", e.user, nil), http.StatusBadRequest, "bad_request")
+	wantCodeOf(e.do(http.MethodGet, base+"?from="+uuid.NewString(), e.user, nil), http.StatusNotFound, "not_found")
+	wantCodeOf(e.do(http.MethodGet, base, e.otherUser, nil), http.StatusNotFound, "not_found")
+	wantCodeOf(e.do(http.MethodGet, "/v1/nodes/"+e.off.String()+"/disk-scans/diff?from="+from.ID.String(), e.user, nil), http.StatusNotFound, "not_found")
+}
+
 func TestUpdateNodeKeepsAllowDiskScan(t *testing.T) {
 	e := newScanEnv(t)
 	path := "/v1/nodes/" + e.on.String()

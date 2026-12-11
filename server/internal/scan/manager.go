@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,111 @@ func (m *Manager) List(ctx context.Context, orgID, nodeID uuid.UUID) ([]Job, err
 // Result gives the gzip result of the job, or store.ErrNotFound.
 func (m *Manager) Result(ctx context.Context, id uuid.UUID) ([]byte, error) {
 	return m.store.Result(ctx, id)
+}
+
+// Diff compares two done full scans of the node (see DiffQuery). A job ID
+// of another node or org gives store.ErrNotFound.
+func (m *Manager) Diff(ctx context.Context, orgID, nodeID uuid.UUID, q DiffQuery) (Delta, error) {
+	if q.From != uuid.Nil && q.Since != 0 {
+		return Delta{}, fmt.Errorf("%w: give from or since, not both", ErrBadInput)
+	}
+	if q.Since < 0 || q.Depth < 0 || q.Depth > DiffMaxDepth {
+		return Delta{}, fmt.Errorf("%w: since must not be negative, depth must be from 1 to %d", ErrBadInput, DiffMaxDepth)
+	}
+	jobs, err := m.store.ListForNode(ctx, orgID, nodeID)
+	if err != nil {
+		return Delta{}, err
+	}
+	var from, to Job
+	if q.From != uuid.Nil {
+		if from, err = m.diffJob(ctx, orgID, nodeID, q.From); err != nil {
+			return Delta{}, err
+		}
+	}
+	if q.To != uuid.Nil {
+		if to, err = m.diffJob(ctx, orgID, nodeID, q.To); err != nil {
+			return Delta{}, err
+		}
+	} else {
+		i := slices.IndexFunc(jobs, Job.full)
+		if i < 0 {
+			return Delta{}, &NoBaseError{}
+		}
+		to = jobs[i]
+	}
+	if q.From == uuid.Nil {
+		if from, err = baseJob(jobs, to, q.Since); err != nil {
+			return Delta{}, err
+		}
+	}
+	var res [2]schema.ScanResult
+	for i, j := range []Job{from, to} {
+		gz, err := m.store.Result(ctx, j.ID)
+		if err != nil {
+			return Delta{}, err
+		}
+		if res[i], err = ReadResult(gz); err != nil {
+			return Delta{}, err
+		}
+	}
+	tree, err := Diff(res[0], res[1], q.Path, q.Depth)
+	if err != nil {
+		return Delta{}, err
+	}
+	return Delta{From: from, To: to, DeltaTree: tree}, nil
+}
+
+// diffJob gives a done full job of the node.
+func (m *Manager) diffJob(ctx context.Context, orgID, nodeID, id uuid.UUID) (Job, error) {
+	j, err := m.store.Get(ctx, id)
+	if err != nil {
+		return j, err
+	}
+	switch {
+	case j.OrgID != orgID || j.NodeID != nodeID:
+		return Job{}, store.ErrNotFound
+	case j.State != StateDone:
+		return Job{}, fmt.Errorf("%w: job %s is not done: its state is %s", ErrBadInput, j.ID, j.State)
+	case j.RefreshOf != "":
+		return Job{}, fmt.Errorf("%w: job %s is a refresh of one folder", ErrBadInput, j.ID)
+	}
+	return j, nil
+}
+
+// full is true for a done job that is not a refresh.
+func (j Job) full() bool {
+	return j.State == StateDone && j.RefreshOf == "" && j.FinishedTS != nil
+}
+
+// baseJob gives the newest done full job of the root of to that finished
+// before to (since 0), or at or before the finish of to minus since.
+func baseJob(jobs []Job, to Job, since time.Duration) (Job, error) {
+	end := to.finishedOrCreated()
+	var base, oldest *Job
+	for i := range jobs {
+		j := &jobs[i]
+		if !j.full() || j.Root != to.Root {
+			continue
+		}
+		if oldest == nil || j.FinishedTS.Before(*oldest.FinishedTS) {
+			oldest = j
+		}
+		ok := j.ID != to.ID && j.FinishedTS.Before(end)
+		if since > 0 {
+			ok = j.ID != to.ID && !j.FinishedTS.After(end.Add(-since))
+		}
+		if ok && (base == nil || j.FinishedTS.After(*base.FinishedTS)) {
+			base = j
+		}
+	}
+	if base == nil {
+		e := &NoBaseError{Root: to.Root, Since: since}
+		if oldest != nil {
+			e.Oldest = *oldest.FinishedTS
+		}
+		return Job{}, e
+	}
+	return *base, nil
 }
 
 // Request makes a queued job and puts a disk_scan message on the

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -73,6 +74,37 @@ func (s *Server) handleListDiskScans(c echo.Context) error {
 		out.Jobs = append(out.Jobs, j.Wire())
 	}
 	return c.JSON(http.StatusOK, out)
+}
+
+func (s *Server) handleDiskScanDiff(c echo.Context) error {
+	t, _ := authctx.TokenFrom(c)
+	ctx := c.Request().Context()
+	nodeID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "bad id")
+	}
+	if _, err := s.store.GetNode(ctx, t.OrgID, nodeID); err != nil {
+		return err
+	}
+	q := scan.DiffQuery{Path: c.QueryParam("path")}
+	if err := q.ParseFrom(c.QueryParam("from")); err != nil {
+		return scanError(err)
+	}
+	if v := c.QueryParam("to"); v != "" {
+		if q.To, err = uuid.Parse(v); err != nil {
+			return badParam("to")
+		}
+	}
+	if v := c.QueryParam("depth"); v != "" {
+		if q.Depth, err = strconv.Atoi(v); err != nil {
+			return badParam("depth")
+		}
+	}
+	d, err := s.scans.Diff(ctx, t.OrgID, nodeID, q)
+	if err != nil {
+		return scanError(err)
+	}
+	return c.JSON(http.StatusOK, d.Wire())
 }
 
 func (s *Server) handleGetDiskScan(c echo.Context) error {
@@ -185,6 +217,12 @@ func scanError(err error) error {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, scan.ErrFinal):
 		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	case errors.Is(err, scan.ErrNoBase):
+		return &codedError{Status: http.StatusConflict, Code: "no_base", Message: err.Error()}
+	case errors.Is(err, scan.ErrRootMismatch):
+		return &codedError{Status: http.StatusUnprocessableEntity, Code: "root_mismatch", Message: err.Error()}
+	case errors.Is(err, scan.ErrPathNotInScan):
+		return &codedError{Status: http.StatusUnprocessableEntity, Code: "path_not_in_scan", Message: err.Error()}
 	}
 	return err
 }

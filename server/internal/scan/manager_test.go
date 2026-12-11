@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
@@ -384,7 +385,7 @@ func TestStorePrune(t *testing.T) {
 		}
 	}
 
-	// After 7 days, all final jobs go. The active job stays.
+	// After ResultTTL, all final jobs go. The active job stays.
 	f.clock.Advance(ResultTTL + time.Hour)
 	if _, err := f.store.Prune(ctx, f.clock.Now()); err != nil {
 		t.Fatal(err)
@@ -413,5 +414,159 @@ func TestStoreListNewestFirst(t *testing.T) {
 	}
 	if _, err := f.store.Get(ctx, uuid.New()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("get missing: %v", err)
+	}
+}
+
+func gzipResult(t *testing.T, r schema.ScanResult) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if err := json.NewEncoder(zw).Encode(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// done puts a done job of the node that finished ago before now.
+func (f *fixture) done(t *testing.T, ago time.Duration, refreshOf string, r schema.ScanResult) Job {
+	t.Helper()
+	ctx := context.Background()
+	at := f.clock.Now().Add(-ago)
+	j, err := f.store.Create(ctx, Job{ID: uuid.New(), OrgID: f.org, NodeID: f.node, State: StateQueued, Root: r.Root, RefreshOf: refreshOf, CreatedTS: at.Add(-time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzipResult(t, r)
+	j, err = f.store.SaveResult(ctx, j.ID, gz, func(j *Job) error {
+		j.ResultBytes = int64(len(gz))
+		return j.finish(StateDone, at)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func TestManagerDiffSelect(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	scanOf := func(b int64) schema.ScanResult { return result("/", dir("var", b)) }
+	week := f.done(t, 8*24*time.Hour, "", scanOf(10))
+	day := f.done(t, 25*time.Hour, "", scanOf(20))
+	prev := f.done(t, 2*time.Hour, "", scanOf(30))
+	refresh := f.done(t, time.Hour, "/", scanOf(1000))
+	other := f.done(t, 30*time.Minute, "", result("/home/dev", dir("x", 5)))
+	last := f.done(t, 0, "", scanOf(100))
+	running := f.request(t)
+
+	for _, tc := range []struct {
+		name     string
+		q        DiffQuery
+		from, to Job
+	}{
+		{"previous", DiffQuery{}, prev, last},
+		{"24h", DiffQuery{Since: 24 * time.Hour}, day, last},
+		{"7d", DiffQuery{Since: 7 * 24 * time.Hour}, week, last},
+		{"to", DiffQuery{To: prev.ID}, day, prev},
+		{"from and to", DiffQuery{From: week.ID, To: day.ID}, week, day},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := f.m.Diff(ctx, f.org, f.node, tc.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.From.ID != tc.from.ID || d.To.ID != tc.to.ID {
+				t.Fatalf("from %s to %s", d.From.CreatedTS, d.To.CreatedTS)
+			}
+		})
+	}
+	d, err := f.m.Diff(ctx, f.org, f.node, DiffQuery{})
+	if err != nil || d.Change != 70 || d.Path != "/" || rows(d.Entries) != "/var:grew:70" {
+		t.Fatalf("delta = %+v %v", d, err)
+	}
+
+	for name, q := range map[string]DiffQuery{
+		"refresh":         {From: refresh.ID},
+		"not done":        {From: running.ID},
+		"from with since": {From: week.ID, Since: time.Hour},
+		"depth":           {Depth: 4},
+		"negative since":  {Since: -time.Hour},
+	} {
+		if _, err := f.m.Diff(ctx, f.org, f.node, q); !errors.Is(err, ErrBadInput) {
+			t.Errorf("%s: err = %v, want ErrBadInput", name, err)
+		}
+	}
+	if _, err := f.m.Diff(ctx, f.org, f.node, DiffQuery{From: other.ID}); !errors.Is(err, ErrRootMismatch) {
+		t.Errorf("other root: err = %v", err)
+	}
+	if _, err := f.m.Diff(ctx, f.org, f.node, DiffQuery{Path: "/etc"}); !errors.Is(err, ErrPathNotInScan) {
+		t.Errorf("path: err = %v", err)
+	}
+}
+
+func TestManagerDiffNoBase(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	var nb *NoBaseError
+	if _, err := f.m.Diff(ctx, f.org, f.node, DiffQuery{}); !errors.As(err, &nb) || !nb.Oldest.IsZero() {
+		t.Fatalf("no scan: err = %v", err)
+	}
+	j := f.done(t, time.Hour, "", result("/", dir("var", 1)))
+	_, err := f.m.Diff(ctx, f.org, f.node, DiffQuery{})
+	if !errors.Is(err, ErrNoBase) || !errors.As(err, &nb) || !nb.Oldest.Equal(*j.FinishedTS) || nb.Root != "/" {
+		t.Fatalf("one scan: err = %v", err)
+	}
+	f.done(t, 0, "", result("/", dir("var", 2)))
+	_, err = f.m.Diff(ctx, f.org, f.node, DiffQuery{Since: 24 * time.Hour})
+	if !errors.As(err, &nb) || nb.Since != 24*time.Hour || !nb.Oldest.Equal(*j.FinishedTS) {
+		t.Fatalf("since: err = %v", err)
+	}
+}
+
+func TestManagerDiffOtherNode(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.done(t, 0, "", result("/", dir("var", 1)))
+	mine := f.node
+	f.node = uuid.New()
+	theirs := f.done(t, time.Hour, "", result("/", dir("var", 2)))
+	f.node = mine
+	for _, q := range []DiffQuery{{From: theirs.ID}, {To: theirs.ID}, {From: uuid.New()}} {
+		if _, err := f.m.Diff(ctx, f.org, f.node, q); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%+v: err = %v", q, err)
+		}
+	}
+	if _, err := f.m.Diff(ctx, uuid.New(), f.node, DiffQuery{To: theirs.ID}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("other org: err = %v", err)
+	}
+}
+
+func TestStorePruneKeepsDays(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	// 20 results, one each 12 h. The newest is at 09:00 and the others at
+	// 21:00 and 09:00 of the days before.
+	var jobs []Job
+	for i := range 20 {
+		jobs = append(jobs, f.done(t, time.Duration(i)*12*time.Hour, "", result("/", dir("var", 1))))
+	}
+	refresh := f.done(t, 30*time.Hour, "/", result("/", dir("var", 1)))
+	if _, err := f.store.Prune(ctx, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The newest 3, and the newest of each UTC day that is not older than
+	// ResultTTL: 0 (Oct 15), then 1, 3, … 15 (21:00 of Oct 14 to Oct 7).
+	keep := map[int]bool{0: true, 1: true, 2: true, 3: true, 5: true, 7: true, 9: true, 11: true, 13: true, 15: true}
+	for i, j := range jobs {
+		_, err := f.store.Result(ctx, j.ID)
+		if keep[i] != (err == nil) {
+			t.Errorf("job %d (%s): keep=%v, result err=%v", i, j.FinishedTS, keep[i], err)
+		}
+	}
+	if _, err := f.store.Result(ctx, refresh.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("refresh: err = %v, want deleted", err)
 	}
 }

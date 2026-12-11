@@ -734,6 +734,57 @@ type DiskScanJobList struct {
 	Jobs []DiskScanJob `json:"jobs"`
 }
 
+// DiskScanDiff is the body of GET /v1/nodes/{id}/disk-scans/diff
+// (docs/wire.md §3.1).
+type DiskScanDiff struct {
+	From DiskScanJob `json:"from"`
+	To   DiskScanJob `json:"to"`
+	DiskScanDelta
+}
+
+// DiskScanDelta is the compare of two scan results. Entries are in tree
+// order: each level has the largest absolute change first, and the
+// children of an entry come right after it.
+type DiskScanDelta struct {
+	Root      string              `json:"root"`
+	Path      string              `json:"path"`
+	Change    int64               `json:"change"`
+	FS        *DiskScanDiffFS     `json:"fs"`
+	Unscanned *DiskScanDiffPair   `json:"unscanned"`
+	Entries   []DiskScanDiffEntry `json:"entries"`
+	Truncated bool                `json:"truncated"`
+}
+
+// DiskScanDiffFS is the used bytes of the file system on each side.
+type DiskScanDiffFS struct {
+	Mount    string `json:"mount"`
+	FromUsed int64  `json:"from_used"`
+	ToUsed   int64  `json:"to_used"`
+	Change   int64  `json:"change"`
+}
+
+// DiskScanDiffPair is a size on each side and its change.
+type DiskScanDiffPair struct {
+	From   int64 `json:"from"`
+	To     int64 `json:"to"`
+	Change int64 `json:"change"`
+}
+
+// DiskScanDiffEntry is one folder or file of a diff. FromBytes or ToBytes
+// is null when that scan does not hold the path.
+type DiskScanDiffEntry struct {
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Depth     int    `json:"depth"`
+	FromBytes *int64 `json:"from_bytes"`
+	ToBytes   *int64 `json:"to_bytes"`
+	Change    int64  `json:"change"`
+	// Status is grew, shrank, new or gone.
+	Status   string `json:"status"`
+	File     bool   `json:"file,omitempty"`
+	Estimate bool   `json:"estimate,omitempty"`
+}
+
 // States of an AgentDetailJob.
 const (
 	AgentJobQueued = "queued"

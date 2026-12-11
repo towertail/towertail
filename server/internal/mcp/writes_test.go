@@ -648,8 +648,8 @@ func TestWriteToolsNeedActions(t *testing.T) {
 	user := uuid.New()
 	tok := store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindOAuth, UserID: &user, Scopes: []store.Scope{store.ScopeAlertsWrite}}
 	s := New(f, Options{Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Settings: st})
-	if got := len(s.Tools(ToolSetLatest)); got != 27 {
-		t.Fatalf("%d tools, want 27", got)
+	if got := len(s.Tools(ToolSetLatest)); got != 28 {
+		t.Fatalf("%d tools, want 28", got)
 	}
 	_, _, err = s.ackAlert(ctxOf(tok, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
 	if err == nil || err.Error() != "Changes are not available on this server." {

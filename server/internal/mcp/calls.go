@@ -40,7 +40,7 @@ var toolGroups = map[string]string{
 	"host_metrics":  "history",
 	"top_processes": "processes", "process_history": "processes", "ai_sessions": "processes",
 	"alerts": "alerts", "get_alert": "alerts", "host_rules": "alerts",
-	"disks": "disks", "disk_scans": "disks",
+	"disks": "disks", "disk_scans": "disks", "disk_scan_diff": "disks",
 	"alert_stats": "analysis", "explain_change": "analysis", "suggest_thresholds": "analysis",
 	"reference": "reference", "whoami": "reference",
 	"search": "search", "fetch": "search",

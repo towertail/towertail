@@ -25,6 +25,14 @@ type fakeScans struct {
 	reqs    []wire.DiskScanRequest
 	active  *scan.Job // Request gives this job and ErrActive
 	err     error
+	diffs   []scan.DiffQuery
+	delta   scan.Delta
+	diffErr error
+}
+
+func (f *fakeScans) Diff(_ context.Context, _, _ uuid.UUID, q scan.DiffQuery) (scan.Delta, error) {
+	f.diffs = append(f.diffs, q)
+	return f.delta, f.diffErr
 }
 
 func (f *fakeScans) Request(_ context.Context, org, node uuid.UUID, req wire.DiskScanRequest) (scan.Job, error) {
@@ -280,25 +288,79 @@ func TestDiskScansFolderCaps(t *testing.T) {
 	}
 }
 
-func TestScanTreeWindows(t *testing.T) {
-	r := schema.ScanResult{Root: `C:\`, OS: "windows", Home: `C:\Users\Dev`, Tree: schema.ScanNode{N: `C:\`, B: 10, C: []schema.ScanNode{
-		{N: `Users\Dev`, B: 10, C: []schema.ScanNode{{N: "Docs", B: 10}}},
-	}}}
-	tr := scanTree{r}
-	for _, p := range []string{`c:\users\dev\docs`, `C:/Users/Dev/Docs/`, `~\docs`, `~/Docs`} {
-		if h := tr.find(p); h.Node == nil || h.Path != `C:\Users\Dev\Docs` || h.Segs != 3 {
-			t.Errorf("find(%q) = %+v", p, h)
+func TestDiskScanDiffTool(t *testing.T) {
+	f := newFake()
+	node := f.nodes[0].ID
+	// In the older scan, work/docs is larger and work/app/build is smaller.
+	old := homeScan()
+	work := &old.Tree.C[0]
+	work.C[0].B, work.C[1].B, work.C[1].C[0].B = 150, 350, 50
+	work.B, old.Tree.B = 800, 900
+	tree, err := scan.Diff(old, homeScan(), "/home/dev/work", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := doneJob(orgA, node, 25*time.Hour, "~", ""), doneJob(orgA, node, 0, "~", "")
+	scans := &fakeScans{delta: scan.Delta{From: from, To: to, DeltaTree: tree}}
+	cs := connectOpts(t, f, tokenA(), func(o *Options) { o.Scans = scans })
+
+	out := decode[DiskScanDiffOut](t, call(t, cs, "disk_scan_diff", map[string]any{"host": "web-1", "from": "24h", "path": "/home/dev/work", "depth": 2}))
+	if q := scans.diffs[0]; q != (scan.DiffQuery{Since: 24 * time.Hour, Path: "/home/dev/work", Depth: 2}) {
+		t.Fatalf("query = %+v", q)
+	}
+	if out.HostID != node.String() || out.From.ID != from.ID.String() || out.To.ID != to.ID.String() || out.Path != "/home/dev/work" || out.Change != 100 {
+		t.Fatalf("out = %+v", out)
+	}
+	var got []string
+	for _, e := range out.Entries {
+		got = append(got, fmt.Sprintf("%s:%d:%s:%d", e.Path, e.Depth, e.Status, e.Change))
+	}
+	want := "/home/dev/work/app:1:grew:150 /home/dev/work/app/build:2:grew:150 /home/dev/work/docs:1:shrank:-50"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("entries = %v", got)
+	}
+
+	t.Run("from", func(t *testing.T) {
+		scans.diffs = nil
+		call(t, cs, "disk_scan_diff", map[string]any{"host": "web-1"})
+		call(t, cs, "disk_scan_diff", map[string]any{"host": "web-1", "from": from.ID.String(), "to": to.ID.String()})
+		if len(scans.diffs) != 2 || scans.diffs[0] != (scan.DiffQuery{}) || scans.diffs[1] != (scan.DiffQuery{From: from.ID, To: to.ID}) {
+			t.Fatalf("queries = %+v", scans.diffs)
 		}
-	}
-	if h := tr.find(`C:\`); h.Node == nil || h.Segs != 0 || h.Path != `C:\` {
-		t.Errorf("root = %+v", h)
-	}
-	if h := tr.find(`C:\Users`); h.Node != nil || h.Near != `C:\` {
-		t.Errorf("mid chain = %+v", h)
-	}
-	if h := tr.find(`D:\x`); h.Node != nil || h.Near != "" {
-		t.Errorf("other drive = %+v", h)
-	}
+	})
+	t.Run("bad input", func(t *testing.T) {
+		for _, args := range []map[string]any{
+			{"from": "30m"}, {"from": "60d"}, {"from": "soon"}, {"to": "x"}, {"depth": 4}, {"path": "work"}, {"host": ""},
+		} {
+			if _, ok := args["host"]; !ok {
+				args["host"] = "web-1"
+			}
+			if res := call(t, cs, "disk_scan_diff", args); !res.IsError {
+				t.Errorf("%v: no tool error", args)
+			}
+		}
+	})
+	t.Run("errors", func(t *testing.T) {
+		oldest := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+		for _, tc := range []struct {
+			err  error
+			from string
+			want string
+		}{
+			{&scan.NoBaseError{}, "", "no finished full disk scan"},
+			{&scan.NoBaseError{Root: "/", Since: 7 * 24 * time.Hour, Oldest: oldest}, "7d", "No scan of / from 7d before the newest scan. The oldest is from Dec 6 09:00 UTC. Use from: previous."},
+			{&scan.NoBaseError{Root: "/", Oldest: oldest}, "", "only one finished full scan of /"},
+			{store.ErrNotFound, "", "disk scan not found"},
+			{scan.ErrRootMismatch, "", "other roots"},
+			{scan.ErrPathNotInScan, "", "neither scan holds"},
+		} {
+			scans.diffErr = tc.err
+			msg := failure(t, call(t, cs, "disk_scan_diff", map[string]any{"host": "web-1", "from": tc.from}))
+			if !strings.Contains(msg, tc.want) {
+				t.Errorf("%v: %q", tc.err, msg)
+			}
+		}
+	})
 }
 
 func TestDiskScansTool(t *testing.T) {

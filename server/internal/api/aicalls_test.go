@@ -277,8 +277,8 @@ func TestAIToolsRoute(t *testing.T) {
 		t.Fatalf("tools: %d %s", rec.Code, rec.Body)
 	}
 	tools := decodeBody[[]wire.AITool](t, rec.Body.Bytes())
-	if len(tools) != 27 {
-		t.Fatalf("tools = %d, want 27", len(tools))
+	if len(tools) != 28 {
+		t.Fatalf("tools = %d, want 28", len(tools))
 	}
 	by := map[string]wire.AITool{}
 	for _, tl := range tools {
