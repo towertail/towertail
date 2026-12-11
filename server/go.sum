@@ -273,8 +273,8 @@ github.com/tklauser/go-sysconf v0.4.0 h1:7H0uAN+7RkwWRaxhYXDLqa5V3LPrJeV8wmD9dRU
 github.com/tklauser/go-sysconf v0.4.0/go.mod h1:8mTNWyog7H+MpKijp4VmKJAd2bbYQ2zuUwkYRbUArPI=
 github.com/tklauser/numcpus v0.12.0 h1:NR85qdvHA9pFse3x3weVZ0r0ST8R6l5RHbZrlRaqob4=
 github.com/tklauser/numcpus v0.12.0/go.mod h1:ABHeXzJnr/qqwguhClkZKT1/8VABcYrsyUiUGobwWJg=
-github.com/towertail/sampler v1.9.0 h1:KzrbparQ2MfNHkmKi9KuIi6zEAs/TS9nI0jL68aQHB4=
-github.com/towertail/sampler v1.9.0/go.mod h1:BerlMXdiNE+b4zCbWwwTlv+xon1QFvNH2yctE5Hc20I=
+github.com/towertail/sampler v1.11.0 h1:vxhLI0rqJb4+CbxpMEBm6yjV9VHIGkAUgGIQ2FQkm78=
+github.com/towertail/sampler v1.11.0/go.mod h1:BerlMXdiNE+b4zCbWwwTlv+xon1QFvNH2yctE5Hc20I=
 github.com/urfave/cli/v3 v3.14.0 h1:a8414NQlHJs0c/iBsulKLzlES0n/lEAskbL2LKpU4/s=
 github.com/urfave/cli/v3 v3.14.0/go.mod h1:vXn6HxPNccJSzQr2QvwVncOKrgYGIHU0HY5h8B2nQj4=
 github.com/valyala/bytebufferpool v1.0.0 h1:GqA5TC/0021Y/b9FG4Oi9Mr3q7XYx6KllzawFIhcdPw=

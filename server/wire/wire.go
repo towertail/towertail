@@ -37,45 +37,16 @@ type (
 	IngestGone               = schema.IngestGone
 	ControlNextResponse      = schema.ControlNextResponse
 	KillProcessPayload       = schema.KillProcessPayload
+	DiskScanPayload          = schema.DiskScanPayload
 	DiskScanProgressResponse = schema.DiskScanProgressResponse
+	DiskScanIncremental      = schema.ScanIncremental
 )
-
-// DiskScanPayload is the payload of a disk_scan control message. It is
-// schema.DiskScanPayload of sampler v1.11.0. Make it an alias again when
-// go.mod requires that version.
-type DiskScanPayload struct {
-	JobID    string `json:"job_id"`
-	Root     string `json:"root"`
-	MaxDepth int    `json:"max_depth,omitempty"`
-	MinBytes int64  `json:"min_bytes,omitempty"`
-	// MinFrac is nil for the scan default. A refresh sends 0.
-	MinFrac *float64 `json:"min_frac,omitempty"`
-	// Mode is DiskScanModeFull or DiskScanModeIncremental. Empty is full.
-	Mode string `json:"mode,omitempty"`
-	// Index tells the sampler to read and write its size index.
-	Index bool `json:"index,omitempty"`
-}
 
 // Modes of a disk scan.
 const (
-	DiskScanModeFull        = "full"
-	DiskScanModeIncremental = "incremental"
+	DiskScanModeFull        = schema.ScanModeFull
+	DiskScanModeIncremental = schema.ScanModeIncremental
 )
-
-// DiskScanIncremental holds the facts of an incremental scan. It is
-// schema.ScanIncremental of sampler v1.11.0.
-type DiskScanIncremental struct {
-	// BaseTS is the time of the walk that made the index. It is empty
-	// when there was no usable index.
-	BaseTS       string `json:"base_ts"`
-	Source       string `json:"source"`
-	DirsChecked  int64  `json:"dirs_checked"`
-	DirsRead     int64  `json:"dirs_read"`
-	FilesChecked int64  `json:"files_checked"`
-	// Fallback is the reason for a full walk. Empty when the incremental
-	// scan ran.
-	Fallback string `json:"fallback,omitempty"`
-}
 
 // --- Agent shapes re-exported from schema ---
 

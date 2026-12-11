@@ -5,11 +5,12 @@
 #   No triple gets all triples in the release manifest.
 #
 # Output: dist/samplers/<triple>/towertail-sampler[.exe], dist/samplers/manifest.json,
-# dist/samplers/sample-v1.json, dist/samplers/scan-<os>.ndjson.
+# dist/samplers/sample-v1.json, dist/samplers/scan-<os>.ndjson,
+# dist/samplers/scan-incremental[-fallback].ndjson, dist/samplers/cleanup-digest-v1.json.
 #
-# The script checks manifest.json, sample-v1.json and the scan fixtures against the
+# The script checks manifest.json, sample-v1.json and the other fixtures against the
 # sha256 values in samplers.lock, and each binary against the manifest. When the
-# lock has no sha256 for a scan fixture, the script skips that fixture with a
+# lock has no sha256 for a fixture, the script skips that fixture with a
 # warning. It does not download a file again when its sha256 is correct. On a mismatch after a download, it
 # deletes the file and exits with code 1.
 #
@@ -95,11 +96,19 @@ done
 
 fetch sample-v1.json "$OUT_DIR/sample-v1.json" "$SAMPLER_FIXTURE_SHA256"
 
-for os in linux darwin windows; do
-  var="SAMPLER_SCAN_$(echo "$os" | tr '[:lower:]' '[:upper:]')_SHA256"
+# fixture NAME VAR: fetch NAME with the sha256 in VAR, or warn and skip when VAR is empty.
+fixture() {
+  local name="$1" var="$2"
   if [[ -z "${!var:-}" ]]; then
-    echo "  warning: $var is not in samplers.lock; skip scan-$os.ndjson" >&2
-    continue
+    echo "  warning: $var is not in samplers.lock; skip $name" >&2
+    return
   fi
-  fetch "scan-$os.ndjson" "$OUT_DIR/scan-$os.ndjson" "${!var}"
+  fetch "$name" "$OUT_DIR/$name" "${!var}"
+}
+
+for os in linux darwin windows; do
+  fixture "scan-$os.ndjson" "SAMPLER_SCAN_$(echo "$os" | tr '[:lower:]' '[:upper:]')_SHA256"
 done
+fixture scan-incremental.ndjson SAMPLER_SCAN_INCREMENTAL_SHA256
+fixture scan-incremental-fallback.ndjson SAMPLER_SCAN_INCREMENTAL_FALLBACK_SHA256
+fixture cleanup-digest-v1.json SAMPLER_CLEANUP_DIGEST_SHA256

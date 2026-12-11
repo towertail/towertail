@@ -135,11 +135,11 @@ Sync uses a tar pipe (no rsync needed on the VM side — winvm has `tar` via Git
 
 The sampler (`towertail-sampler`) is in its own repo: [towertail/sampler](https://github.com/towertail/sampler), Go module `github.com/towertail/sampler`, Apache-2.0. This repo has no sampler source.
 
-- **Binaries:** `samplers.lock` pins one sampler release (`SAMPLER_VERSION`, `SAMPLER_REPO`, sha256 of `manifest.json` and `sample-v1.json`). `scripts/fetch-samplers.sh [triple...]` downloads the binaries into `dist/samplers/<triple>/`, plus `manifest.json` and `sample-v1.json`, and checks each sha256. The apps bundle `dist/samplers/`.
+- **Binaries:** `samplers.lock` pins one sampler release (`SAMPLER_VERSION`, `SAMPLER_REPO`, sha256 of `manifest.json` and of each test fixture). `scripts/fetch-samplers.sh [triple...]` downloads the binaries into `dist/samplers/<triple>/`, plus `manifest.json` and `sample-v1.json`, and checks each sha256. The apps bundle `dist/samplers/`.
 - **Server:** `server/go.mod` requires `github.com/towertail/sampler` and imports `pkg/schema`. It takes the push protocol shapes (join, ingest replies, control messages) from `pkg/schema/push.go` too. A change of these shapes needs bump step 3. There is no committed `go.work`.
 - **Bump:**
   1. Tag and publish the new release in towertail/sampler.
-  2. In `samplers.lock`, set `SAMPLER_VERSION`, then set both sha256 values from the release assets (`shasum -a 256 manifest.json sample-v1.json`).
+  2. In `samplers.lock`, set `SAMPLER_VERSION`, then set each sha256 value from the release assets (`shasum -a 256 manifest.json sample-v1.json scan-*.ndjson cleanup-digest-v1.json`). For a new fixture, add a line and a `fixture` call in `scripts/fetch-samplers.sh`.
   3. If the schema changes, run `cd server && go get github.com/towertail/sampler@<tag> && go mod tidy`.
   4. Run `scripts/fetch-samplers.sh` and the app tests.
 - **Local sampler changes:** `SAMPLER_DIR=../sampler scripts/fetch-samplers.sh` builds the binaries from a clone and downloads nothing. `SAMPLER_DIR=../sampler scripts/tests.sh --sampler` runs its Go tests. To build the server against the clone, run `go work init ./server ../sampler` at the repo root. `go.work` and `go.work.sum` are git-ignored.

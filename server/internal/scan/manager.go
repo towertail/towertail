@@ -468,13 +468,7 @@ func checkResult(gz []byte) (resultFacts, error) {
 	}
 	defer zr.Close()
 	lr := &io.LimitedReader{R: zr, N: MaxResultJSONBytes + 1}
-	// The keys of resultFacts are on the outer struct, so they win over
-	// the same keys of a newer schema.ScanResult.
-	var r struct {
-		schema.ScanResult
-		Mode        string                    `json:"mode"`
-		Incremental *wire.DiskScanIncremental `json:"incremental"`
-	}
+	var r schema.ScanResult
 	if err := json.NewDecoder(lr).Decode(&r); err != nil {
 		if lr.N <= 0 {
 			return resultFacts{}, ErrTooLarge
