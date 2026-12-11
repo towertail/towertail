@@ -126,15 +126,18 @@ enum DiskDeviceSelection: Hashable, Sendable {
     case device(String)       // specific device (e.g. "nvme0n1")
 }
 
-/// DISK tab: the charts, or the folder scan with cleanup ideas.
+/// DISK tab: the charts, the folder scan with cleanup ideas, or the
+/// change between two scans.
 enum DiskSubTab: String, CaseIterable, Identifiable, Sendable {
     case capacity
     case usage
+    case changes
     var id: String { rawValue }
     var displayName: String {
         switch self {
         case .capacity: return "Capacity & I/O"
         case .usage: return "Usage"
+        case .changes: return "What changed"
         }
     }
 }
@@ -189,15 +192,15 @@ final class FullViewModel {
     /// DISK tab: Capacity & I/O charts or the Usage scan.
     var diskSubTab: DiskSubTab = .capacity
 
-    /// The detail that Cloud sends for the open tab. The Usage tab has none:
-    /// disk scans use their own route.
+    /// The detail that Cloud sends for the open tab. The scan sub-tabs have
+    /// none: disk scans use their own route.
     var detailTab: DetailTab? {
         switch tab {
         case .overview, .alerts, .settings: return .processes
         case .processes: return processesView == .ports ? .ports : .processes
         case .agents: return .agents
         case .health: return .health
-        case .disks: return diskSubTab == .usage ? nil : .disks
+        case .disks: return diskSubTab == .capacity ? .disks : nil
         }
     }
 
@@ -212,6 +215,17 @@ final class FullViewModel {
             scanner: backend.diskScanner(for: node), scope: defaultScope
         )
         usageModels[node.id] = m
+        return m
+    }
+
+    @ObservationIgnored private var changesModels: [UUID: DiskChangesModel] = [:]
+
+    /// One "What changed" model per node. It starts on the scope of the Usage model.
+    func changesModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskChangesModel {
+        if let m = changesModels[node.id] { return m }
+        let scope = usageModel(for: node, backend: backend, defaultScope: defaultScope).scope
+        let m = DiskChangesModel(node: node, store: backend.diskScans, scope: scope)
+        changesModels[node.id] = m
         return m
     }
 

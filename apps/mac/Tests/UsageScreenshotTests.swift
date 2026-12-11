@@ -39,10 +39,15 @@ final class UsageScreenshotTests: XCTestCase {
                 .fixedSize()
             }
         }
-        .padding(.vertical, 16)
-        .frame(width: 1320, height: 880)
-        .background(Color(.sRGB, red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255))
-        .environment(\.colorScheme, .dark)
+        try write(view, name: name)
+    }
+
+    func write(_ content: some View, name: String) throws {
+        let view = content
+            .padding(.vertical, 16)
+            .frame(width: 1320, height: 880)
+            .background(Color(.sRGB, red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255))
+            .environment(\.colorScheme, .dark)
 
         let host = NSHostingView(rootView: view)
         let rect = CGRect(x: 0, y: 0, width: 1320, height: 880)
@@ -60,6 +65,54 @@ final class UsageScreenshotTests: XCTestCase {
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try png.write(to: dir.appendingPathComponent("\(name).png"))
         window.close()
+    }
+
+    func testWhatChanged() throws {
+        func gb(_ v: Double) -> Int64 { Int64(v * 1e9) }
+        func leaf(_ n: String, _ v: Double, file: Bool = false) -> DiskNode { DiskNode(n: n, b: gb(v), f: file ? true : nil) }
+        func dir(_ n: String, _ kids: [DiskNode]) -> DiskNode { DiskNode(n: n, b: kids.reduce(0) { $0 + $1.b }, c: kids) }
+        func other(_ v: Double) -> DiskNode { DiskNode(n: "other", b: gb(v), o: true) }
+        func tree(derived: (Double, Double), docker: Double, goBuild: Double, xcode: Double, wt: [DiskNode],
+                  downloads: [DiskNode], caches: [DiskNode], folders: Double) -> DiskNode {
+            dir("/", [
+                dir("Users/dev", [
+                    dir("Library", [
+                        dir("Developer/Xcode/DerivedData", [leaf("Towertail-gzqa", derived.0), leaf("OverSire-bkdr", derived.1)]),
+                        dir("Containers/com.docker.docker/Data/vms/0/data", [leaf("Docker.raw", docker, file: true)]),
+                        dir("Caches", [leaf("go-build", goBuild), leaf("com.apple.dt.Xcode", xcode), other(0.6)] + caches),
+                    ]),
+                    dir("Projects/towertail-workspace/.wt", wt),
+                    dir("Downloads", downloads),
+                ]),
+                dir("private/var/folders", [leaf("zz", folders)]),
+            ])
+        }
+        func result(_ t: DiskNode, used: Double, at: Date) -> DiskScanResult {
+            DiskScanResult(root: "/", os: "darwin", user: "dev", hostname: "mbp", home: "/Users/dev",
+                           startedTs: SampleCodec.formatRFC3339UTC(at), durationMs: 228_000, files: 1_200_000,
+                           scannedBytes: t.b, fs: DiskScanFS(mount: "/", total: gb(994), used: gb(used), free: gb(994 - used)),
+                           tree: t)
+        }
+        let a = tree(derived: (17.1, 10.2), docker: 58.8, goBuild: 8.4, xcode: 2.7,
+                     wt: [leaf("towertail-380", 7.4)],
+                     downloads: [leaf("ubuntu-24.04-desktop-amd64.iso", 1.1, file: true), leaf("Archive", 7.4)],
+                     caches: [], folders: 3.2)
+        let b = tree(derived: (21.2, 12.9), docker: 64.0, goBuild: 11.3, xcode: 3.3,
+                     wt: [leaf("towertail-380", 7.4), leaf("towertail-392", 1.2), leaf("towertail-393", 1.2)],
+                     downloads: [leaf("Archive", 7.4)],
+                     caches: [leaf("pip", 0.4)], folders: 4.1)
+        let node = Node.localMac()
+        let now = Date()
+        let t0 = now.addingTimeInterval(-86_400 - 600), t1 = now.addingTimeInterval(-300)
+        store.save(nodeID: node.id, scope: "/", result: result(a, used: 438, at: t0), finishedAt: t0)
+        store.save(nodeID: node.id, scope: "/", result: result(b, used: 459.4, at: t1), finishedAt: t1)
+        let m = DiskChangesModel(node: node, store: store, scope: "/")
+        m.showShrunk = true
+        m.expanded = ["/Users/dev", "/Users/dev/Library", "/Users/dev/Library/Developer/Xcode/DerivedData",
+                      "/Users/dev/Library/Caches", "/Users/dev/Downloads"]
+        try write(DiskChangesView(model: m, scopeChoices: ["~", "/"]) {
+            WBSegments(items: DiskSubTab.allCases, selection: .constant(DiskSubTab.changes), label: \.displayName)
+        }, name: "usage-what-changed")
     }
 
     func testIdle() throws {

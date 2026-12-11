@@ -505,7 +505,7 @@ private struct ScanningPanel: View {
     private var footnote: String {
         switch via {
         case .local:
-            return "The sampler runs on this Mac and reads only file sizes. Cancel stops the walk. The app keeps the last 3 results in its local database."
+            return "The sampler runs on this Mac and reads only file sizes. Cancel stops the walk. The app keeps the last 3 results and one result for each of the last 8 days in its local database."
         case .ssh:
             return "The sampler streams progress lines over the SSH channel. Cancel closes the channel and stops the walk. The app keeps the last result in its local database. The host keeps nothing."
         case .server:
@@ -585,6 +585,17 @@ enum UsageText {
         if s < 86_400 { return "\(s / 3600) h ago" }
         let days = s / 86_400
         return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+
+    /// "today 21:00", "yesterday 21:00" or "Dec 4 21:00".
+    static func when(_ d: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        if cal.isDate(d, inSameDayAs: now) { return "today \(time)" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(d, inSameDayAs: y) {
+            return "yesterday \(time)"
+        }
+        return d.formatted(.dateTime.month(.abbreviated).day()) + " " + time
     }
 
     /// "41 s", "1 m 12 s".

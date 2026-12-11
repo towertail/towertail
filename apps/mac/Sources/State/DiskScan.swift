@@ -600,6 +600,11 @@ enum DiskSize {
         return String(format: "%.1f TB", v / 1e12)
     }
 
+    /// Size text with a sign, such as "+6.8 GB" or "−1.1 GB".
+    static func signed(_ bytes: Int64) -> String {
+        (bytes > 0 ? "+" : bytes < 0 ? "−" : "±") + text(Int64(clamping: bytes.magnitude))
+    }
+
     /// Count text such as "412k" or "2.9M".
     static func count(_ n: Int64) -> String {
         let v = Double(max(n, 0))

@@ -31,13 +31,16 @@ struct CleanupPick: Sendable, Equatable {
 }
 
 /// Keeps the last scan results in the SQLite file of `HistoryStore`
-/// (table `disk_scan`, gzip JSON). It keeps `keepPerScope` results for
-/// each node and scope. It also keeps the cleanup picks of the user
+/// (table `disk_scan`, gzip JSON). For each node and scope, it keeps the
+/// newest `keepPerScope` results and the newest result of each local day
+/// for `keepDays` days. It also keeps the cleanup picks of the user
 /// (table `disk_cleanup_pick`).
 @Observable
 @MainActor
 final class DiskScanStore {
     static let keepPerScope = 3
+    /// "Last 7 days" needs a result that is 7 days old.
+    static let keepDays = 8
 
     /// Changes on each save, so that views reload.
     private(set) var revision = 0
@@ -53,7 +56,7 @@ final class DiskScanStore {
             nodeID: nodeID, scope: scope, finishedAt: finishedAt,
             durationMs: result.durationMs, result: result
         )
-        db.insert(record, keep: Self.keepPerScope)
+        db.insert(record, keep: Self.keepPerScope, keepDays: Self.keepDays)
         cache.removeAll()
         revision += 1
     }
@@ -144,7 +147,7 @@ final class DiskScanDB: @unchecked Sendable {
         }
     }
 
-    func insert(_ r: DiskScanRecord, keep: Int) {
+    func insert(_ r: DiskScanRecord, keep: Int, keepDays: Int) {
         guard let json = try? JSONEncoder().encode(r.result) else { return }
         let blob = GzipEncoder.encode(json) ?? json
         queue.sync {
@@ -163,10 +166,22 @@ final class DiskScanDB: @unchecked Sendable {
             sqlite3_step(stmt)
 
             var prune: OpaquePointer?
+            // Days are local days, counted back from the day of the newest row.
             let pruneSQL = """
             DELETE FROM disk_scan WHERE node_id = ?1 AND scope = ?2 AND rowid NOT IN (
                 SELECT rowid FROM disk_scan WHERE node_id = ?1 AND scope = ?2
                 ORDER BY finished_at DESC LIMIT ?3
+            ) AND rowid NOT IN (
+                SELECT rowid FROM (
+                    SELECT rowid, date(finished_at, 'unixepoch', 'localtime') AS day,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY date(finished_at, 'unixepoch', 'localtime') ORDER BY finished_at DESC
+                        ) AS n
+                    FROM disk_scan WHERE node_id = ?1 AND scope = ?2
+                ) WHERE n = 1 AND day >= (
+                    SELECT date(MAX(finished_at), 'unixepoch', 'localtime', '-' || (?4 - 1) || ' days')
+                    FROM disk_scan WHERE node_id = ?1 AND scope = ?2
+                )
             );
             """
             guard sqlite3_prepare_v2(db, pruneSQL, -1, &prune, nil) == SQLITE_OK else { return }
@@ -174,6 +189,7 @@ final class DiskScanDB: @unchecked Sendable {
             sqlite3_bind_text(prune, 1, r.nodeID.uuidString, -1, Self.transient)
             sqlite3_bind_text(prune, 2, r.scope, -1, Self.transient)
             sqlite3_bind_int(prune, 3, Int32(keep))
+            sqlite3_bind_int(prune, 4, Int32(keepDays))
             sqlite3_step(prune)
         }
     }

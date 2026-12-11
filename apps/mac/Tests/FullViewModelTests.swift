@@ -45,6 +45,7 @@ final class FullViewModelTests: XCTestCase {
             (.health, .offenders, .capacity, .health),
             (.disks, .offenders, .capacity, .disks),
             (.disks, .offenders, .usage, nil),
+            (.disks, .offenders, .changes, nil),
             (.alerts, .offenders, .capacity, .processes),
             (.settings, .offenders, .capacity, .processes),
         ]

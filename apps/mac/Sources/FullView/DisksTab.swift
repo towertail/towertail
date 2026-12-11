@@ -27,6 +27,21 @@ struct DisksTab: View {
                 subTabPicker
             }
             .padding(.horizontal, 14).padding(.bottom, 12)
+        } else if model.diskSubTab == .changes, let backend, let node {
+            let scope = vm.hostOS == "linux" ? "/" : "~"
+            let usage = model.usageModel(for: node, backend: backend, defaultScope: scope)
+            let m = model.changesModel(for: node, backend: backend, defaultScope: scope)
+            DiskChangesView(
+                model: m, scopeChoices: ["~"] + vm.disksPerMount.mounts.sorted(),
+                onScope: { s in
+                    usage.setScope(s)
+                    m.setScope(s)
+                }
+            ) {
+                subTabPicker
+            }
+            .padding(.horizontal, 14).padding(.bottom, 12)
+            .onAppear { m.setScope(usage.scope) }
         } else {
             VStack(spacing: 12) {
                 HStack {

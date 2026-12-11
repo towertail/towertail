@@ -45,6 +45,27 @@ final class DiskScanStoreTests: XCTestCase {
         XCTAssertEqual(store.records(nodeID: other).count, 1)
     }
 
+    func testKeepsOnePerDay() {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = DiskScanStore(url: url)
+        let node = UUID()
+        let cal = Calendar.current
+        let noon = cal.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_790_000_000))!
+        // Two saves on each of 10 days, at 10:00 and 14:00 local time.
+        var times: [Date] = []
+        for day in 0..<10 {
+            let d = cal.date(byAdding: .day, value: day - 9, to: noon)!
+            times += [d.addingTimeInterval(-2 * 3600), d.addingTimeInterval(2 * 3600)]
+        }
+        for (i, t) in times.enumerated() {
+            store.save(nodeID: node, scope: "~", result: result(Int64(i)), finishedAt: t)
+        }
+        // The 3 newest (19, 18, 17) and the newest of each of the last 8 days.
+        let want: [Int64] = [19, 18, 17, 15, 13, 11, 9, 7, 5]
+        XCTAssertEqual(store.records(nodeID: node, scope: "~").map(\.result.scannedBytes), want)
+    }
+
     func testStoresFixtureResult() throws {
         let r = try ScanFixtures.result("linux")
         let url = tempURL()
