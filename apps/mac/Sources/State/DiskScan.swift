@@ -283,6 +283,58 @@ struct DiskScanRefresh: Codable, Sendable, Equatable {
     var at: Date
 }
 
+/// The facts of an incremental scan (sampler wire-format §3.4).
+struct DiskScanIncremental: Codable, Sendable, Equatable {
+    /// Time of the walk that made the index. Empty with no usable index.
+    var baseTs: String
+    var source: String
+    var dirsChecked: Int64
+    var dirsRead: Int64
+    var filesChecked: Int64
+    /// The reason for a full walk. Nil when the incremental scan ran.
+    var fallback: String?
+
+    enum CodingKeys: String, CodingKey {
+        case source, fallback
+        case baseTs = "base_ts"
+        case dirsChecked = "dirs_checked"
+        case dirsRead = "dirs_read"
+        case filesChecked = "files_checked"
+    }
+
+    init(baseTs: String = "", source: String = "", dirsChecked: Int64 = 0, dirsRead: Int64 = 0,
+         filesChecked: Int64 = 0, fallback: String? = nil) {
+        self.baseTs = baseTs
+        self.source = source
+        self.dirsChecked = dirsChecked
+        self.dirsRead = dirsRead
+        self.filesChecked = filesChecked
+        self.fallback = fallback
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        baseTs = try c.decodeIfPresent(String.self, forKey: .baseTs) ?? ""
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        dirsChecked = try c.decodeIfPresent(Int64.self, forKey: .dirsChecked) ?? 0
+        dirsRead = try c.decodeIfPresent(Int64.self, forKey: .dirsRead) ?? 0
+        filesChecked = try c.decodeIfPresent(Int64.self, forKey: .filesChecked) ?? 0
+        fallback = try c.decodeIfPresent(String.self, forKey: .fallback).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Short text for a fallback reason.
+    static func fallbackText(_ reason: String) -> String? {
+        switch reason {
+        case "no_index": return "no index yet"
+        case "index_old": return "index too old"
+        case "index_bad": return "index not usable"
+        case "root_changed": return "root changed"
+        case "drift": return "size drift"
+        default: return nil
+        }
+    }
+}
+
 /// The result line. It is the last line of a scan that did not fail
 /// and was not cancelled.
 struct DiskScanResult: Codable, Sendable, Equatable {
@@ -304,9 +356,14 @@ struct DiskScanResult: Codable, Sendable, Equatable {
     var limits: DiskScanLimits?
     /// App side: the folders that were refreshed after the scan.
     var refreshed: [DiskScanRefresh]
+    /// The mode that ran: "full" or "incremental". Nil for a scan without the size index.
+    var mode: String?
+    /// Set when the request was incremental, also on a full walk.
+    var incremental: DiskScanIncremental?
 
     enum CodingKeys: String, CodingKey {
         case root, os, user, hostname, home, files, dirs, fs, tree, recs, errors, limits, refreshed
+        case mode, incremental
         case startedTs = "started_ts"
         case durationMs = "duration_ms"
         case scannedBytes = "scanned_bytes"
@@ -317,7 +374,8 @@ struct DiskScanResult: Codable, Sendable, Equatable {
          startedTs: String, durationMs: Int64 = 0, files: Int64 = 0, dirs: Int64 = 0,
          scannedBytes: Int64, fs: DiskScanFS? = nil, noAccess: DiskScanNoAccess = DiskScanNoAccess(),
          tree: DiskNode, recs: [DiskRec] = [], errors: [String] = [],
-         limits: DiskScanLimits? = nil, refreshed: [DiskScanRefresh] = []) {
+         limits: DiskScanLimits? = nil, refreshed: [DiskScanRefresh] = [],
+         mode: String? = nil, incremental: DiskScanIncremental? = nil) {
         self.root = root
         self.os = os
         self.user = user
@@ -335,6 +393,8 @@ struct DiskScanResult: Codable, Sendable, Equatable {
         self.errors = errors
         self.limits = limits
         self.refreshed = refreshed
+        self.mode = mode
+        self.incremental = incremental
     }
 
     init(from decoder: Decoder) throws {
@@ -356,9 +416,25 @@ struct DiskScanResult: Codable, Sendable, Equatable {
         errors = try c.decodeIfPresent([String].self, forKey: .errors) ?? []
         limits = try c.decodeIfPresent(DiskScanLimits.self, forKey: .limits)
         refreshed = try c.decodeIfPresent([DiskScanRefresh].self, forKey: .refreshed) ?? []
+        mode = try c.decodeIfPresent(String.self, forKey: .mode).flatMap { $0.isEmpty ? nil : $0 }
+        incremental = try c.decodeIfPresent(DiskScanIncremental.self, forKey: .incremental)
     }
 
     var isWindows: Bool { os == "windows" }
+
+    /// The mode that ran, for the status line. Nil when the result has no mode.
+    var modeLabel: String? {
+        switch mode {
+        case "incremental":
+            let n = incremental?.dirsRead ?? 0
+            return "Incremental · \(DiskSize.count(n)) \(n == 1 ? "folder" : "folders") read"
+        case "full":
+            guard let why = incremental?.fallback.flatMap(DiskScanIncremental.fallbackText) else { return "Full scan" }
+            return "Full scan (\(why))"
+        default:
+            return nil
+        }
+    }
 
     /// Start time of the scan, parsed from `started_ts`.
     var startedAt: Date? { SampleCodec.parseRFC3339UTC(startedTs) }
@@ -409,9 +485,16 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
     var startedTs: Date?
     var finishedTs: Date?
     var resultBytes: Int64
+    /// The requested mode. Nil is full.
+    var mode: String?
+    /// The mode that ran. Nil until done, or when the sampler kept no index.
+    var ran: String?
+    /// The reason for a full walk in place of an incremental scan.
+    var fallback: String?
+    var incremental: DiskScanIncremental?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, root, progress, error
+        case id, state, root, progress, error, mode, ran, fallback, incremental
         case nodeId = "node_id"
         case maxDepth = "max_depth"
         case minBytes = "min_bytes"
@@ -428,7 +511,8 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
          minBytes: Int64? = nil, minFrac: Double? = nil, refreshOf: String? = nil,
          progress: DiskScanProgress? = nil, error: String = "",
          cancelRequested: Bool = false, createdTs: Date? = nil, startedTs: Date? = nil,
-         finishedTs: Date? = nil, resultBytes: Int64 = 0) {
+         finishedTs: Date? = nil, resultBytes: Int64 = 0, mode: String? = nil, ran: String? = nil,
+         fallback: String? = nil, incremental: DiskScanIncremental? = nil) {
         self.id = id
         self.nodeId = nodeId
         self.state = state
@@ -444,6 +528,10 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         self.startedTs = startedTs
         self.finishedTs = finishedTs
         self.resultBytes = resultBytes
+        self.mode = mode
+        self.ran = ran
+        self.fallback = fallback
+        self.incremental = incremental
     }
 
     init(from decoder: Decoder) throws {
@@ -463,6 +551,10 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         startedTs = Self.date(c, .startedTs)
         finishedTs = Self.date(c, .finishedTs)
         resultBytes = try c.decodeIfPresent(Int64.self, forKey: .resultBytes) ?? 0
+        mode = try c.decodeIfPresent(String.self, forKey: .mode).flatMap { $0.isEmpty ? nil : $0 }
+        ran = try c.decodeIfPresent(String.self, forKey: .ran).flatMap { $0.isEmpty ? nil : $0 }
+        fallback = try c.decodeIfPresent(String.self, forKey: .fallback).flatMap { $0.isEmpty ? nil : $0 }
+        incremental = try c.decodeIfPresent(DiskScanIncremental.self, forKey: .incremental)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -482,6 +574,10 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(startedTs.map(SampleCodec.formatRFC3339UTC), forKey: .startedTs)
         try c.encodeIfPresent(finishedTs.map(SampleCodec.formatRFC3339UTC), forKey: .finishedTs)
         try c.encode(resultBytes, forKey: .resultBytes)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        try c.encodeIfPresent(ran, forKey: .ran)
+        try c.encodeIfPresent(fallback, forKey: .fallback)
+        try c.encodeIfPresent(incremental, forKey: .incremental)
     }
 
     /// The store scope of the job: `refresh_of` for a refresh, else the root.

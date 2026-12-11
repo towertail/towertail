@@ -60,6 +60,62 @@ final class DiskScanDecodingTests: XCTestCase {
         XCTAssertEqual(back, r)
     }
 
+    func testIncrementalResult() throws {
+        let r = try ScanFixtures.result("incremental")
+        XCTAssertEqual(r.mode, "incremental")
+        XCTAssertEqual(r.incremental?.source, "mtime")
+        XCTAssertEqual(r.incremental?.dirsRead, 12)
+        XCTAssertNil(r.incremental?.fallback)
+        let f = try ScanFixtures.result("incremental-fallback")
+        XCTAssertEqual(f.mode, "full")
+        XCTAssertEqual(f.incremental?.fallback, "index_old")
+        XCTAssertEqual(f.modeLabel, "Full scan (index too old)")
+    }
+
+    func testModeKeysDecodeAndRoundTrip() throws {
+        let line = #"{"t":"result","v":1,"root":"/","tree":{"n":"/","b":1,"cat":"other"},"mode":"incremental","incremental":{"base_ts":"2026-12-09T09:00:00.000Z","source":"mtime","dirs_checked":240,"dirs_read":16,"files_checked":31}}"#
+        guard case .result(let r) = try DiskScanEvent.decodeLine(Data(line.utf8)) else { return XCTFail() }
+        XCTAssertEqual(r.mode, "incremental")
+        XCTAssertEqual(r.incremental, DiskScanIncremental(baseTs: "2026-12-09T09:00:00.000Z", source: "mtime",
+                                                          dirsChecked: 240, dirsRead: 16, filesChecked: 31))
+        let back = try JSONDecoder().decode(DiskScanResult.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(back, r)
+    }
+
+    func testOldResultHasNoMode() throws {
+        let line = #"{"t":"result","v":1,"root":"/","tree":{"n":"/","b":1,"cat":"other"}}"#
+        guard case .result(let r) = try DiskScanEvent.decodeLine(Data(line.utf8)) else { return XCTFail() }
+        XCTAssertNil(r.mode)
+        XCTAssertNil(r.incremental)
+        XCTAssertNil(r.modeLabel)
+        let out = try JSONSerialization.jsonObject(with: JSONEncoder().encode(r)) as? [String: Any]
+        XCTAssertNil(out?["mode"])
+        XCTAssertNil(out?["incremental"])
+    }
+
+    func testModeLabel() {
+        var r = DiskScanResult(root: "/", os: "linux", hostname: "h", startedTs: "", scannedBytes: 0,
+                               tree: DiskNode(n: "/", b: 0))
+        XCTAssertNil(r.modeLabel)
+        r.mode = "full"
+        XCTAssertEqual(r.modeLabel, "Full scan")
+        r.incremental = DiskScanIncremental(source: "mtime", fallback: "no_index")
+        XCTAssertEqual(r.modeLabel, "Full scan (no index yet)")
+        r.incremental?.fallback = "drift"
+        XCTAssertEqual(r.modeLabel, "Full scan (size drift)")
+        r.incremental?.fallback = "new_reason"
+        XCTAssertEqual(r.modeLabel, "Full scan")
+        r.mode = "incremental"
+        r.incremental = DiskScanIncremental(source: "mtime", dirsRead: 16)
+        XCTAssertEqual(r.modeLabel, "Incremental · 16 folders read")
+        r.incremental?.dirsRead = 1
+        XCTAssertEqual(r.modeLabel, "Incremental · 1 folder read")
+        r.incremental?.dirsRead = 4_200
+        XCTAssertEqual(r.modeLabel, "Incremental · 4k folders read")
+        r.mode = "other"
+        XCTAssertNil(r.modeLabel)
+    }
+
     func testDecodesErrorAndCancelledLines() throws {
         let err = try DiskScanEvent.decodeLine(Data(#"{"t":"error","v":1,"message":"lstat /missing: no such file or directory"}"#.utf8))
         XCTAssertEqual(err, .error("lstat /missing: no such file or directory"))

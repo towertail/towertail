@@ -124,7 +124,14 @@ struct DiskUsageView<Leading: View>: View {
                 Text("Scan failed").foregroundStyle(UsagePalette.dangerFG)
             default:
                 if let rec = model.record {
-                    Text("Scanned \(UsageText.ago(rec.finishedAt)) · \(DiskSize.count(rec.result.files)) files · \(UsageText.duration(rec.durationMs))")
+                    HStack(spacing: 8) {
+                        Text("Scanned \(UsageText.ago(rec.finishedAt)) · \(DiskSize.count(rec.result.files)) files · \(UsageText.duration(rec.durationMs))")
+                        if let mode = rec.result.modeLabel {
+                            Text(mode)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                 } else {
                     Text("Not scanned yet")
                 }

@@ -351,6 +351,22 @@ final class RemoteDiskScanTests: XCTestCase {
         XCTAssertTrue(local.allowDiskScan)
     }
 
+    func testJobModeFields() throws {
+        let json = #"{"id":"j1","node_id":"n1","state":"done","root":"/","mode":"incremental","ran":"full","fallback":"no_index","incremental":{"base_ts":"","source":"mtime","dirs_checked":0,"dirs_read":0,"files_checked":0,"fallback":"no_index"}}"#
+        let j = try JSONDecoder().decode(DiskScanJob.self, from: Data(json.utf8))
+        XCTAssertEqual(j.mode, "incremental")
+        XCTAssertEqual(j.ran, "full")
+        XCTAssertEqual(j.fallback, "no_index")
+        XCTAssertEqual(j.incremental?.fallback, "no_index")
+        XCTAssertEqual(try JSONDecoder().decode(DiskScanJob.self, from: JSONEncoder().encode(j)), j)
+
+        let old = try JSONDecoder().decode(DiskScanJob.self, from: Data(#"{"id":"j2","state":"queued"}"#.utf8))
+        XCTAssertNil(old.mode)
+        XCTAssertNil(old.ran)
+        XCTAssertNil(old.fallback)
+        XCTAssertNil(old.incremental)
+    }
+
     func testStripSteps() {
         let done = job(.done, resultBytes: 1_800_000)
         let steps = RemoteJobStrip.steps(done)
