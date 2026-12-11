@@ -21,7 +21,6 @@ To find why alerts came, use alert_stats, then get_alert and host_rules.
 To find why a metric changed, use explain_change.
 To test new limits, use suggest_thresholds. It replays stored data and gives the number of alerts that each limit would make.
 To find how long a process runs, use top_processes or process_history. started_at is exact. first_seen is the oldest stored time.
-To find what fills a disk, use start_disk_scan, then disk_scans with the job_id.
 
 Write tools change alerts or rules. They need a write scope, a role and the org setting Changes by AI. A tool that the caller cannot use gives a tool error. set_thresholds, ignore_process and an org mute_metric save a rules backup. The result gives change.backup_id. undo_rules_change restores it.`
 
