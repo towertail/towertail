@@ -20,17 +20,10 @@ enum ProcessKiller {
         case .local:
             return await run("/bin/kill", ["-9", String(pid)], label: "kill")
         case .ssh:
-            guard let user = node.sshUser, !user.isEmpty,
-                  let host = node.sshHost, !host.isEmpty else {
+            guard let ssh = try? SystemSSHCommand(node: node) else {
                 return .failure(message: "SSH node missing user or host")
             }
-            return await run("/usr/bin/ssh", [
-                "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=5",
-                "-o", "StrictHostKeyChecking=accept-new",
-                "\(user)@\(host)",
-                "kill -9 \(pid)"
-            ], label: "ssh")
+            return await run(SystemSSHCommand.executable.path, ssh.arguments(remote: "kill -9 \(pid)"), label: "ssh")
         case .cloud:
             return .failure(message: "The app cannot stop processes on a host that reports to Cloud.")
         }
@@ -50,7 +43,8 @@ enum ProcessKiller {
         case .local:
             return "kill -9 \(pid)"
         case .ssh:
-            return "ssh \(node.sshUser ?? "?")@\(node.sshHost ?? "?") 'kill -9 \(pid)'"
+            let port = node.sshPort.map { "-p \($0) " } ?? ""
+            return "ssh \(port)\(node.sshUser ?? "?")@\(node.sshHost ?? "?") 'kill -9 \(pid)'"
         case .cloud:
             return "Not available for a host that reports to Cloud."
         }

@@ -44,6 +44,46 @@ extension DiskScanResult {
         return out
     }
 
+    /// Names from the root to the tree node with this id.
+    func names(ofNodeID id: String) -> [String]? {
+        func walk(_ n: DiskNode, _ path: [String]) -> [String]? {
+            if n.id == id { return path }
+            for k in n.children where !k.isOther {
+                if let hit = walk(k, path + [k.name]) { return hit }
+            }
+            return nil
+        }
+        return walk(tree, [])
+    }
+
+    /// The parent folders of the cleaned nodes, without a folder that is
+    /// inside another one of the list. nil means "scan the scope again":
+    /// a parent is the root, a node is not in the tree, or more than
+    /// `limit` folders remain.
+    func cleanupFolders(recs: [DiskRec], mine: [String], limit: Int = 4) -> [[String]]? {
+        var nodes: [[String]] = []
+        for rec in recs {
+            guard !rec.nodeIDs.isEmpty else { return nil }
+            for id in rec.nodeIDs {
+                guard let n = names(ofNodeID: id) else { return nil }
+                nodes.append(n)
+            }
+        }
+        for path in mine {
+            guard let n = names(of: path) else { return nil }
+            nodes.append(n)
+        }
+        var folders: [[String]] = []
+        for n in nodes {
+            let parent = Array(n.dropLast())
+            guard !parent.isEmpty else { return nil }
+            if folders.contains(where: { parent.starts(with: $0) }) { continue }
+            folders.removeAll { $0.starts(with: parent) }
+            folders.append(parent)
+        }
+        return folders.count > limit ? nil : folders
+    }
+
     /// The scan request for the folder at `names`. It uses the limits of
     /// this scan, so that the merged tree has the same detail.
     func refreshRequest(for names: [String]) -> DiskScanRequest {

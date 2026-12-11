@@ -2,16 +2,22 @@ import AppKit
 import SwiftUI
 
 /// Right card of the Usage sub-tab: the cleanup list (recommendations and
-/// the items of the user) and the cleanup script. Towertail never runs
-/// the script. The user copies it.
+/// the items of the user) and the cleanup script. For a local or SSH host
+/// the app runs the script, but only after the user confirms it in the
+/// run sheet. Cloud hosts and remote mode keep the copy flow.
 struct CleanupPanel: View {
     @Bindable var model: DiskUsageModel
-    /// "this Mac" for the local node, else the hostname.
+    /// The hostname. The local node shows "this Mac" in the run texts.
     let hostLabel: String
-    let isLocal: Bool
+    let via: ScanVia
 
     @State private var copied = false
     @State private var showHidden = false
+    /// Non-nil shows the run sheet.
+    @State private var runPlan: CleanupRunPlan?
+
+    private var canRun: Bool { via != .server }
+    private var runHost: String { via == .local ? "this Mac" : hostLabel }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,6 +48,11 @@ struct CleanupPanel: View {
         .background(UsagePalette.card, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(UsagePalette.border))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .sheet(item: $runPlan, onDismiss: {
+            if !model.cleanup.isRunning { model.cleanup.reset() }
+        }) { plan in
+            CleanupRunSheet(model: model, plan: plan) { runPlan = nil }
+        }
     }
 
     private var waiting: some View {
@@ -223,26 +234,87 @@ struct CleanupPanel: View {
             .frame(height: 150)
             .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(UsagePalette.border))
-            HStack(spacing: 8) {
-                Button("Select safe") { model.selectSafe() }
-                Button("Clear") { model.clearSelection() }
-                Spacer()
-                if model.isStale, let rec = model.record {
-                    Text("Scanned \(UsageText.ago(rec.finishedAt)). Rescan before cleanup?")
-                        .font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
-                        .lineLimit(2).multilineTextAlignment(.trailing)
+            if canRun {
+                runButtons(script: script, text: text)
+            } else {
+                HStack(spacing: 8) {
+                    Button("Select safe") { model.selectSafe() }
+                    Button("Clear") { model.clearSelection() }
+                    Spacer()
+                    staleText
+                    Button(copied ? "Copied ✓" : "Copy script") { copy(text) }
+                        .buttonStyle(UsagePrimaryButtonStyle())
+                        .disabled(script.count == 0)
                 }
-                Button(copied ? "Copied ✓" : "Copy script") { copy(text) }
-                    .buttonStyle(UsagePrimaryButtonStyle())
-                    .disabled(script.count == 0)
+                Text("Paste into an SSH session on \(hostLabel). Towertail never runs the script.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            Text(isLocal
-                 ? "Paste into Terminal on this Mac. Towertail never runs the script."
-                 : "Paste into an SSH session on \(hostLabel). Towertail never runs the script.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
         .background(UsagePalette.footer)
+    }
+
+    @ViewBuilder
+    private var staleText: some View {
+        if model.isStale, let rec = model.record {
+            Text("Scanned \(UsageText.ago(rec.finishedAt)). Rescan before cleanup?")
+                .font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
+                .lineLimit(2).multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// Local and SSH hosts: Copy script, then Run. Run opens the confirm sheet.
+    @ViewBuilder
+    private func runButtons(script: CleanupScript, text: String) -> some View {
+        let runner = model.cleanup
+        let plan = Result { try model.runPlan(via: via, hostLabel: runHost) }
+        let blocked: String? = runner.isRunning ? nil : {
+            if case .failure(let e) = plan { return e.localizedDescription }
+            return nil
+        }()
+        HStack(spacing: 8) {
+            Button("Select safe") { model.selectSafe() }.fixedSize()
+            Button("Clear") { model.clearSelection() }.fixedSize()
+            Spacer(minLength: 0)
+            Button(copied ? "Copied ✓" : "Copy script") { copy(text) }
+                .buttonStyle(UsageSecondaryButtonStyle())
+                .fixedSize()
+                .disabled(script.count == 0)
+            if case .running(_, let done, let total) = runner.state {
+                Button("Running… \(done)/\(total)") { runPlan = runner.plan }
+                    .buttonStyle(UsagePrimaryButtonStyle())
+                    .fixedSize()
+                    .disabled(true)
+            } else {
+                Button {
+                    runner.reset()
+                    runPlan = try? model.runPlan(via: via, hostLabel: runHost)
+                } label: {
+                    Text("Run on \(runHost)").lineLimit(1).truncationMode(.middle)
+                }
+                .buttonStyle(UsagePrimaryButtonStyle())
+                .fixedSize(horizontal: runHost.count <= 16, vertical: false)
+                .layoutPriority(1)
+                .disabled(blocked != nil)
+                .help(blocked ?? "Shows the script and the command. Nothing runs until you click Delete.")
+            }
+        }
+        staleText
+        if case .running(_, let done, let total) = runner.state {
+            HStack(spacing: 6) {
+                Text("Cleanup runs on \(runHost)… [\(done)/\(total)]")
+                Button("Show") { runPlan = runner.plan }
+                    .buttonStyle(.link)
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        } else {
+            if let blocked, script.count > 0 {
+                Text(blocked)
+                    .font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
+            }
+            Text("Towertail shows the script and the command before it runs. You confirm each run.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
     }
 
     private func copy(_ text: String) {

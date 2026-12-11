@@ -143,6 +143,43 @@ final class DiskScanMergeTests: XCTestCase {
         XCTAssertNil(r.merging(s, at: ["a", "nope"], now: now))
     }
 
+    private func cleanupTree() -> DiskScanResult {
+        let parents = (1...5).map { i in DiskNode(n: "p\(i)", b: 2, c: [DiskNode(n: "x", b: 2, id: "q\(i)")]) }
+        return DiskScanResult(root: "/Users/dev", os: "darwin", hostname: "mac", home: "/Users/dev",
+                              startedTs: "2026-10-16T09:00:00Z", scannedBytes: 80,
+                              tree: DiskNode(n: "/Users/dev", b: 80, c: [
+                                  DiskNode(n: "Library/Caches", b: 60, c: [
+                                      DiskNode(n: "a", b: 20, id: "n1"),
+                                      DiskNode(n: "b", b: 20, id: "n2"),
+                                      DiskNode(n: "c", b: 20, c: [DiskNode(n: "deep", b: 20, id: "n3")]),
+                                  ]),
+                                  DiskNode(n: "top", b: 10, id: "n4"),
+                              ] + parents))
+    }
+
+    func testNamesOfNodeID() {
+        let r = cleanupTree()
+        XCTAssertEqual(r.names(ofNodeID: "n3"), ["Library/Caches", "c", "deep"])
+        XCTAssertEqual(r.names(ofNodeID: "n4"), ["top"])
+        XCTAssertNil(r.names(ofNodeID: "nope"))
+    }
+
+    func testCleanupFolders() {
+        let r = cleanupTree()
+        let a = rec("a", "~/Library/Caches/a", 20, ["n1"])
+        let b = rec("b", "~/Library/Caches/b", 20, ["n2"])
+        let deep = rec("d", "~/Library/Caches/c/deep", 20, ["n3"])
+        XCTAssertEqual(r.cleanupFolders(recs: [a, b], mine: []), [["Library/Caches"]])
+        XCTAssertEqual(r.cleanupFolders(recs: [deep, a], mine: []), [["Library/Caches"]])
+        XCTAssertEqual(r.cleanupFolders(recs: [], mine: ["/Users/dev/Library/Caches/c/deep"]), [["Library/Caches", "c"]])
+        XCTAssertNil(r.cleanupFolders(recs: [rec("t", "~/top", 10, ["n4"])], mine: []))
+        XCTAssertNil(r.cleanupFolders(recs: [rec("g", "/var/log/*.gz", 1, [])], mine: []))
+        XCTAssertNil(r.cleanupFolders(recs: [], mine: ["/Users/dev/gone"]))
+        let five = (1...5).map { rec("q\($0)", "~/p\($0)/x", 2, ["q\($0)"]) }
+        XCTAssertNil(r.cleanupFolders(recs: five, mine: [], limit: 4))
+        XCTAssertEqual(r.cleanupFolders(recs: five, mine: [], limit: 5), (1...5).map { ["p\($0)"] })
+    }
+
     func testRuleID() {
         XCTAssertEqual(rec("node-modules-2", "", 0, []).ruleID, "node-modules")
         XCTAssertEqual(rec("go-build-cache", "", 0, []).ruleID, "go-build-cache")

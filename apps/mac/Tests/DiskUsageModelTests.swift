@@ -291,4 +291,91 @@ final class DiskUsageModelTests: XCTestCase {
         XCTAssertEqual(m.result?.hostname, "next")
         XCTAssertEqual(store.records(nodeID: node.id, scope: "~").count, 2)
     }
+
+    // MARK: Cleanup run
+
+    private func cleanupResult(top: Bool = false) -> DiskScanResult {
+        func rec(_ id: String, _ node: String) -> DiskRec {
+            DiskRec(id: id, group: .safe, label: id, path: "~/\(id)", bytes: 10, nodeIDs: [node],
+                    cmd: DiskRecCmd(sh: ["rm -rf -- \"$HOME/\(id)\""]))
+        }
+        return DiskScanResult(
+            root: "/Users/dev", os: "darwin", hostname: "mac", home: "/Users/dev",
+            startedTs: "2026-10-16T09:00:00Z", scannedBytes: 40,
+            tree: DiskNode(n: "/Users/dev", b: 40, c: [
+                DiskNode(n: "Library/Caches", b: 20, c: [DiskNode(n: "a", b: 10, id: "n1"), DiskNode(n: "b", b: 10, id: "n2")]),
+                DiskNode(n: "Projects", b: 10, c: [DiskNode(n: "node_modules", b: 10, id: "n3")]),
+                DiskNode(n: "top", b: 10, id: "n4"),
+            ]),
+            recs: top ? [rec("top", "n4")] : [rec("a", "n1"), rec("b", "n2"), rec("nm", "n3")]
+        )
+    }
+
+    private func cleanupModel(_ process: FakeCleanupProcess, top: Bool = false) -> (DiskUsageModel, FakeDiskScanner) {
+        store.save(nodeID: node.id, scope: "~", result: cleanupResult(top: top))
+        let scanner = FakeDiskScanner()
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner, scope: "~",
+                               cleanup: CleanupRunner(process: process))
+        return (m, scanner)
+    }
+
+    func testRunCleanupRefreshesFoldersAfterSuccess() async throws {
+        let (m, scanner) = cleanupModel(FakeCleanupProcess(preset: [
+            .stdout(Data("[1/3] a\n[2/3] b\n[3/3] nm\n".utf8)), .exit(0),
+        ]))
+        let plan = try m.runPlan(via: .local, hostLabel: "this Mac")
+        XCTAssertEqual(plan.script.count, 3)
+        XCTAssertEqual(m.cleanupFolders(for: plan), [["Library/Caches"], ["Projects"]])
+        m.runCleanup(plan)
+        try await waitFor { scanner.requestList.count == 1 }
+        XCTAssertEqual(m.cleanup.outcome?.succeeded, true)
+        XCTAssertEqual(scanner.requestList[0].root, "/Users/dev/Library/Caches")
+        scanner.send(.error("boom"))
+        try await waitFor { scanner.requestList.count == 2 }
+        XCTAssertEqual(scanner.requestList[1].root, "/Users/dev/Projects")
+        XCTAssertEqual(scanner.requestList[1].refreshOf, "~")
+        scanner.send(.error("boom"))
+        try await waitFor { m.refreshing == nil }
+        XCTAssertEqual(scanner.requestList.count, 2)
+        XCTAssertFalse(m.isBusy)
+    }
+
+    func testRunCleanupNoRefreshWhenNotRan() async throws {
+        let (m, scanner) = cleanupModel(FakeCleanupProcess(preset: [
+            .stderr(Data("Permission denied (publickey).\n".utf8)), .exit(255),
+        ]))
+        m.runCleanup(try m.runPlan(via: .local, hostLabel: "this Mac"))
+        try await waitFor { m.cleanup.outcome != nil }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(scanner.requestList.isEmpty)
+        XCTAssertEqual(m.notice, "The cleanup did not run on this Mac.")
+    }
+
+    func testRunCleanupFallsBackToFullScan() async throws {
+        let (m, scanner) = cleanupModel(FakeCleanupProcess(preset: [.stdout(Data("[1/1] top\n".utf8)), .exit(0)]), top: true)
+        let plan = try m.runPlan(via: .local, hostLabel: "this Mac")
+        XCTAssertNil(m.cleanupFolders(for: plan))
+        m.runCleanup(plan)
+        try await waitFor { scanner.requestList.count == 1 }
+        XCTAssertEqual(scanner.requestList, [DiskScanRequest()])
+        XCTAssertTrue(m.isRunning)
+        m.cancel()
+    }
+
+    func testBusyWhileCleanupRuns() async throws {
+        let process = FakeCleanupProcess()
+        let (m, scanner) = cleanupModel(process)
+        m.runCleanup(try m.runPlan(via: .local, hostLabel: "this Mac"))
+        XCTAssertTrue(m.cleanup.isRunning)
+        XCTAssertTrue(m.isBusy)
+        XCTAssertThrowsError(try m.runPlan(via: .local, hostLabel: "this Mac")) {
+            XCTAssertEqual($0 as? CleanupRunError, .busy)
+        }
+        m.start()
+        m.refresh(["Projects"])
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(scanner.requestList.isEmpty)
+        m.cleanup.cancel()
+        XCTAssertFalse(m.isBusy)
+    }
 }

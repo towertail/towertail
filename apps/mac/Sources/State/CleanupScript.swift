@@ -1,25 +1,37 @@
 import Foundation
 
-/// The cleanup script that the user copies. Towertail never runs it.
-/// bash/zsh for Linux and macOS, PowerShell for Windows (from `result.os`).
-/// The first command is a hostname guard. The selected recommendations
-/// follow in list order, then the items that the user added.
-struct CleanupScript {
+/// The cleanup script. The user copies it (`.copy`), or the app runs it
+/// after a confirm (`.run`). bash/zsh for Linux and macOS, PowerShell for
+/// Windows (from `result.os`). The first command is a hostname guard. The
+/// selected recommendations follow in list order, then the items that the
+/// user added.
+struct CleanupScript: Equatable, Sendable {
+    /// `.run` adds `[n/m]` markers and a true exit code. A POSIX run leaves
+    /// out the sudo lines. `local` changes only the header text.
+    enum Mode: Equatable, Sendable {
+        case copy
+        case run(local: Bool)
+
+        var isRun: Bool { self != .copy }
+    }
+
     /// A folder or file that the user added, with its size in the tree.
-    struct Item: Equatable {
+    struct Item: Equatable, Sendable {
         var path: String
         var bytes: Int64
     }
 
     let result: DiskScanResult
     let selected: Set<String>
+    let mode: Mode
     let now: Date
     /// Absolute paths. Paths that are not in the tree are left out.
     let mine: [Item]
 
-    init(result: DiskScanResult, selected: Set<String>, mine: [String] = [], now: Date = Date()) {
+    init(result: DiskScanResult, selected: Set<String>, mine: [String] = [], mode: Mode = .copy, now: Date = Date()) {
         self.result = result
         self.selected = selected
+        self.mode = mode
         self.now = now
         self.mine = mine.compactMap { p in
             result.names(of: p).flatMap { result.tree.node(at: $0[...]) }.map { Item(path: p, bytes: $0.bytes) }
@@ -30,9 +42,41 @@ struct CleanupScript {
 
     var chosen: [DiskRec] { result.recs.filter { selected.contains($0.id) } }
 
-    var count: Int { chosen.count + mine.count }
+    /// A POSIX run leaves out the recs that need sudo: no TTY can ask for the password.
+    var skipped: [DiskRec] {
+        guard mode.isRun, !isPowerShell else { return [] }
+        return chosen.filter { rec in rec.elevated || result.commands(for: rec).contains { $0.hasPrefix("sudo ") } }
+    }
 
-    var totalBytes: Int64 { chosen.reduce(0) { $0 + $1.bytes } + mine.reduce(0) { $0 + $1.bytes } }
+    var runnable: [DiskRec] {
+        let skip = Set(skipped.map(\.id))
+        return chosen.filter { !skip.contains($0.id) }
+    }
+
+    private var included: [DiskRec] { mode.isRun ? runnable : chosen }
+
+    var count: Int { included.count + mine.count }
+
+    var totalBytes: Int64 { included.reduce(0) { $0 + $1.bytes } + mine.reduce(0) { $0 + $1.bytes } }
+
+    /// The remote command that reads the script on stdin. The PowerShell
+    /// loader has no `$`, so cmd.exe and PowerShell as the SSH shell read it the same.
+    var interpreter: String {
+        isPowerShell
+            ? #"powershell -NoProfile -NonInteractive -Command "[Console]::In.ReadToEnd() | Invoke-Expression""#
+            : "sh -s"
+    }
+
+    /// Reads a `[n/m] ` marker at the start of a stdout line.
+    static func progress(in line: Substring) -> (done: Int, total: Int)? {
+        guard line.first == "[", let slash = line.firstIndex(of: "/"),
+              let close = line[slash...].firstIndex(of: "]") else { return nil }
+        let after = line.index(after: close)
+        guard after < line.endIndex, line[after] == " ",
+              let done = Int(line[line.index(after: line.startIndex)..<slash]),
+              let total = Int(line[line.index(after: slash)..<close]) else { return nil }
+        return (done, total)
+    }
 
     var shellLabel: String {
         switch result.os {
@@ -43,6 +87,7 @@ struct CleanupScript {
     }
 
     var text: String {
+        if case .run(let local) = mode { return runText(local: local) }
         let recs = chosen
         let n = count
         let host = result.hostname
@@ -84,6 +129,45 @@ struct CleanupScript {
                 lines.append("# \(itemComment(item))")
                 lines.append("rm -rf -- \(shPath(item.path))")
             }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private func runText(local: Bool) -> String {
+        let host = result.hostname
+        let recs = runnable
+        let n = count
+        var lines = [
+            local ? "# Towertail runs this script on this Mac." : "# Towertail runs this script on \(host) over SSH.",
+            "# Made from the scan of \(Self.stamp(result.startedAt ?? now)). \(n) \(n == 1 ? "item" : "items"), \(DiskSize.text(totalBytes)).",
+        ]
+        lines += skipped.map { "# Skipped, needs sudo: \($0.label) · \(DiskSize.text($0.bytes))" }
+        var steps: [(label: String, commands: [String])] = recs.map { ($0.label, result.commands(for: $0)) }
+        if isPowerShell {
+            steps += mine.map { (result.displayPath($0.path), ["Remove-Item -LiteralPath \(Self.psQuote($0.path)) -Recurse -Force"]) }
+            if recs.contains(where: \.elevated) || mine.contains(where: { !isBelowHome($0.path) }) {
+                lines.append("# Lines marked admin need an elevated PowerShell.")
+            }
+            // No blank lines in the block: a console reader can end it early there.
+            lines.append("& {")
+            lines.append("  if ([System.Net.Dns]::GetHostName() -ne \(Self.psQuote(host))) { Write-Host \(Self.psQuote("wrong host: this script is for \(host)")); exit 1 }")
+            lines.append("  $Error.Clear()")
+            for (i, step) in steps.enumerated() {
+                lines.append("  Write-Output \(Self.psQuote("[\(i + 1)/\(n)] \(step.label)"))")
+                lines += step.commands.map { "  " + $0 }
+            }
+            lines.append("  if ($Error.Count -gt 0) { exit 1 }; exit 0")
+            lines.append("}")
+        } else {
+            steps += mine.map { (result.displayPath($0.path), ["rm -rf -- \(shPath($0.path))"]) }
+            lines.append("set -u")
+            lines.append("[ \"$(hostname)\" = \(Self.shQuote(host)) ] || { echo \(Self.shQuote("wrong host: this script is for \(host)")); exit 1; }")
+            lines.append("rc=0")
+            for (i, step) in steps.enumerated() {
+                lines.append("echo \(Self.shQuote("[\(i + 1)/\(n)] \(step.label)"))")
+                lines += step.commands.map { $0 + " || rc=1" }
+            }
+            lines.append("exit \"$rc\"")
         }
         return lines.joined(separator: "\n") + "\n"
     }

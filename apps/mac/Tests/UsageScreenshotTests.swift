@@ -206,4 +206,86 @@ final class UsageScreenshotTests: XCTestCase {
         let vm = ServerViewModel(id: node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-sampler-off")
     }
+
+    // MARK: Cleanup run sheet
+
+    private func renderSheet(_ model: DiskUsageModel, plan: CleanupRunPlan, name: String) throws {
+        let view = CleanupRunSheet(model: model, plan: plan, onClose: {})
+            .background(UsagePalette.card)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = host.fittingSize
+        let rect = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = rect
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        host.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try png.write(to: dir.appendingPathComponent("\(name).png"))
+        window.close()
+    }
+
+    /// Linux host on port 2222: three items run, one sudo item is skipped.
+    private func runModel(_ process: FakeCleanupProcess) throws -> (DiskUsageModel, CleanupRunPlan) {
+        let node = Node(displayName: "web-1", kind: .ssh, sshUser: "ops", sshHost: "web-1", sshPort: 2222)
+        let r = try ScanFixtures.result("linux")
+        store.save(nodeID: node.id, scope: "/", result: r, finishedAt: Date().addingTimeInterval(-7_200))
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/",
+                               cleanup: CleanupRunner(process: process))
+        m.clearSelection()
+        let plain = r.recs.filter { !$0.elevated && !$0.cmd.sh.contains { $0.hasPrefix("sudo ") } }.prefix(3)
+        for rec in plain { m.toggle(rec.id) }
+        if let sudo = r.recs.first(where: { $0.elevated }) { m.toggle(sudo.id) }
+        return (m, try m.runPlan(via: .ssh(user: "ops"), hostLabel: "web-1"))
+    }
+
+    private func markers(_ plan: CleanupRunPlan, upTo n: Int) -> String {
+        plan.script.runnable.prefix(n).enumerated()
+            .map { "[\($0.offset + 1)/\(plan.script.count)] \($0.element.label)\n" }.joined()
+    }
+
+    func testCleanupRunSheetStates() async throws {
+        let (confirm, confirmPlan) = try runModel(FakeCleanupProcess())
+        XCTAssertFalse(confirmPlan.script.skipped.isEmpty)
+        try renderSheet(confirm, plan: confirmPlan, name: "cleanup-run-confirm")
+
+        let live = FakeCleanupProcess()
+        let (running, runPlan) = try runModel(live)
+        running.runCleanup(runPlan)
+        try await waitFor { live.runCount == 1 }
+        live.out(markers(runPlan, upTo: 2))
+        live.err("rm: cannot remove '/home/ops/.cache/pip/http/7/a': Permission denied\n")
+        try await waitFor { if case .running(_, 2, _) = running.cleanup.state { return true }; return false }
+        try renderSheet(running, plan: runPlan, name: "cleanup-run-running")
+        running.cleanup.cancel()
+
+        let okProcess = FakeCleanupProcess()
+        let (done, donePlan) = try runModel(okProcess)
+        done.runCleanup(donePlan)
+        try await waitFor { okProcess.runCount == 1 }
+        okProcess.out(markers(donePlan, upTo: 3))
+        okProcess.exit(0)
+        try await waitFor { done.cleanup.outcome != nil }
+        try renderSheet(done, plan: donePlan, name: "cleanup-run-done")
+
+        let (failed, failedPlan) = try runModel(FakeCleanupProcess(preset: [
+            .stderr(Data("ops@web-1: Permission denied (publickey).\n".utf8)), .exit(255),
+        ]))
+        failed.runCleanup(failedPlan)
+        try await waitFor { failed.cleanup.outcome != nil }
+        try renderSheet(failed, plan: failedPlan, name: "cleanup-run-ssh-failed")
+    }
+
+    func testCleanupPanelRunButton() throws {
+        let (m, _) = try runModel(FakeCleanupProcess())
+        let vm = ServerViewModel(id: m.node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
+        try render(m, vm: vm, via: .ssh(user: "ops"), scopes: ["~", "/"], name: "usage-cleanup-run-button")
+    }
 }

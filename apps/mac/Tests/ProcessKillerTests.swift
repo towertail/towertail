@@ -22,6 +22,11 @@ final class ProcessKillerTests: XCTestCase {
         )
     }
 
+    func testPreviewShowsPort() {
+        let node = Node(displayName: "n", kind: .ssh, sshUser: "ops", sshHost: "db", sshPort: 2222)
+        XCTAssertEqual(ProcessKiller.preview(pid: 42, node: node), "ssh -p 2222 ops@db 'kill -9 42'")
+    }
+
     func testKillFailsWithoutCloudOrSSHTarget() async {
         let cloud = await ProcessKiller.kill(pid: 42, node: Node(displayName: "c", kind: .cloud))
         XCTAssertEqual(failure(cloud), "The app cannot stop processes on a host that reports to Cloud.")

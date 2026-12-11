@@ -38,19 +38,24 @@ final class DiskUsageModel {
     var notice: String?
     /// Names of the folder that a refresh scans now.
     private(set) var refreshing: [String]?
+    /// Runs the cleanup script. It lives as long as the model.
+    let cleanup: CleanupRunner
 
     @ObservationIgnored private let store: DiskScanStore
     @ObservationIgnored private let scanner: any DiskScanner
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The folders that wait for a refresh after a cleanup run.
+    @ObservationIgnored private var refreshQueue: [[String]] = []
 
     init(node: Node, store: DiskScanStore, scanner: any DiskScanner, scope: String,
-         now: @escaping () -> Date = Date.init) {
+         cleanup: CleanupRunner? = nil, now: @escaping () -> Date = Date.init) {
         self.node = node
         self.store = store
         self.scanner = scanner
         self.scope = scope
+        self.cleanup = cleanup ?? CleanupRunner()
         self.now = now
         load()
     }
@@ -62,8 +67,8 @@ final class DiskUsageModel {
         return false
     }
 
-    /// A scan or a refresh runs.
-    var isBusy: Bool { isRunning || refreshing != nil }
+    /// A scan, a refresh or a cleanup run is active. A scan during a delete gives a wrong map.
+    var isBusy: Bool { isRunning || refreshing != nil || cleanup.isRunning }
 
     var progress: DiskScanProgress? {
         if case .running(let p) = phase { return p }
@@ -94,6 +99,7 @@ final class DiskUsageModel {
     func start() {
         guard !isBusy else { return }
         let request = DiskScanRequest(root: scope == "~" ? nil : scope)
+        refreshQueue = []
         job = nil
         scansOff = nil
         run(scanner.scan(node: node, request: request), progress: nil, startedAt: now())
@@ -245,17 +251,36 @@ final class DiskUsageModel {
         refreshTask?.cancel()
         refreshTask = nil
         refreshing = nil
+        refreshQueue = []
+    }
+
+    /// Refreshes the folders one after the other. A failed refresh does not stop the next one.
+    func refresh(folders: [[String]]) {
+        refreshQueue = folders
+        refreshNext()
+    }
+
+    private func refreshNext() {
+        while refreshing == nil, !isBusy, !refreshQueue.isEmpty {
+            refresh(refreshQueue.removeFirst())
+        }
     }
 
     private func endRefresh(failed msg: String?) {
         refreshing = nil
         refreshTask = nil
-        if let msg { notice = "The refresh failed: \(msg). The map shows the previous result." }
+        if let msg {
+            notice = "The refresh failed: \(msg). The map shows the previous result."
+        } else {
+            refreshQueue = []
+        }
+        refreshNext()
     }
 
     private func endRefresh(_ sub: DiskScanResult, names: [String], scope: String) {
         refreshing = nil
         refreshTask = nil
+        defer { refreshNext() }
         guard scope == self.scope, let old = result else { return }
         guard let merged = old.merging(sub, at: names, now: now()) else {
             notice = "The folder is no longer in the scan."
@@ -353,9 +378,51 @@ final class DiskUsageModel {
         for p in picks where p.kind == .mine && p.on { setMine(p.key, on: false) }
     }
 
-    func script(now: Date = Date()) -> CleanupScript? {
+    func script(mode: CleanupScript.Mode = .copy, now: Date = Date()) -> CleanupScript? {
         result.map {
-            CleanupScript(result: $0, selected: Set(selectedRecs.map(\.id)), mine: selectedMine.map(\.path), now: now)
+            CleanupScript(result: $0, selected: Set(selectedRecs.map(\.id)), mine: selectedMine.map(\.path),
+                          mode: mode, now: now)
+        }
+    }
+
+    // MARK: Cleanup run
+
+    /// The plan that the confirm sheet shows and the runner runs.
+    func runPlan(via: ScanVia, hostLabel: String) throws -> CleanupRunPlan {
+        guard !isBusy else { throw CleanupRunError.busy }
+        guard let script = script(mode: .run(local: via == .local), now: now()) else {
+            throw CleanupRunError.nothingToRun
+        }
+        return try CleanupRunPlan(script: script, node: node, via: via, hostLabel: hostLabel)
+    }
+
+    /// Runs the plan. When an item started on the host, the folders of
+    /// the cleaned items refresh, or the scope scans again.
+    func runCleanup(_ plan: CleanupRunPlan) {
+        guard !isBusy else { return }
+        cleanup.start(plan) { [weak self] outcome in
+            self?.cleanupEnded(plan, outcome)
+        }
+    }
+
+    /// The folders that refresh after the plan ran. nil means a full scan.
+    func cleanupFolders(for plan: CleanupRunPlan) -> [[String]]? {
+        (result ?? plan.script.result).cleanupFolders(recs: plan.script.runnable, mine: plan.script.mine.map(\.path))
+    }
+
+    private func cleanupEnded(_ plan: CleanupRunPlan, _ outcome: CleanupRunOutcome) {
+        let items = "\(outcome.done) of \(outcome.total) \(outcome.total == 1 ? "item" : "items")"
+        guard outcome.ranOnHost else {
+            notice = outcome.wrongHost ? "Wrong host. Nothing ran." : "The cleanup did not run on \(plan.hostLabel)."
+            return
+        }
+        notice = outcome.succeeded
+            ? "\(items) deleted. The map refreshes."
+            : "The cleanup ended with errors (\(items)). The map refreshes."
+        if let folders = cleanupFolders(for: plan) {
+            refresh(folders: folders)
+        } else {
+            start()
         }
     }
 

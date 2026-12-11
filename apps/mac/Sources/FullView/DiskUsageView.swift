@@ -30,7 +30,7 @@ struct DiskUsageView<Leading: View>: View {
             stats
             HStack(alignment: .top, spacing: 16) {
                 leftCard
-                CleanupPanel(model: model, hostLabel: vm.hostname, isLocal: via == .local)
+                CleanupPanel(model: model, hostLabel: vm.hostname, via: via)
             }
             .frame(maxHeight: .infinity)
         }
@@ -660,7 +660,23 @@ struct UsagePrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Red button: Cancel scan.
+/// Bordered button: Copy script next to Run, Copy output.
+struct UsageSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .foregroundStyle(Color.primary)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(UsagePalette.buttonBorder))
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+/// Red button: Cancel scan, Delete, Cancel run.
 struct UsageDangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
