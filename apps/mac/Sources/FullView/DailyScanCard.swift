@@ -78,10 +78,6 @@ enum DailyScanText {
     }
 }
 
-private enum DailyPalette {
-    static let blue = UsagePalette.dyn(light: UsagePalette.hex(0x0066D6), dark: UsagePalette.hex(0x0A84FF))
-}
-
 /// The low-disk suggestion of the design: turn on the daily scan.
 struct DailyScanCard: View {
     @Bindable var model: DailyScanModel
@@ -103,7 +99,7 @@ struct DailyScanCard: View {
     private func card(_ c: DailyScanCardContent) -> some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                (Text(c.title).fontWeight(.bold).foregroundColor(DailyPalette.blue) + Text(" " + c.body))
+                (Text(c.title).fontWeight(.bold).foregroundColor(UsagePalette.accent) + Text(" " + c.body))
                     .fixedSize(horizontal: false, vertical: true)
                 if let note = c.note {
                     Text(note).foregroundStyle(.secondary)
@@ -113,7 +109,7 @@ struct DailyScanCard: View {
             HStack(spacing: 8) {
                 if c.turnOn {
                     Button("Turn on daily scan") { Task { await model.turnOn(allowScans: onAllowScans) } }
-                        .buttonStyle(DailyAccentButtonStyle())
+                        .buttonStyle(UsageAccentButtonStyle())
                 }
                 if c.dismiss {
                     Button("Not now") { Task { await model.notNow() } }
@@ -137,8 +133,8 @@ struct DailyScanCard: View {
         }
         .font(.system(size: 13))
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(DailyPalette.blue.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(DailyPalette.blue.opacity(0.45)))
+        .background(UsagePalette.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(UsagePalette.accent.opacity(0.45)))
     }
 }
 
@@ -198,20 +194,5 @@ struct DailyScanSwitch: View {
             out.append("Last daily scan: \(UsageText.ago(at, now: now))")
         }
         return out
-    }
-}
-
-/// Blue button of the design: "Turn on daily scan".
-private struct DailyAccentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 14)
-            .frame(height: 30)
-            .foregroundStyle(.white)
-            .background(DailyPalette.blue, in: RoundedRectangle(cornerRadius: 7))
-            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
     }
 }

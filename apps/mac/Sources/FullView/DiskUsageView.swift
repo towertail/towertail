@@ -21,6 +21,8 @@ struct DiskUsageView<Leading: View>: View {
     var onAllowScans: (() async throws -> Void)?
     /// Remote mode: the daily scan of the node. Nil for local and SSH hosts.
     var daily: DailyScanModel?
+    /// Remote mode: the cleanup plans of the node. Nil for local and SSH hosts.
+    var plans: CleanupPlansModel?
     /// The sub-tab picker, at the start of the toolbar row.
     @ViewBuilder var leading: () -> Leading
 
@@ -35,7 +37,7 @@ struct DiskUsageView<Leading: View>: View {
             stats
             HStack(alignment: .top, spacing: 16) {
                 leftCard
-                CleanupPanel(model: model, hostLabel: vm.hostname, via: via)
+                CleanupPanel(model: model, hostLabel: vm.hostname, via: via, plans: via == .server ? plans : nil)
             }
             .frame(maxHeight: .infinity)
         }
@@ -682,6 +684,8 @@ enum UsagePalette {
     static let dangerFG = dyn(light: hex(0xB3261E), dark: hex(0xFF9B94))
     static let primaryBG = dyn(light: hex(0x1C1C1E), dark: hex(0xF2F2F4))
     static let primaryFG = dyn(light: hex(0xFFFFFF), dark: hex(0x111113))
+    /// The blue of the designs: "Turn on daily scan", "Ask for approval".
+    static let accent = dyn(light: hex(0x0066D6), dark: hex(0x0A84FF))
 }
 
 /// White (dark mode) button: Rescan, Copy script.
@@ -695,6 +699,21 @@ struct UsagePrimaryButtonStyle: ButtonStyle {
             .frame(height: 30)
             .foregroundStyle(UsagePalette.primaryFG)
             .background(UsagePalette.primaryBG, in: RoundedRectangle(cornerRadius: 7))
+            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+    }
+}
+
+/// Blue button: "Turn on daily scan", "Ask for approval".
+struct UsageAccentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .foregroundStyle(.white)
+            .background(UsagePalette.accent, in: RoundedRectangle(cornerRadius: 7))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
     }
 }

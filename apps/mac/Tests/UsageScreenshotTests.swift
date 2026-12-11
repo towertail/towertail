@@ -27,10 +27,10 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     func render(_ model: DiskUsageModel, vm: ServerViewModel, via: ScanVia, scopes: [String], name: String,
-                allowScan: Bool = true, daily: DailyScanModel? = nil) throws {
+                allowScan: Bool = true, daily: DailyScanModel? = nil, plans: CleanupPlansModel? = nil) throws {
         let view = VStack(spacing: 14) {
             DiskUsageView(model: model, vm: vm, via: via, scopeChoices: scopes, allowScan: allowScan,
-                          onAllowScans: via == .server ? {} : nil, daily: daily) {
+                          onAllowScans: via == .server ? {} : nil, daily: daily, plans: plans) {
                 Picker("Disk view", selection: .constant(DiskSubTab.usage)) {
                     ForEach(DiskSubTab.allCases) { Text($0.displayName).tag($0) }
                 }
@@ -303,7 +303,12 @@ final class UsageScreenshotTests: XCTestCase {
     // MARK: Cleanup run sheet
 
     private func renderSheet(_ model: DiskUsageModel, plan: CleanupRunPlan, name: String) throws {
-        let view = CleanupRunSheet(model: model, plan: plan, onClose: {})
+        try renderFitting(CleanupRunSheet(model: model, plan: plan, onClose: {}), name: name)
+    }
+
+    /// Renders a sheet at its own size.
+    private func renderFitting(_ content: some View, name: String) throws {
+        let view = content
             .background(UsagePalette.card)
             .environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: view)
@@ -380,5 +385,63 @@ final class UsageScreenshotTests: XCTestCase {
         let (m, _) = try runModel(FakeCleanupProcess())
         let vm = ServerViewModel(id: m.node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .ssh(user: "ops"), scopes: ["~", "/"], name: "usage-cleanup-run-button")
+    }
+
+    // MARK: Cleanup plans
+
+    private func plansModel(_ api: FakeCleanupPlanAPI) async -> CleanupPlansModel {
+        let m = CleanupPlansModel(nodeID: FakeCleanupPlanAPI.nodeID, api: api)
+        await m.load()
+        return m
+    }
+
+    /// A remote host: the plan list sits above the copy script.
+    func testCleanupPlansInUsage() async throws {
+        let node = Node(displayName: "mbp", kind: .ssh, sshUser: "fritz", sshHost: "mbp", allowDiskScan: true)
+        store.save(nodeID: node.id, scope: "~", result: try ScanFixtures.result("darwin"), finishedAt: Date().addingTimeInterval(-3_600))
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "~")
+        var ai = FakeCleanupPlanAPI.samplePlan(state: .pending)
+        ai.source = "ai"
+        ai.items = Array(ai.items.prefix(3))
+        ai.totalBytes = ai.items.reduce(0) { $0 + $1.bytes }
+        let plans = await plansModel(FakeCleanupPlanAPI(plans: [
+            ai, FakeCleanupPlanAPI.samplePlan(state: .dismissed), FakeCleanupPlanAPI.samplePlan(state: .expired),
+            FakeCleanupPlanAPI.samplePlan(state: .expired),
+        ]))
+        let vm = ServerViewModel(id: node.id, hostname: "mbp", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-cleanup-plans", plans: plans)
+    }
+
+    func testCleanupPlanListStates() async throws {
+        let free = FakeCleanupPlanAPI()
+        free.listError = CleanupPlanError.planLimit
+        let none = await plansModel(FakeCleanupPlanAPI())
+        let limit = await plansModel(free)
+        let view = VStack(alignment: .leading, spacing: 18) {
+            CleanupPlansList(model: none, hostLabel: "mbp")
+            CleanupPlansList(model: limit, hostLabel: "mbp")
+        }
+        .frame(width: 388)
+        .padding(16)
+        try renderFitting(view, name: "cleanup-plans-list-states")
+    }
+
+    /// The design artifact "Approved disk cleanup": a draft, then the stored plan.
+    func testCleanupPlanSheet() async throws {
+        let api = FakeCleanupPlanAPI(draft: FakeCleanupPlanAPI.samplePlan())
+        let draft = await plansModel(api)
+        await draft.newDraft()
+        draft.toggle("docker-images/1")
+        try renderFitting(CleanupPlanSheet(model: draft, hostLabel: "mbp"), name: "cleanup-plan-sheet-draft")
+
+        await draft.requestApproval()
+        XCTAssertEqual(draft.review?.plan.state, .pending)
+        try renderFitting(CleanupPlanSheet(model: draft, hostLabel: "mbp"), name: "cleanup-plan-sheet-pending")
+
+        var bad = FakeCleanupPlanAPI.samplePlan()
+        bad.digest = String(repeating: "0", count: 64)
+        let mismatch = await plansModel(FakeCleanupPlanAPI(draft: bad))
+        await mismatch.newDraft()
+        try renderFitting(CleanupPlanSheet(model: mismatch, hostLabel: "mbp"), name: "cleanup-plan-sheet-mismatch")
     }
 }

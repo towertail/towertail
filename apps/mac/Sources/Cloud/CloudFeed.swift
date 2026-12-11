@@ -140,7 +140,7 @@ final class CloudFeed {
             if alert.isSilenced() { notifier?.withdrawCloud(alertId: alert.id) }
         case .settingsUpdated:
             rules?.refreshSoon()
-        case .diskScan, .other:
+        case .diskScan, .cleanupPlan, .other:
             break
         }
     }

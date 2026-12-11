@@ -228,6 +228,16 @@ final class FullViewModel {
         return m
     }
 
+    @ObservationIgnored private var planModels: [UUID: CleanupPlansModel] = [:]
+
+    /// One cleanup plan model per remote node.
+    func cleanupPlansModel(for node: Node, api: any CleanupPlanAPI, feed: CleanupPlanFeed?) -> CleanupPlansModel {
+        if let m = planModels[node.id] { return m }
+        let m = CleanupPlansModel(nodeID: node.id, api: api, feed: feed)
+        planModels[node.id] = m
+        return m
+    }
+
     @ObservationIgnored private var changesModels: [UUID: DiskChangesModel] = [:]
 
     /// One "What changed" model per node. It starts on the scope of the Usage model.

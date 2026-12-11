@@ -82,6 +82,38 @@ final class DiskScanDecodingTests: XCTestCase {
         XCTAssertEqual(back, r)
     }
 
+    func testRecItemsDecodeAndRoundTrip() throws {
+        let r = try ScanFixtures.result("darwin")
+        guard let rec = r.recs.first(where: { $0.id == "xcode-derived-data" }), let items = rec.items else {
+            throw XCTSkip("the fixture has no rec items: sampler before v1.11.0")
+        }
+        XCTAssertEqual(rec.kind, "build_output")
+        XCTAssertEqual(rec.regen, "yes")
+        XCTAssertEqual(rec.actions, ["delete_tree"])
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].id, "xcode-derived-data/1")
+        XCTAssertEqual(items[0].action, "delete_tree")
+        XCTAssertTrue(items[0].path.hasPrefix("/"))
+        XCTAssertEqual(items[0].fp.kind, "dir")
+        XCTAssertGreaterThan(items[0].fp.ino, 0)
+        XCTAssertEqual(items[0].recID, "", "a scan item has no rec id")
+        XCTAssertTrue(r.recs.filter(\.elevated).allSatisfy { ($0.items ?? []).isEmpty })
+        let back = try JSONDecoder().decode(DiskScanResult.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(back, r)
+    }
+
+    func testOldRecHasNoItems() throws {
+        let line = #"{"t":"result","v":1,"root":"/","tree":{"n":"/","b":1,"cat":"other"},"recs":[{"id":"a","group":"safe","label":"A","path":"~/a","bytes":5,"elevated":false,"node_ids":[],"cmd":{"sh":["rm -rf a"]}}]}"#
+        guard case .result(let r) = try DiskScanEvent.decodeLine(Data(line.utf8)) else { return XCTFail() }
+        let rec = try XCTUnwrap(r.recs.first)
+        XCTAssertNil(rec.kind)
+        XCTAssertNil(rec.regen)
+        XCTAssertNil(rec.actions)
+        XCTAssertNil(rec.items)
+        let out = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rec)) as? [String: Any]
+        XCTAssertNil(out?["items"])
+    }
+
     func testOldResultHasNoMode() throws {
         let line = #"{"t":"result","v":1,"root":"/","tree":{"n":"/","b":1,"cat":"other"}}"#
         guard case .result(let r) = try DiskScanEvent.decodeLine(Data(line.utf8)) else { return XCTFail() }

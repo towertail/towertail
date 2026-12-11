@@ -234,14 +234,22 @@ struct DiskRec: Codable, Sendable, Equatable, Identifiable {
     var elevated: Bool
     var nodeIDs: [String]
     var cmd: DiskRecCmd
+    /// Rules v2 (sampler v1.11.0). Older results have nil.
+    var kind: String?
+    /// "yes", "download" or "no": a tool makes the data again.
+    var regen: String?
+    var actions: [String]?
+    /// The plan items of the rec. An elevated rec has none.
+    var items: [CleanupPlanItem]?
 
     enum CodingKeys: String, CodingKey {
-        case id, group, label, path, bytes, elevated, cmd
+        case id, group, label, path, bytes, elevated, cmd, kind, regen, actions, items
         case nodeIDs = "node_ids"
     }
 
     init(id: String, group: DiskRecGroup, label: String, path: String, bytes: Int64,
-         elevated: Bool = false, nodeIDs: [String] = [], cmd: DiskRecCmd) {
+         elevated: Bool = false, nodeIDs: [String] = [], cmd: DiskRecCmd,
+         kind: String? = nil, regen: String? = nil, actions: [String]? = nil, items: [CleanupPlanItem]? = nil) {
         self.id = id
         self.group = group
         self.label = label
@@ -250,6 +258,10 @@ struct DiskRec: Codable, Sendable, Equatable, Identifiable {
         self.elevated = elevated
         self.nodeIDs = nodeIDs
         self.cmd = cmd
+        self.kind = kind
+        self.regen = regen
+        self.actions = actions
+        self.items = items
     }
 
     init(from decoder: Decoder) throws {
@@ -262,6 +274,10 @@ struct DiskRec: Codable, Sendable, Equatable, Identifiable {
         elevated = try c.decodeIfPresent(Bool.self, forKey: .elevated) ?? false
         nodeIDs = try c.decodeIfPresent([String].self, forKey: .nodeIDs) ?? []
         cmd = try c.decodeIfPresent(DiskRecCmd.self, forKey: .cmd) ?? DiskRecCmd()
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        regen = try c.decodeIfPresent(String.self, forKey: .regen)
+        actions = try c.decodeIfPresent([String].self, forKey: .actions)
+        items = try c.decodeIfPresent([CleanupPlanItem].self, forKey: .items)
     }
 }
 

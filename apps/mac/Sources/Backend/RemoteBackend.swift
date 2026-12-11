@@ -15,6 +15,8 @@ final class RemoteBackend: Backend {
     let diskScans: DiskScanStore
     /// Changes of server scan jobs, for `RemoteDiskScanner`.
     let scanJobs = DiskScanJobFeed()
+    /// `cleanup_plan_updated` frames, for the plan lists.
+    let cleanupPlanFeed = CleanupPlanFeed()
     let cloudHistory: (any CloudHistoryLoader)?
 
     /// Reports what the user looks at.
@@ -116,6 +118,8 @@ final class RemoteBackend: Backend {
             applyRemoteSettings(rs)
         case .diskScan(let job):
             scanJobs.publish(job)
+        case .cleanupPlan(let plan):
+            cleanupPlanFeed.publish(plan)
         case .hello:
             leaseMode = true
             for vm in servers.serverVMs { vm.liveSource = .cloud }
@@ -214,6 +218,8 @@ final class RemoteBackend: Backend {
     }
 
     var dailyScans: any DailyScanAPI { client }
+
+    var cleanupPlans: any CleanupPlanAPI { client }
 
     func updateServerSettings(_ settings: ServerSettings) async throws {
         let rs = RemoteServerSettings(

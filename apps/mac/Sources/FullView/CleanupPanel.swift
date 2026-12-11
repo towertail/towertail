@@ -10,6 +10,8 @@ struct CleanupPanel: View {
     /// The hostname. The local node shows "this Mac" in the run texts.
     let hostLabel: String
     let via: ScanVia
+    /// Remote mode: the cleanup plans of the host. Nil for local and SSH hosts.
+    var plans: CleanupPlansModel?
 
     @State private var copied = false
     @State private var showHidden = false
@@ -211,6 +213,10 @@ struct CleanupPanel: View {
         let script = model.script() ?? CleanupScript(result: result, selected: [])
         let text = script.text
         return VStack(alignment: .leading, spacing: 10) {
+            if !canRun, let plans {
+                CleanupPlansList(model: plans, hostLabel: hostLabel)
+                Divider()
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text(DiskSize.text(script.totalBytes)).font(.system(size: 13, weight: .bold, design: .monospaced))
                     + Text(" selected · \(script.count) \(script.count == 1 ? "item" : "items")")

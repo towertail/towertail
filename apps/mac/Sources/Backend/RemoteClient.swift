@@ -339,6 +339,71 @@ final class RemoteClient {
         }
     }
 
+    // MARK: - Cleanup plans (docs/wire.md §3.5)
+
+    func cleanupPlans(nodeID: UUID) async throws -> [CleanupPlan] {
+        struct List: Decodable { let plans: [CleanupPlan]? }
+        let data = try await cleanupCall("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans", body: nil)
+        return try decode(List.self, data, using: SampleCodec.decoder()).plans ?? []
+    }
+
+    func cleanupPlan(id: UUID) async throws -> CleanupPlan {
+        let data = try await cleanupCall("GET", "/v1/cleanup-plans/\(id.uuidString)", body: nil)
+        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
+    }
+
+    func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan {
+        let body = CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, review: review ? true : nil)
+        let data = try await cleanupCall("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans/draft",
+                                         body: try encoder.encode(body))
+        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
+    }
+
+    /// Stores a pending plan. It approves nothing.
+    func requestCleanupPlan(nodeID: UUID, jobID: UUID, itemIDs: [String], digest: String) async throws -> CleanupPlanReply {
+        let body = CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, digest: digest, client: "mac")
+        let data = try await cleanupCall("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans",
+                                         body: try encoder.encode(body))
+        return try decode(CleanupPlanReply.self, data, using: SampleCodec.decoder())
+    }
+
+    func dismissCleanupPlan(id: UUID) async throws -> CleanupPlan {
+        let data = try await cleanupCall("POST", "/v1/cleanup-plans/\(id.uuidString)/dismiss", body: nil)
+        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
+    }
+
+    /// The body of the draft and the request routes. Nil keys are left out.
+    private struct CleanupDraftBody: Encodable {
+        var jobID: UUID?
+        var itemIDs: [String]?
+        var review: Bool?
+        var digest: String?
+        var client: String?
+
+        enum CodingKeys: String, CodingKey {
+            case review, digest, client
+            case jobID = "job_id"
+            case itemIDs = "item_ids"
+        }
+    }
+
+    private func cleanupCall(_ method: String, _ path: String, body: Data?) async throws -> Data {
+        let (data, http) = try await response(method, path, body: body)
+        let msg = Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)"
+        switch (http.statusCode, Self.errorCode(data)) {
+        case (200..<300, _): return data
+        case (402, _): throw CleanupPlanError.planLimit
+        case (403, _): throw CleanupPlanError.forbidden("Your role does not allow this.")
+        case (409, "no_scan"): throw CleanupPlanError.noScan
+        case (409, "digest_mismatch"): throw CleanupPlanError.changed
+        case (409, "too_many_plans"): throw CleanupPlanError.tooMany
+        case (409, "conflict"): throw CleanupPlanError.notPending
+        case (400, "no_items"): throw CleanupPlanError.noItems
+        case (503, _): throw CleanupPlanError.unavailable
+        default: throw CleanupPlanError.server(msg)
+        }
+    }
+
     // MARK: - AI sessions
 
     /// Asks the sampler of the node for the detail of one session. The server gives a job (202).
@@ -808,6 +873,8 @@ extension Node {
 }
 
 extension RemoteClient: DailyScanAPI {}
+
+extension RemoteClient: CleanupPlanAPI {}
 
 extension RemoteClient: Enroller {
     func enroll(nodeID: UUID, displayName: String, machineID: String?) async throws -> Enrollment {
