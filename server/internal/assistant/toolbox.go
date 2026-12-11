@@ -23,6 +23,7 @@ var writeKinds = map[string]struct {
 	"ack_alert":         {"alerts", store.RoleMember},
 	"snooze_alert":      {"alerts", store.RoleMember},
 	"snooze_host":       {"alerts", store.RoleMember},
+	"start_disk_scan":   {"alerts", store.RoleMember},
 	"mute_metric":       {"alerts", store.RoleMember},
 	"set_thresholds":    {"rules", store.RoleAdmin},
 	"ignore_process":    {"rules", store.RoleAdmin},

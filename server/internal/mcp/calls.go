@@ -44,7 +44,7 @@ var toolGroups = map[string]string{
 	"alert_stats": "analysis", "explain_change": "analysis", "suggest_thresholds": "analysis",
 	"reference": "reference", "whoami": "reference",
 	"search": "search", "fetch": "search",
-	"ack_alert": "changes", "snooze_alert": "changes", "snooze_host": "changes", "mute_metric": "changes",
+	"ack_alert": "changes", "snooze_alert": "changes", "snooze_host": "changes", "start_disk_scan": "changes", "mute_metric": "changes",
 	"set_thresholds": "changes", "ignore_process": "changes", "undo_rules_change": "changes",
 }
 

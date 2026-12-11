@@ -582,6 +582,10 @@ func newAssistantService(d Deps, s *Server, m *mcp.Server) *assistant.Service {
 		return nil
 	}
 	model = assistant.WithDSML(model, d.Log)
-	w := newAssistantWriter(s.actions, m, s.query, s.query)
+	var scans writerScans // stays nil, not a nil *scan.Manager
+	if s.scans != nil {
+		scans = s.scans
+	}
+	w := newAssistantWriter(s.actions, m, s.query, s.query, scans)
 	return assistant.NewService(d.Config.Assistant, model, m, w, d.AssistantStore, d.AssistantPlans, settingsSource{d.Store}, d.Log)
 }

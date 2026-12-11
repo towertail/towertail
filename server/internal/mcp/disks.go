@@ -18,6 +18,7 @@ import (
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
+	"github.com/towertail/towertail/server/wire"
 )
 
 // DisksIn is the input of disks.
@@ -277,4 +278,54 @@ func scanTop(r schema.ScanResult) []ScanPath {
 	walk(r.Tree, r.Tree.N)
 	slices.SortStableFunc(all, func(a, b ScanPath) int { return cmp.Compare(b.Bytes, a.Bytes) })
 	return all[:min(len(all), maxScanTop)]
+}
+
+// StartDiskScanIn is the input of start_disk_scan.
+type StartDiskScanIn struct {
+	Host string `json:"host" jsonschema:"host ID or name"`
+	Root string `json:"root,omitempty" jsonschema:"folder to scan: an absolute path or ~. Default: the default of the sampler."`
+}
+
+// StartDiskScanOut is the output of start_disk_scan. Active is true when
+// the host had a scan already. Job is that scan then.
+type StartDiskScanOut struct {
+	Host   string     `json:"host"`
+	HostID string     `json:"host_id"`
+	Job    ScanJobOut `json:"job"`
+	Active bool       `json:"active,omitempty"`
+	Change Change     `json:"change"`
+}
+
+func (s *Server) startDiskScan(ctx context.Context, _ *sdk.CallToolRequest, in StartDiskScanIn) (*sdk.CallToolResult, StartDiskScanOut, error) {
+	w, err := s.begin(ctx, "start_disk_scan", needAlerts)
+	if err != nil {
+		return nil, StartDiskScanOut{}, err
+	}
+	out, err := w.startDiskScan(ctx, in)
+	return nil, out, w.done(out.Change, err)
+}
+
+func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (StartDiskScanOut, error) {
+	if w.s.scans == nil {
+		return StartDiskScanOut{}, badf("disk scans are off")
+	}
+	node, err := w.s.requireHost(ctx, w.actor.OrgID, in.Host)
+	if err != nil {
+		return StartDiskScanOut{}, err
+	}
+	if !node.AllowDiskScan {
+		return StartDiskScanOut{}, badf("disk scans are off for host %s. A user can turn them on in the host settings.", node.DisplayName)
+	}
+	job, err := w.s.scans.Request(ctx, w.actor.OrgID, node.ID, wire.DiskScanRequest{Root: strings.TrimSpace(in.Root)})
+	active := errors.Is(err, scan.ErrActive)
+	switch {
+	case active:
+	case errors.Is(err, scan.ErrBadInput):
+		return StartDiskScanOut{}, &inputError{msg: err.Error()}
+	case err != nil:
+		return StartDiskScanOut{}, err
+	}
+	out := StartDiskScanOut{Host: node.DisplayName, HostID: node.ID.String(), Job: newScanJob(job), Active: active, Change: newChange(hostChangeTarget(node))}
+	out.Change.Fields = append(out.Change.Fields, ChangeField{Target: node.ID.String(), Path: "disk_scan", After: job.ID.String()})
+	return out, nil
 }

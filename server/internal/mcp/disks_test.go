@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,11 +16,28 @@ import (
 
 	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
+	"github.com/towertail/towertail/server/wire"
 )
 
 type fakeScans struct {
 	jobs    []scan.Job
 	results map[uuid.UUID][]byte
+	reqs    []wire.DiskScanRequest
+	active  *scan.Job // Request gives this job and ErrActive
+	err     error
+}
+
+func (f *fakeScans) Request(_ context.Context, org, node uuid.UUID, req wire.DiskScanRequest) (scan.Job, error) {
+	f.reqs = append(f.reqs, req)
+	if f.active != nil {
+		return *f.active, scan.ErrActive
+	}
+	if f.err != nil {
+		return scan.Job{}, f.err
+	}
+	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root, CreatedTS: now}
+	f.jobs = append(f.jobs, j)
+	return j, nil
 }
 
 func (f *fakeScans) List(_ context.Context, org, node uuid.UUID) ([]scan.Job, error) {
@@ -151,4 +169,105 @@ func TestDiskScansTool(t *testing.T) {
 			t.Fatalf("text = %q", text(res))
 		}
 	})
+}
+
+// scanEnv gives a write env with disk scans on for web-1 and off for db-1.
+func scanEnv(t *testing.T, ai store.AIChanges) (*writeEnv, *fakeScans) {
+	t.Helper()
+	e := newWriteEnv(t, ai)
+	web := e.web
+	web.Kind, web.Enabled, web.AllowDiskScan = "ssh", true, true
+	if err := e.st.PutNode(t.Context(), orgA, web); err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeScans{}
+	e.srv.scans = fs
+	return e, fs
+}
+
+func TestStartDiskScanTool(t *testing.T) {
+	e, fs := scanEnv(t, store.AIChangesAlerts)
+	out := decode[StartDiskScanOut](t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1", "root": " ~ "}))
+	if out.Host != "web-1" || out.HostID != e.web.ID.String() || out.Active || out.Job.State != "queued" || out.Job.Root != "~" {
+		t.Fatalf("out = %+v", out)
+	}
+	if len(fs.reqs) != 1 || fs.reqs[0] != (wire.DiskScanRequest{Root: "~"}) {
+		t.Fatalf("requests = %+v", fs.reqs)
+	}
+	f := fieldOf(out.Change, "disk_scan")
+	if len(out.Change.Targets) != 1 || out.Change.Targets[0].Kind != "host" || f == nil || f.Target != e.web.ID.String() || f.After != out.Job.ID || out.Change.BackupID != "" {
+		t.Fatalf("change = %+v", out.Change)
+	}
+
+	t.Run("default root", func(t *testing.T) {
+		out := decode[StartDiskScanOut](t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": e.web.ID.String()}))
+		if out.Job.Root != "" || fs.reqs[len(fs.reqs)-1] != (wire.DiskScanRequest{}) {
+			t.Fatalf("out = %+v, requests = %+v", out, fs.reqs)
+		}
+	})
+	t.Run("scan active", func(t *testing.T) {
+		run := scan.Job{ID: uuid.New(), OrgID: orgA, NodeID: e.web.ID, State: scan.StateRunning, Root: "/", CreatedTS: now}
+		fs.active = &run
+		defer func() { fs.active = nil }()
+		res := call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"})
+		if res.IsError {
+			t.Fatalf("tool error: %s", text(res))
+		}
+		out := decode[StartDiskScanOut](t, res)
+		if !out.Active || out.Job.ID != run.ID.String() || out.Job.State != "running" {
+			t.Fatalf("out = %+v", out)
+		}
+	})
+	t.Run("bad input", func(t *testing.T) {
+		fs.err = fmt.Errorf("%w: root too long", scan.ErrBadInput)
+		defer func() { fs.err = nil }()
+		if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"})); !strings.Contains(msg, "root too long") {
+			t.Fatalf("text = %q", msg)
+		}
+	})
+	t.Run("scans off for host", func(t *testing.T) {
+		n := len(fs.reqs)
+		msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "db-1"}))
+		if !strings.Contains(msg, "disk scans are off for host db-1") || !strings.Contains(msg, "host settings") || len(fs.reqs) != n {
+			t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
+		}
+	})
+	t.Run("host", func(t *testing.T) {
+		if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": ""})); !strings.Contains(msg, "host is required") {
+			t.Fatalf("text = %q", msg)
+		}
+		if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "nope"})); !strings.Contains(msg, "not found") {
+			t.Fatalf("unknown host: %q", msg)
+		}
+	})
+	t.Run("rights", func(t *testing.T) {
+		key := e.session(t, store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindAPI}, store.RoleAdmin)
+		if msg := failure(t, call(t, key, "start_disk_scan", map[string]any{"host": "web-1"})); !strings.Contains(msg, "API key") {
+			t.Fatalf("api key: %q", msg)
+		}
+		_, _, err := e.srv.startDiskScan(ctxOf(store.Token{OrgID: orgA, Kind: store.TokenKindAPI}, store.RoleAdmin), nil, StartDiskScanIn{Host: "web-1"})
+		if !errors.Is(err, ErrNoScope) {
+			t.Fatalf("api key error = %v, want ErrNoScope", err)
+		}
+		viewer := e.session(t, e.token(alertsScope...), store.RoleViewer)
+		if msg := failure(t, call(t, viewer, "start_disk_scan", map[string]any{"host": "web-1"})); !strings.Contains(msg, "Your role is viewer") {
+			t.Fatalf("viewer: %q", msg)
+		}
+	})
+}
+
+func TestStartDiskScanChangesByAIOff(t *testing.T) {
+	e, fs := scanEnv(t, store.AIChangesOff)
+	msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"}))
+	if !strings.Contains(msg, "Changes by AI is off") || len(fs.reqs) != 0 {
+		t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
+	}
+}
+
+func TestStartDiskScanScansNil(t *testing.T) {
+	e, _ := scanEnv(t, store.AIChangesAlerts)
+	e.srv.scans = nil
+	if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"})); msg != "disk scans are off" {
+		t.Fatalf("text = %q", msg)
+	}
 }

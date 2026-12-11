@@ -74,8 +74,8 @@ func TestPrefixBigEnoughToCache(t *testing.T) {
 	svc := NewService(config.AssistantConfig{Model: "m"}, nil, srv, &fakeWriter{}, NewMemoryStore(), nil, nil, nil)
 	a := Actor{OrgID: uuid.New(), UserID: uuid.New(), Role: store.RoleAdmin}
 	tb := svc.newToolbox(a, store.AIChangesAlertsAndRules)
-	if len(tb.write) != 7 {
-		t.Fatalf("write tools %d, want 7", len(tb.write))
+	if len(tb.write) != 8 {
+		t.Fatalf("write tools %d, want 8", len(tb.write))
 	}
 	// 4096 tokens is the highest minimum cacheable prefix of the models.
 	if tokens := len(prefix(t, svc, a)) / 4; tokens < 4096 {

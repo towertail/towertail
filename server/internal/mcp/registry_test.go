@@ -36,8 +36,8 @@ func TestToolSpecs(t *testing.T) {
 	s := newServer(newFake())
 	specs := s.ToolSpecs()
 	tools := s.Tools(ToolSetLatest)
-	if len(specs) != len(tools) || len(specs) != 26 {
-		t.Fatalf("specs = %d, tools = %d, want 26", len(specs), len(tools))
+	if len(specs) != len(tools) || len(specs) != 27 {
+		t.Fatalf("specs = %d, tools = %d, want 27", len(specs), len(tools))
 	}
 	if !slices.IsSortedFunc(specs, func(a, b ToolSpec) int { return strings.Compare(a.Name, b.Name) }) {
 		t.Error("specs are not sorted by name")

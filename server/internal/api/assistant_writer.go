@@ -17,6 +17,7 @@ import (
 	"github.com/towertail/towertail/server/internal/assistant"
 	"github.com/towertail/towertail/server/internal/mcp"
 	"github.com/towertail/towertail/server/internal/query"
+	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -49,6 +50,11 @@ type writerTools interface {
 	SnoozeUntil(until, forText string, undo bool) (*time.Time, error)
 }
 
+// writerScans is the part of scan.Manager that the writer uses.
+type writerScans interface {
+	Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire.DiskScanRequest) (scan.Job, error)
+}
+
 var errNoSplit = &codedError{
 	Status: http.StatusBadRequest, Code: "bad_request",
 	Message: "These rows cannot be applied one by one. Select all rows.",
@@ -63,11 +69,12 @@ type assistantWriter struct {
 	tools   writerTools
 	suggest Suggester
 	hosts   HostResolver
+	scans   writerScans // nil when disk scans are off
 	now     func() time.Time
 }
 
-func newAssistantWriter(a writerActions, t writerTools, sg Suggester, h HostResolver) *assistantWriter {
-	return &assistantWriter{actions: a, tools: t, suggest: sg, hosts: h, now: time.Now}
+func newAssistantWriter(a writerActions, t writerTools, sg Suggester, h HostResolver, sc writerScans) *assistantWriter {
+	return &assistantWriter{actions: a, tools: t, suggest: sg, hosts: h, scans: sc, now: time.Now}
 }
 
 func assistantActor(a assistant.Actor) actions.Actor {
@@ -144,6 +151,20 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 		return alertChange(tool, input, assistant.ChangeRow{
 			Target: n.DisplayName, Field: "snooze", Old: old, New: snoozeText(in.Until, in.For, in.Undo),
 		}), nil
+	case "start_disk_scan":
+		in, err := decodeInput[mcp.StartDiskScanIn](input)
+		if err != nil {
+			return assistant.Change{}, err
+		}
+		n, err := w.scanHost(ctx, a.OrgID, in.Host)
+		if err != nil {
+			return assistant.Change{}, err
+		}
+		root := strings.TrimSpace(in.Root)
+		if root == "" {
+			root = "the default folder"
+		}
+		return alertChange(tool, input, assistant.ChangeRow{Target: n.DisplayName, Field: "disk scan", Old: "none", New: "scan of " + root}), nil
 	case "mute_metric":
 		in, err := decodeInput[mcp.MuteMetricIn](input)
 		if err != nil {
@@ -157,6 +178,23 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 		return w.planRules(ctx, a, tool, input)
 	}
 	return assistant.Change{}, fmt.Errorf("%s is not a write tool", tool)
+}
+
+// scanHost resolves the host of a disk scan. It refuses when disk scans are
+// off for the server or for the host.
+func (w *assistantWriter) scanHost(ctx context.Context, orgID uuid.UUID, ref string) (store.Node, error) {
+	if w.scans == nil {
+		return store.Node{}, &codedError{Status: http.StatusBadRequest, Code: "bad_request", Message: "disk scans are off"}
+	}
+	n, err := w.hosts.ResolveHost(ctx, orgID, ref)
+	if err != nil {
+		return store.Node{}, err
+	}
+	if !n.AllowDiskScan {
+		return store.Node{}, &codedError{Status: http.StatusBadRequest, Code: "bad_request",
+			Message: "disk scans are off for host " + n.DisplayName + ". A user can turn them on in the host settings."}
+	}
+	return n, nil
 }
 
 func alertChange(tool string, input json.RawMessage, row assistant.ChangeRow) assistant.Change {
@@ -343,6 +381,20 @@ func (w *assistantWriter) Apply(ctx context.Context, a assistant.Actor, c assist
 		res, err := w.ignore(ctx, actor, input)
 		ap.BackupID = res.Backup.ID
 		return ap, writerError(err)
+	case "start_disk_scan":
+		in, err := decodeInput[mcp.StartDiskScanIn](input)
+		if err != nil {
+			return ap, writerError(err)
+		}
+		n, err := w.scanHost(ctx, actor.OrgID, in.Host)
+		if err != nil {
+			return ap, writerError(err)
+		}
+		// A scan that runs already is the wanted result. A scan cannot be undone.
+		if _, err := w.scans.Request(ctx, actor.OrgID, n.ID, wire.DiskScanRequest{Root: strings.TrimSpace(in.Root)}); err != nil && !errors.Is(err, scan.ErrActive) {
+			return ap, writerError(scanError(err))
+		}
+		return ap, nil
 	case "mute_metric":
 		in, err := decodeInput[mcp.MuteMetricIn](input)
 		if err != nil {

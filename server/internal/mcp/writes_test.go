@@ -27,6 +27,9 @@ import (
 
 var writeToolNames = []string{"ack_alert", "snooze_alert", "snooze_host", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change"}
 
+// latestWriteToolNames adds the write tools that /mcp/v1 does not have.
+var latestWriteToolNames = append(slices.Clone(writeToolNames), "start_disk_scan")
+
 // fakeAlertReader holds alert rows for the actions service.
 type fakeAlertReader map[uuid.UUID]clickhouse.AlertRow
 
@@ -243,7 +246,11 @@ func TestWriteToolsAnnotations(t *testing.T) {
 		for _, tl := range s.Tools(set) {
 			tools[tl.Name] = tl
 		}
-		for _, name := range writeToolNames {
+		names := writeToolNames
+		if set == ToolSetLatest {
+			names = latestWriteToolNames
+		}
+		for _, name := range names {
 			tl := tools[name]
 			if tl == nil {
 				t.Fatalf("%s: no tool %s", set, name)
@@ -252,7 +259,7 @@ func TestWriteToolsAnnotations(t *testing.T) {
 			if tl.Title == "" || a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
 				t.Errorf("%s/%s: hints = %+v", set, name, a)
 			}
-			if a.IdempotentHint == (name == "undo_rules_change") {
+			if a.IdempotentHint == (name == "undo_rules_change" || name == "start_disk_scan") {
 				t.Errorf("%s/%s: idempotent hint = %v", set, name, a.IdempotentHint)
 			}
 		}
@@ -641,8 +648,8 @@ func TestWriteToolsNeedActions(t *testing.T) {
 	user := uuid.New()
 	tok := store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindOAuth, UserID: &user, Scopes: []store.Scope{store.ScopeAlertsWrite}}
 	s := New(f, Options{Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Settings: st})
-	if got := len(s.Tools(ToolSetLatest)); got != 26 {
-		t.Fatalf("%d tools, want 26", got)
+	if got := len(s.Tools(ToolSetLatest)); got != 27 {
+		t.Fatalf("%d tools, want 27", got)
 	}
 	_, _, err = s.ackAlert(ctxOf(tok, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
 	if err == nil || err.Error() != "Changes are not available on this server." {

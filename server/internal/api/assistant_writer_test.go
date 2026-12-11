@@ -16,6 +16,7 @@ import (
 	"github.com/towertail/towertail/server/internal/actions"
 	"github.com/towertail/towertail/server/internal/assistant"
 	"github.com/towertail/towertail/server/internal/query"
+	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -120,7 +121,7 @@ func countOf(n int) (c struct {
 
 func newTestWriter() (*assistantWriter, *fakeWriterActions, *fakeWriterTools, *fakeSuggester) {
 	fa, ft, fs := &fakeWriterActions{backup: uuid.New()}, &fakeWriterTools{}, &fakeSuggester{}
-	w := newAssistantWriter(fa, ft, fs, fakeHosts{store.Node{ID: uuid.New(), DisplayName: "web-1"}})
+	w := newAssistantWriter(fa, ft, fs, fakeHosts{store.Node{ID: uuid.New(), DisplayName: "web-1"}}, nil)
 	w.now = func() time.Time { return time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC) }
 	return w, fa, ft, fs
 }
@@ -268,5 +269,90 @@ func TestWriterUndo(t *testing.T) {
 	}
 	if slices.Contains(fa.restores, uuid.Nil) {
 		t.Fatal("a nil backup must not restore")
+	}
+}
+
+type fakeWriterScans struct {
+	reqs   []wire.DiskScanRequest
+	nodes  []uuid.UUID
+	active bool
+}
+
+func (f *fakeWriterScans) Request(_ context.Context, org, node uuid.UUID, req wire.DiskScanRequest) (scan.Job, error) {
+	f.reqs, f.nodes = append(f.reqs, req), append(f.nodes, node)
+	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root}
+	if f.active {
+		return j, scan.ErrActive
+	}
+	return j, nil
+}
+
+func newScanWriter(allow bool, fs writerScans) (*assistantWriter, store.Node) {
+	n := store.Node{ID: uuid.New(), DisplayName: "web-1", AllowDiskScan: allow}
+	return newAssistantWriter(&fakeWriterActions{}, &fakeWriterTools{}, &fakeSuggester{}, fakeHosts{n}, fs), n
+}
+
+func TestWriterStartDiskScan(t *testing.T) {
+	fs := &fakeWriterScans{}
+	w, n := newScanWriter(true, fs)
+	ctx := context.Background()
+	in := json.RawMessage(`{"host":"web-1","root":"~/work"}`)
+	ch, err := w.Plan(ctx, testActor, "start_disk_scan", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := assistant.ChangeRow{ID: "r1", Target: "web-1", Field: "disk scan", Old: "none", New: "scan of ~/work", Checked: true}
+	if ch.Kind != "alerts" || ch.MinRole != store.RoleMember || ch.Backup || len(ch.Rows) != 1 || ch.Rows[0] != want || len(fs.reqs) != 0 {
+		t.Fatalf("change = %+v, requests = %d", ch, len(fs.reqs))
+	}
+	def, err := w.Plan(ctx, testActor, "start_disk_scan", json.RawMessage(`{"host":"web-1"}`))
+	if err != nil || def.Rows[0].New != "scan of the default folder" {
+		t.Fatalf("default: %+v %v", def, err)
+	}
+
+	ap, err := w.Apply(ctx, testActor, ch, []string{"r1"})
+	if err != nil || len(ap.Inverse) != 0 {
+		t.Fatalf("apply: %+v %v", ap, err)
+	}
+	if len(fs.reqs) != 1 || fs.reqs[0] != (wire.DiskScanRequest{Root: "~/work"}) || fs.nodes[0] != n.ID {
+		t.Fatalf("requests = %+v", fs.reqs)
+	}
+
+	// A scan cannot be undone.
+	err = w.Undo(ctx, testActor, ch, ap)
+	var ce *codedError
+	if !errors.As(err, &ce) || ce.Status != http.StatusConflict || ce.Message != "This change cannot be undone." {
+		t.Fatalf("undo = %v", err)
+	}
+
+	// A scan that runs already is not an error.
+	fs.active = true
+	if ap, err = w.Apply(ctx, testActor, ch, []string{"r1"}); err != nil || len(ap.Inverse) != 0 {
+		t.Fatalf("active: %+v %v", ap, err)
+	}
+}
+
+func TestWriterStartDiskScanRefused(t *testing.T) {
+	in := json.RawMessage(`{"host":"web-1"}`)
+	ctx := context.Background()
+
+	fs := &fakeWriterScans{}
+	w, _ := newScanWriter(false, fs)
+	_, err := w.Plan(ctx, testActor, "start_disk_scan", in)
+	if err == nil || !strings.Contains(err.Error(), "disk scans are off for host web-1") {
+		t.Fatalf("plan with the host switch off: %v", err)
+	}
+	ch := assistant.Change{Tool: "start_disk_scan", Kind: "alerts", Input: in}
+	var ce *codedError
+	if _, err = w.Apply(ctx, testActor, ch, nil); !errors.As(err, &ce) || ce.Status != http.StatusBadRequest || len(fs.reqs) != 0 {
+		t.Fatalf("apply with the host switch off: %v", err)
+	}
+
+	w, _ = newScanWriter(true, nil)
+	if _, err = w.Plan(ctx, testActor, "start_disk_scan", in); err == nil || err.Error() != "disk scans are off" {
+		t.Fatalf("plan with no scan manager: %v", err)
+	}
+	if _, err = w.Apply(ctx, testActor, ch, nil); !errors.As(err, &ce) || ce.Message != "disk scans are off" {
+		t.Fatalf("apply with no scan manager: %v", err)
 	}
 }

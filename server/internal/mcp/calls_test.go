@@ -221,8 +221,8 @@ func TestNoCallLog(t *testing.T) {
 func TestGroupCoversAllTools(t *testing.T) {
 	s := newServer(newFake())
 	tools := s.Tools(ToolSetLatest)
-	if len(toolGroups) != 26 || len(tools) != 26 {
-		t.Fatalf("groups = %d, tools = %d, want 26", len(toolGroups), len(tools))
+	if len(toolGroups) != 27 || len(tools) != 27 {
+		t.Fatalf("groups = %d, tools = %d, want 27", len(toolGroups), len(tools))
 	}
 	var changes []string
 	for _, tl := range tools {
@@ -239,7 +239,7 @@ func TestGroupCoversAllTools(t *testing.T) {
 			t.Errorf("%s changes data, but is in the group %s", tl.Name, g)
 		}
 	}
-	if len(changes) != len(writeToolNames) || !slices.Equal(slices.Sorted(slices.Values(changes)), slices.Sorted(slices.Values(writeToolNames))) {
+	if len(changes) != len(latestWriteToolNames) || !slices.Equal(slices.Sorted(slices.Values(changes)), slices.Sorted(slices.Values(latestWriteToolNames))) {
 		t.Errorf("changes group = %v", changes)
 	}
 	if Group("nope") != "" {
