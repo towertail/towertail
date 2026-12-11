@@ -131,7 +131,7 @@ final class DailyScanModelTests: XCTestCase {
     func testCardSuggest() throws {
         let c = try XCTUnwrap(content(FakeDailyScanAPI.lowDisk()))
         XCTAssertEqual(c.title, "Daily scan is off on mbp.")
-        XCTAssertEqual(c.body, "The disk is 92% full and grew 20.4 GB since yesterday. A daily scan takes a few seconds with the change journal.")
+        XCTAssertEqual(c.body, "The disk is 92% full and grew 20.4 GB since yesterday. A daily scan reads again only the folders that changed.")
         XCTAssertTrue(c.turnOn)
         XCTAssertTrue(c.dismiss)
         XCTAssertNil(c.note)

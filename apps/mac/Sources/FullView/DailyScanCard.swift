@@ -49,7 +49,7 @@ struct DailyScanCardContent: Equatable {
                 : " At this rate, it is full in about \(days) \(days == 1 ? "day" : "days")."
         }
         s += incremental
-            ? " A daily scan takes a few seconds with the change journal."
+            ? " A daily scan reads again only the folders that changed."
             : " A daily scan keeps one result each day, so you can see what changed."
         return s
     }
