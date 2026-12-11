@@ -772,6 +772,54 @@ type DiskScanJob struct {
 	Ran         string               `json:"ran,omitempty"`
 	Fallback    string               `json:"fallback,omitempty"`
 	Incremental *DiskScanIncremental `json:"incremental,omitempty"`
+	// Origin is user or daily. Not there for old jobs (user).
+	Origin string `json:"origin,omitempty"`
+}
+
+// DailyScan is the body of GET /v1/nodes/{id}/daily-scan.
+type DailyScan struct {
+	// On is the setting that applies: the host, else the org, else the
+	// built-in rule (Incremental).
+	On bool `json:"on"`
+	// Effective is On with a plan that permits it and disk scans on.
+	Effective bool `json:"effective"`
+	// Setting is the host setting. Null follows the org.
+	Setting *bool `json:"setting"`
+	// OrgDefault is the org setting. Null follows the built-in rule.
+	OrgDefault   *bool `json:"org_default"`
+	HourUTC      int   `json:"hour_utc"`
+	PlanOK       bool  `json:"plan_ok"`
+	ScansAllowed bool  `json:"scans_allowed"`
+	// Incremental tells if the sampler of the host can do incremental scans.
+	Incremental bool `json:"incremental"`
+	// Last is the newest daily job.
+	Last *DiskScanJob `json:"last,omitempty"`
+	// Next is the time of the next daily scan, when Effective.
+	Next *time.Time     `json:"next,omitempty"`
+	Hint *DailyScanHint `json:"hint,omitempty"`
+}
+
+// DailyScanHint tells why to suggest the daily scan. Reasons are
+// disk_full, fills_soon and fast_growth.
+type DailyScanHint struct {
+	Reasons    []string `json:"reasons"`
+	Mount      string   `json:"mount"`
+	UsedRatio  float64  `json:"used_ratio"`
+	Growth24h  int64    `json:"growth_24h"`
+	DaysToFull *float64 `json:"days_to_full,omitempty"`
+}
+
+// DailyScanPut is the body of PUT /v1/nodes/{id}/daily-scan. A key that
+// is not there keeps its value. On null follows the org again.
+type DailyScanPut struct {
+	On      *bool `json:"on"`
+	HourUTC *int  `json:"hour_utc,omitempty"`
+}
+
+// DailyScanHintAction is the body of POST /v1/nodes/{id}/daily-scan/hint.
+type DailyScanHintAction struct {
+	// Action is later (hide for 30 days) or never.
+	Action string `json:"action"`
 }
 
 // DiskScanJobList is the body of GET /v1/nodes/{id}/disk-scans.

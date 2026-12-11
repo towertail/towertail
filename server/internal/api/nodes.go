@@ -39,6 +39,10 @@ func (s *Server) handleCreateNode(c echo.Context) error {
 	if n.ID == uuid.Nil {
 		n.ID = uuid.New()
 	}
+	n.DailyScan = nil
+	if old, err := s.store.GetNode(c.Request().Context(), t.OrgID, n.ID); err == nil {
+		n.DailyScan = old.DailyScan
+	}
 	if err := s.checkNodeLimit(c.Request().Context(), t.OrgID, n.ID); err != nil {
 		return err
 	}
@@ -121,8 +125,16 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 	// The decode of the body sets the overrides from customThresholds only
 	// when the body has no thresholdOverrides key.
 	legacy := n.ThresholdOverrides
+	// Only the daily scan routes change dailyScan.
+	n.DailyScan = nil
+	old, err := s.store.GetNode(c.Request().Context(), t.OrgID, id)
+	if err == nil {
+		n.DailyScan = old.DailyScan
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 	if opt.ThresholdOverrides == nil || opt.AlertOverrides == nil || opt.RulesOrigin == nil || opt.CustomAgents == nil || opt.AllowDiskScan == nil || opt.HideProcFolders == nil || opt.IgnoredProcs == nil || opt.MachineID == nil || opt.MutedSignals == nil {
-		if old, err := s.store.GetNode(c.Request().Context(), t.OrgID, id); err == nil {
+		if err == nil {
 			if opt.AllowDiskScan == nil {
 				n.AllowDiskScan = old.AllowDiskScan
 			}

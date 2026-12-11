@@ -38,6 +38,8 @@ type Node struct {
 	Favorite       bool            `json:"favorite"`
 	// AllowDiskScan lets a user start a disk scan on the node. It is off by default.
 	AllowDiskScan bool `json:"allowDiskScan"`
+	// DailyScan is the daily disk scan setting. Only the daily scan routes change it.
+	DailyScan *DailyScan `json:"dailyScan,omitempty"`
 	// HideProcFolders tells push samplers not to send process folders.
 	HideProcFolders bool `json:"hideProcFolders"`
 	// CustomLongProc replaces the org rule for this node.
@@ -174,6 +176,31 @@ type ServerSettings struct {
 	MCP MCPSettings `json:"mcp"`
 	// AssistantOff turns off the embedded assistant for the org.
 	AssistantOff bool `json:"assistantOff,omitempty"`
+	// DailyScan is the org default of the daily disk scan. Nil follows
+	// the built-in rule: on when the sampler can do incremental scans.
+	DailyScan *bool `json:"dailyScan,omitempty"`
+}
+
+// DefaultDailyHourUTC is the hour of the daily disk scan when the host sets none.
+const DefaultDailyHourUTC = 3
+
+// DailyScan is the daily disk scan setting of one host.
+type DailyScan struct {
+	// On nil follows the org default.
+	On *bool `json:"on,omitempty"`
+	// HourUTC nil is DefaultDailyHourUTC.
+	HourUTC *int `json:"hourUtc,omitempty"`
+	// HintUntil and HintNever hide the low-disk suggestion of the daily scan.
+	HintUntil *time.Time `json:"hintUntil,omitempty"`
+	HintNever bool       `json:"hintNever,omitempty"`
+}
+
+// Hour gives the hour of the daily scan in UTC. d can be nil.
+func (d *DailyScan) Hour() int {
+	if d == nil || d.HourUTC == nil {
+		return DefaultDailyHourUTC
+	}
+	return *d.HourUTC
 }
 
 // MutedSet gives the metrics that are muted on the node: the union of the

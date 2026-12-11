@@ -136,6 +136,9 @@ func (s *Server) handleIngest(c echo.Context) error {
 	if s.alerter != nil {
 		s.alerter.SetOrder(t.OrgID, *t.NodeID, order)
 	}
+	if s.dailyScans != nil && len(bundles) > 0 {
+		s.dailyScans.Seen(context.WithoutCancel(c.Request().Context()), t.OrgID, gate.node)
+	}
 	ingestRequests.WithLabelValues("202").Inc()
 	ingestLines.WithLabelValues("accepted").Add(float64(len(bundles)))
 	ingestLines.WithLabelValues("rejected").Add(float64(rejected))

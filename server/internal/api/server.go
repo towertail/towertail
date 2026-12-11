@@ -70,6 +70,7 @@ type Server struct {
 	overs         agentOvers
 	samples       samplePublisher
 	scans         *scan.Manager
+	dailyScans    dailyScans
 	agents        *agents.Registry
 	details       *agents.DetailManager
 	limits        Limits
@@ -106,6 +107,9 @@ type Deps struct {
 	Hub     *hub.Hub
 	Alerter *alerter.Engine
 	Scans   *scan.Manager
+	// DailyScans starts the daily disk scans. Nil turns off the daily
+	// scan routes (503).
+	DailyScans *scan.Scheduler
 	// Agents keeps the sampler version and the last agent list of each
 	// node. Nil makes a registry with no storage reader.
 	Agents *agents.Registry
@@ -248,6 +252,10 @@ func New(d Deps) *Server {
 	if s.agents == nil {
 		s.agents = agents.NewRegistry(nil, time.Now)
 	}
+	// A nil *scan.Scheduler in the interface would not be nil.
+	if d.DailyScans != nil {
+		s.dailyScans = d.DailyScans
+	}
 	// A nil pointer in an interface would not be nil.
 	if d.Alerter != nil {
 		s.overs = d.Alerter
@@ -382,6 +390,7 @@ func (s *Server) registerRoutes() {
 	read.GET("/sampler/versions", s.handleSamplerVersions)
 	read.GET("/nodes/:id/disk-scans", s.handleListDiskScans)
 	read.GET("/nodes/:id/disk-scans/diff", s.handleDiskScanDiff)
+	read.GET("/nodes/:id/daily-scan", s.handleGetDailyScan)
 	read.GET("/disk-scans/:job", s.handleGetDiskScan)
 	read.GET("/disk-scans/:job/result", s.handleGetDiskScanResult)
 	read.GET("/agents/details/:job", s.handleGetAgentDetail)
@@ -408,10 +417,12 @@ func (s *Server) registerRoutes() {
 	write.PUT("/mutes", s.handlePutMute, member)
 	write.POST("/nodes/:id/disk-scans", s.handleRequestDiskScan, member)
 	write.POST("/disk-scans/:job/cancel", s.handleCancelDiskScan, member)
+	write.POST("/nodes/:id/daily-scan/hint", s.handleDailyScanHint, member)
 	write.POST("/nodes/:id/agents/detail", s.handleRequestAgentDetail, member)
 
 	write.POST("/nodes", s.handleCreateNode, admin)
 	write.PUT("/nodes/:id", s.handleUpdateNode, admin)
+	write.PUT("/nodes/:id/daily-scan", s.handlePutDailyScan, admin)
 	write.DELETE("/nodes/:id", s.handleDeleteNode, admin)
 	write.POST("/alerts/:id/ignore", s.handleIgnoreAlert, admin)
 	write.DELETE("/alerts/:id/ignore", s.handleUnignoreAlert, admin)

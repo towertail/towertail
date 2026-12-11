@@ -121,6 +121,8 @@ type ScanJobOut struct {
 	// reason for a full walk in place of an incremental scan.
 	Mode     string `json:"mode,omitempty"`
 	Fallback string `json:"fallback,omitempty"`
+	// Origin is daily for a scan that the daily schedule started.
+	Origin string `json:"origin,omitempty"`
 }
 
 // ScanIncrementalOut gives the work of an incremental scan. BaseTS is the
@@ -211,7 +213,7 @@ func newScanJob(j scan.Job) ScanJobOut {
 	out := ScanJobOut{
 		ID: j.ID.String(), State: string(j.State), Root: j.Root, Created: ts(j.CreatedTS), Finished: tsPtr(j.FinishedTS),
 		Error: j.Error, ResultBytes: j.ResultBytes, RefreshOf: j.RefreshOf,
-		Mode: cmp.Or(j.Ran, j.Mode), Fallback: j.Fallback,
+		Mode: cmp.Or(j.Ran, j.Mode), Fallback: j.Fallback, Origin: string(j.Origin),
 	}
 	return out
 }

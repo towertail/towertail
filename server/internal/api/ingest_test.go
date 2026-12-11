@@ -18,6 +18,7 @@ import (
 	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/alerter"
 	"github.com/towertail/towertail/server/internal/hub"
+	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -84,6 +85,38 @@ func TestIngest_AcceptedBody(t *testing.T) {
 		if _, ok := m[k]; ok {
 			t.Errorf("key %q in %s", k, rec.Body)
 		}
+	}
+}
+
+// fakeDaily counts the calls of Seen.
+type fakeDaily struct {
+	mu    sync.Mutex
+	nodes []uuid.UUID
+}
+
+func (f *fakeDaily) Seen(_ context.Context, _ uuid.UUID, n store.Node) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nodes = append(f.nodes, n.ID)
+}
+
+func (f *fakeDaily) State(context.Context, uuid.UUID, store.Node, []scan.MountUse) (scan.DailyState, error) {
+	return scan.DailyState{}, nil
+}
+
+func TestIngestCallsScheduler(t *testing.T) {
+	e := newIngestEnv(t, config.Config{}, nil)
+	daily := &fakeDaily{}
+	e.srv.dailyScans = daily
+	n, tok := e.node(nil)
+	wantCode(t, e.post(tok, []byte(sampleLine+"\n"+sampleLine+"\n")), http.StatusAccepted)
+	if len(daily.nodes) != 1 || daily.nodes[0] != n.ID {
+		t.Fatalf("seen = %v", daily.nodes)
+	}
+	// A body with no good sample does not count.
+	wantCode(t, e.post(tok, []byte("{}\n")), http.StatusAccepted)
+	if len(daily.nodes) != 1 {
+		t.Fatalf("seen = %v", daily.nodes)
 	}
 }
 

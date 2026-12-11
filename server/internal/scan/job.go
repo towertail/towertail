@@ -24,6 +24,14 @@ const (
 	StateExpired   State = "expired"
 )
 
+// Origin tells what started a job.
+type Origin string
+
+const (
+	OriginUser  Origin = "user"
+	OriginDaily Origin = "daily"
+)
+
 // ErrTransition is the error for a move that the state table refuses.
 var ErrTransition = errors.New("scan: state change not allowed")
 
@@ -67,6 +75,8 @@ type Job struct {
 	Ran         string                    `json:"ran,omitempty"`
 	Fallback    string                    `json:"fallback,omitempty"`
 	Incremental *wire.DiskScanIncremental `json:"incremental,omitempty"`
+	// Origin is empty for the jobs from before the daily scan: user.
+	Origin Origin `json:"origin,omitempty"`
 }
 
 // Transition moves the job to the state to, if the state table allows it.
@@ -111,6 +121,7 @@ func (j Job) Wire() wire.DiskScanJob {
 		Ran:             j.Ran,
 		Fallback:        j.Fallback,
 		Incremental:     j.Incremental,
+		Origin:          string(j.Origin),
 	}
 }
 

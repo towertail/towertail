@@ -57,11 +57,13 @@ func newGatedScanEnv(t *testing.T, gate scan.PlanGate, versions scan.Versions) *
 	}
 	log := slog.New(slog.DiscardHandler)
 	h := hub.New(log, hub.Options{})
+	scans := scan.NewManager(scanStore, e.st, h, gate, versions, log, nil)
 	e.serve(Deps{
-		Log:      log,
-		Hub:      h,
-		Scans:    scan.NewManager(scanStore, e.st, h, gate, versions, log, nil),
-		Channels: &fakeChannels{},
+		Log:        log,
+		Hub:        h,
+		Scans:      scans,
+		DailyScans: scan.NewScheduler(scans, e.st, versions, log, nil),
+		Channels:   &fakeChannels{},
 	})
 	for _, n := range []store.Node{
 		{ID: e.on, DisplayName: "on", Kind: "ssh", AllowDiskScan: true},
@@ -413,6 +415,25 @@ func TestUpdateNodeKeepsAllowDiskScan(t *testing.T) {
 	if n.AllowDiskScan {
 		t.Fatal("allowDiskScan is still on")
 	}
+}
+
+func TestUpdateNodeKeepsDailyScan(t *testing.T) {
+	e := newScanEnv(t)
+	path := "/v1/nodes/" + e.on.String()
+	wantCode(t, e.do(http.MethodPut, path+"/daily-scan", e.user, []byte(`{"on":true,"hour_utc":5}`)), http.StatusOK)
+	check := func(step string) {
+		t.Helper()
+		var n store.Node
+		decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
+		if n.DailyScan == nil || n.DailyScan.On == nil || !*n.DailyScan.On || n.DailyScan.Hour() != 5 {
+			t.Fatalf("%s: dailyScan = %+v", step, n.DailyScan)
+		}
+	}
+	check("set")
+	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"on","kind":"ssh","allowDiskScan":true,"dailyScan":{"on":false,"hourUtc":7}}`)), http.StatusOK)
+	check("body with dailyScan")
+	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"on","kind":"ssh","allowDiskScan":true}`)), http.StatusOK)
+	check("body without dailyScan")
 }
 
 // fakeSampler acts as a sampler over real HTTP.

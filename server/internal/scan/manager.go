@@ -244,6 +244,11 @@ func baseJob(jobs []Job, to Job, since time.Duration) (Job, error) {
 // control queue of the node. If the node has an active job, Request
 // gives that job and ErrActive.
 func (m *Manager) Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire.DiskScanRequest) (Job, error) {
+	return m.RequestAs(ctx, orgID, nodeID, req, OriginUser)
+}
+
+// RequestAs is Request with the origin of the job.
+func (m *Manager) RequestAs(ctx context.Context, orgID, nodeID uuid.UUID, req wire.DiskScanRequest, origin Origin) (Job, error) {
 	if req.MaxDepth < 0 || req.MinBytes < 0 || len(req.Root) > MaxRootLen || len(req.RefreshOf) > MaxRootLen {
 		return Job{}, fmt.Errorf("%w: max_depth and min_bytes must not be negative, root and refresh_of must be %d bytes at most", ErrBadInput, MaxRootLen)
 	}
@@ -269,6 +274,7 @@ func (m *Manager) Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire
 		RefreshOf: req.RefreshOf,
 		Mode:      req.Mode,
 		CreatedTS: m.now(),
+		Origin:    origin,
 	}
 	j, err = m.store.Create(ctx, j)
 	if err != nil {

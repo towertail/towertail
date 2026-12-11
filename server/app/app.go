@@ -160,6 +160,7 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 	a.agents = agents.NewRegistry(versions, time.Now)
 	care, _ := b.limits.(DiskCareLimits)
 	a.scans = scan.NewManager(scanStore, a.store, a.hub, care, a.agents, a.log, nil)
+	daily := scan.NewScheduler(a.scans, a.store, a.agents, a.log, nil)
 
 	aiStore := assistantStore(a.store)
 	if aiStore != nil && cfg.Assistant.Enabled() {
@@ -194,6 +195,7 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		Hub:            a.hub,
 		Alerter:        a.alerter,
 		Scans:          a.scans,
+		DailyScans:     daily,
 		Agents:         a.agents,
 		Details:        a.details,
 		OrgInfo:        orgInfo,
