@@ -117,6 +117,20 @@ type ScanJobOut struct {
 	ResultBytes int64  `json:"result_bytes"`
 	// RefreshOf is the scope that a refresh job scans again, for example ~.
 	RefreshOf string `json:"refresh_of,omitempty"`
+	// Mode is the mode that ran, else the requested mode. Fallback is the
+	// reason for a full walk in place of an incremental scan.
+	Mode     string `json:"mode,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
+}
+
+// ScanIncrementalOut gives the work of an incremental scan. BaseTS is the
+// time of the scan that it starts from.
+type ScanIncrementalOut struct {
+	BaseTS       string `json:"base_ts,omitempty"`
+	DirsChecked  int64  `json:"dirs_checked"`
+	DirsRead     int64  `json:"dirs_read"`
+	FilesChecked int64  `json:"files_checked"`
+	Fallback     string `json:"fallback,omitempty"`
 }
 
 // ScanFSOut is the file system that holds the root of a scan.
@@ -178,6 +192,10 @@ type ScanResultOut struct {
 	ScannedBytes int64          `json:"scanned_bytes"`
 	Top          []ScanPath     `json:"top"`
 	Recs         []ScanRecOut   `json:"recs"`
+	// Mode is the mode that ran. Incremental is set when the request was
+	// incremental.
+	Mode        string              `json:"mode,omitempty"`
+	Incremental *ScanIncrementalOut `json:"incremental,omitempty"`
 }
 
 // DiskScansOut is the output of disk_scans. Jobs are the newest 5, the
@@ -193,6 +211,7 @@ func newScanJob(j scan.Job) ScanJobOut {
 	out := ScanJobOut{
 		ID: j.ID.String(), State: string(j.State), Root: j.Root, Created: ts(j.CreatedTS), Finished: tsPtr(j.FinishedTS),
 		Error: j.Error, ResultBytes: j.ResultBytes, RefreshOf: j.RefreshOf,
+		Mode: cmp.Or(j.Ran, j.Mode), Fallback: j.Fallback,
 	}
 	return out
 }
@@ -284,7 +303,12 @@ func (s *Server) diskScans(ctx context.Context, _ *sdk.CallToolRequest, in DiskS
 		job, tree = &jobs[i], scan.Tree{R: res}
 	}
 	out.Result = newScanResult(job.ID, tree.R)
-	out.Result.RefreshOf = job.RefreshOf
+	out.Result.RefreshOf, out.Result.Mode = job.RefreshOf, job.Ran
+	if inc := job.Incremental; inc != nil {
+		out.Result.Incremental = &ScanIncrementalOut{
+			BaseTS: inc.BaseTS, DirsChecked: inc.DirsChecked, DirsRead: inc.DirsRead, FilesChecked: inc.FilesChecked, Fallback: inc.Fallback,
+		}
+	}
 	if hit.Node != nil {
 		out.Result.Folder = scanFolder(tree, hit, cmp.Or(in.Depth, 1))
 	}
@@ -602,6 +626,7 @@ type StartDiskScanIn struct {
 	Path     string `json:"path,omitempty" jsonschema:"one folder to scan, an absolute path or ~/... . Below a finished scan, it refreshes that scan. Not with root."`
 	MaxDepth int    `json:"max_depth,omitempty" jsonschema:"levels of folders to keep, 1 to 20. Default: the limit of the earlier scan, or the default of the sampler."`
 	MinBytes int64  `json:"min_bytes,omitempty" jsonschema:"smallest size of an entry to keep, in bytes. Default: the limit of the earlier scan, or the default of the sampler."`
+	Mode     string `json:"mode,omitempty" jsonschema:"full or incremental. Default full. Incremental reads again only the folders that changed since the last scan of the root, and does a full walk when it must. It needs a paid plan. Not with a refresh of a folder."`
 }
 
 // StartDiskScanOut is the output of start_disk_scan. Active is true when
@@ -645,6 +670,10 @@ func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (Star
 	case active:
 	case errors.Is(err, scan.ErrBadInput):
 		return StartDiskScanOut{}, &inputError{msg: err.Error()}
+	case errors.Is(err, scan.ErrPlan):
+		return StartDiskScanOut{}, badf("incremental scans need a paid plan. Use mode full.")
+	case errors.Is(err, scan.ErrSamplerOld):
+		return StartDiskScanOut{}, badf("incremental scans need sampler %s or newer, and host %s has an older one. Use mode full, or update the sampler of the host.", scan.MinIncrementalSampler, node.DisplayName)
 	case err != nil:
 		return StartDiskScanOut{}, err
 	}
@@ -673,7 +702,11 @@ func (s *Server) DiskScanRequestFor(ctx context.Context, orgID uuid.UUID, node s
 	case in.MinBytes < 0:
 		return wire.DiskScanRequest{}, badf("min_bytes must not be negative")
 	}
-	req := wire.DiskScanRequest{Root: root, MaxDepth: in.MaxDepth, MinBytes: in.MinBytes}
+	mode := strings.TrimSpace(in.Mode)
+	if mode != "" && mode != wire.DiskScanModeFull && mode != wire.DiskScanModeIncremental {
+		return wire.DiskScanRequest{}, badf("mode must be full or incremental")
+	}
+	req := wire.DiskScanRequest{Root: root, MaxDepth: in.MaxDepth, MinBytes: in.MinBytes, Mode: mode}
 	if path == "" {
 		return req, nil
 	}
@@ -702,6 +735,8 @@ func (s *Server) DiskScanRequestFor(ctx context.Context, orgID uuid.UUID, node s
 	case scope != "~" && strings.HasPrefix(scope, "~"):
 		// The server cannot match this scope. A plain scan is the choice left.
 		return req, nil
+	case mode == wire.DiskScanModeIncremental:
+		return req, badf("mode incremental does not work with a refresh of a folder. Use mode full, or give the root of the scan.")
 	}
 	maxDepth, minBytes := defaultScanDepth, int64(defaultScanMinBytes)
 	if l := c.tree.R.Limits; l != nil {

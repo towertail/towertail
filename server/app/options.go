@@ -9,6 +9,7 @@ import (
 
 	"github.com/towertail/towertail/server/internal/api"
 	"github.com/towertail/towertail/server/internal/mcp"
+	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/notify"
 	"github.com/towertail/towertail/server/runtime"
 	"github.com/towertail/towertail/server/store"
@@ -42,6 +43,12 @@ func (a orgInfoAdapter) OrgFacts(ctx context.Context, orgID uuid.UUID) (mcp.OrgF
 // the Limits value of WithLimits also implements it, the server uses it.
 // Else all kinds are permitted.
 type ChannelLimits = api.ChannelLimits
+
+// DiskCareLimits tells if the plan of an org permits the paid disk
+// functions: the incremental scan, the daily scan and the cleanup. When
+// the Limits value of WithLimits also implements it, the server uses it.
+// Else all orgs have them.
+type DiskCareLimits = scan.PlanGate
 
 // AssistantPlans gives the assistant plan of an org. When the Limits value
 // of WithLimits also implements it, the server uses it.
@@ -113,7 +120,7 @@ func WithComponent(c runtime.Component) Option {
 // WithLimits sets the plan limits. The node create endpoints reply 402
 // above MaxNodes. The history endpoints clamp "from" to
 // the history days of the org. A value that implements ChannelLimits also
-// gates the alert channel kinds.
+// gates the alert channel kinds, and DiskCareLimits the paid disk functions.
 func WithLimits(l Limits) Option { return func(b *builder) { b.limits = l } }
 
 // WithOrgInfo sets the source of the org name and the plan for the MCP

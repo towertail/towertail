@@ -24,15 +24,27 @@ func (c *fakeClock) Now() time.Time          { return c.t }
 func (c *fakeClock) Advance(d time.Duration) { c.t = c.t.Add(d) }
 
 type fakeQueue struct {
-	mu   sync.Mutex
-	msgs []string
+	mu       sync.Mutex
+	msgs     []string
+	payloads []json.RawMessage
 }
 
 func (q *fakeQueue) EnqueueControl(_ context.Context, msg store.ControlMessage) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.msgs = append(q.msgs, msg.Kind)
+	q.payloads = append(q.payloads, msg.Payload)
 	return nil
+}
+
+type fakeGate bool
+
+func (g fakeGate) DiskCareAllowed(context.Context, uuid.UUID) bool { return bool(g) }
+
+type fakeVersions bool
+
+func (v fakeVersions) AtLeast(_ context.Context, _, _ uuid.UUID, min string) bool {
+	return bool(v) && min == MinIncrementalSampler
 }
 
 type fakeNotifier struct {
@@ -70,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 		org:    uuid.New(),
 		node:   uuid.New(),
 	}
-	f.m = NewManager(st, f.queue, f.notify, nil, f.clock.Now)
+	f.m = NewManager(st, f.queue, f.notify, nil, nil, nil, f.clock.Now)
 	return f
 }
 
@@ -95,7 +107,12 @@ func (f *fixture) get(t *testing.T, id uuid.UUID) Job {
 func resultGzip(t *testing.T) []byte {
 	t.Helper()
 	// The last line of testdata/scan-linux.ndjson of the sampler.
-	data, err := os.ReadFile("testdata/scan-result.json")
+	return gzipFile(t, "testdata/scan-result.json")
+}
+
+func gzipFile(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +142,164 @@ func TestManagerRequestConflict(t *testing.T) {
 	}
 	if _, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{MaxDepth: -1}); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("want ErrBadInput, got %v", err)
+	}
+}
+
+// gated sets the plan gate and the sampler versions of the manager.
+func (f *fixture) gated(gate PlanGate, versions Versions) {
+	f.m = NewManager(f.store, f.queue, f.notify, gate, versions, nil, f.clock.Now)
+}
+
+// lastPayload gives the payload of the last control message.
+func (f *fixture) lastPayload(t *testing.T) wire.DiskScanPayload {
+	t.Helper()
+	var p wire.DiskScanPayload
+	if err := json.Unmarshal(f.queue.payloads[len(f.queue.payloads)-1], &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestManagerRequestMode(t *testing.T) {
+	f := newFixture(t)
+	f.gated(fakeGate(true), fakeVersions(true))
+	ctx := context.Background()
+	j, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Root: "/", Mode: "incremental"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastPayload(t); p.Mode != "incremental" || !p.Index {
+		t.Fatalf("payload = %+v", p)
+	}
+	if j.Mode != "incremental" || j.Wire().Mode != "incremental" || f.get(t, j.ID).Mode != "incremental" {
+		t.Fatalf("job = %+v", j)
+	}
+	if _, err := f.m.Cancel(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A full scan of a paid org with a new sampler keeps the index too.
+	j, err = f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Root: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastPayload(t); p.Mode != "" || !p.Index {
+		t.Fatalf("full payload = %+v", p)
+	}
+	if _, err := f.m.Cancel(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	n := len(f.queue.msgs)
+	zero := 0.0
+	for name, req := range map[string]wire.DiskScanRequest{
+		"bad mode": {Root: "/", Mode: "fast"},
+		"refresh":  {Root: "/home/dev/x", RefreshOf: "~", MinFrac: &zero, Mode: "incremental"},
+	} {
+		if _, err := f.m.Request(ctx, f.org, f.node, req); !errors.Is(err, ErrBadInput) {
+			t.Errorf("%s: err = %v, want ErrBadInput", name, err)
+		}
+	}
+	// A refresh has no index: its limits differ from the scan of the root.
+	if _, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Root: "/home/dev/x", RefreshOf: "~", MinFrac: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastPayload(t); p.Index || p.Mode != "" {
+		t.Fatalf("refresh payload = %+v", p)
+	}
+	if len(f.queue.msgs) != n+1 {
+		t.Fatalf("messages = %d, want %d", len(f.queue.msgs), n+1)
+	}
+}
+
+func TestManagerRequestPlanGate(t *testing.T) {
+	f := newFixture(t)
+	f.gated(fakeGate(false), fakeVersions(true))
+	ctx := context.Background()
+	if _, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Mode: "incremental"}); !errors.Is(err, ErrPlan) {
+		t.Fatalf("err = %v, want ErrPlan", err)
+	}
+	if len(f.queue.msgs) != 0 {
+		t.Fatalf("messages = %v", f.queue.msgs)
+	}
+	j, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Mode: "full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastPayload(t); p.Mode != "full" || p.Index {
+		t.Fatalf("payload = %+v", p)
+	}
+	if _, err := f.m.Cancel(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A nil gate (self-hosted) permits all.
+	f.gated(nil, fakeVersions(true))
+	if _, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Mode: "incremental"}); err != nil {
+		t.Fatalf("nil gate: %v", err)
+	}
+	if !f.m.DiskCareAllowed(ctx, f.org) {
+		t.Fatal("DiskCareAllowed = false with a nil gate")
+	}
+}
+
+func TestManagerRequestSamplerOld(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for name, v := range map[string]Versions{"old": fakeVersions(false), "nil": nil} {
+		f.gated(fakeGate(true), v)
+		if _, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Mode: "incremental"}); !errors.Is(err, ErrSamplerOld) {
+			t.Fatalf("%s: err = %v, want ErrSamplerOld", name, err)
+		}
+	}
+	j, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.lastPayload(t); p.Index {
+		t.Fatalf("payload = %+v", p)
+	}
+	if j.Mode != "" {
+		t.Fatalf("job mode = %q", j.Mode)
+	}
+}
+
+func TestManagerSaveResultRan(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		file, ran, fallback string
+		dirsRead            int64
+	}{
+		{"testdata/scan-result-incremental.json", "incremental", "", 12},
+		{"testdata/scan-result-fallback.json", "full", "index_old", 0},
+		{"testdata/scan-result.json", "", "", 0},
+	} {
+		f := newFixture(t)
+		f.gated(fakeGate(true), fakeVersions(true))
+		j, err := f.m.Request(ctx, f.org, f.node, wire.DiskScanRequest{Mode: "incremental"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j, err = f.m.SaveResult(ctx, j.ID, gzipFile(t, tc.file)); err != nil {
+			t.Fatalf("%s: %v", tc.file, err)
+		}
+		j = f.get(t, j.ID)
+		w := j.Wire()
+		if j.Ran != tc.ran || j.Fallback != tc.fallback || w.Ran != tc.ran || w.Fallback != tc.fallback || w.Mode != "incremental" {
+			t.Errorf("%s: job = %+v", tc.file, w)
+		}
+		if tc.ran == "" {
+			if j.Incremental != nil {
+				t.Errorf("%s: incremental = %+v", tc.file, j.Incremental)
+			}
+			continue
+		}
+		if inc := w.Incremental; inc == nil || inc.Source != "mtime" || inc.DirsRead != tc.dirsRead || inc.Fallback != tc.fallback || inc.BaseTS == "" {
+			t.Errorf("%s: incremental = %+v", tc.file, inc)
+		}
+		if n := f.notify.jobs[len(f.notify.jobs)-1]; n.Ran != tc.ran {
+			t.Errorf("%s: published ran = %q", tc.file, n.Ran)
+		}
 	}
 }
 

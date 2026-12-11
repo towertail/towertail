@@ -372,6 +372,19 @@ func TestWriterStartDiskScan(t *testing.T) {
 	}
 }
 
+func TestWriterStartDiskScanIncremental(t *testing.T) {
+	fs := &fakeWriterScans{}
+	tools := &fakeWriterTools{scanReq: &wire.DiskScanRequest{Root: "/", Mode: "incremental"}}
+	w, _ := newScanWriterWith(true, tools, fs)
+	ch, err := w.Plan(context.Background(), testActor, "start_disk_scan", json.RawMessage(`{"host":"web-1","root":"/","mode":"incremental"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Rows) != 1 || ch.Rows[0].New != "incremental scan of /" || tools.scanIn[0].Mode != "incremental" {
+		t.Fatalf("change = %+v, inputs = %+v", ch, tools.scanIn)
+	}
+}
+
 func TestWriterStartDiskScanRefused(t *testing.T) {
 	in := json.RawMessage(`{"host":"web-1"}`)
 	ctx := context.Background()

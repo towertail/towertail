@@ -120,8 +120,14 @@ func sessionTitle(s *wire.AgentSession) string {
 }
 
 // Supports reports whether the sampler of the node is MinSamplerVersion or
-// newer. On a miss it reads the version from storage once and keeps it.
+// newer.
 func (r *Registry) Supports(ctx context.Context, orgID, nodeID uuid.UUID) bool {
+	return r.AtLeast(ctx, orgID, nodeID, MinSamplerVersion)
+}
+
+// AtLeast reports whether the sampler of the node is min or newer. On a
+// miss it reads the version from storage once and keeps it.
+func (r *Registry) AtLeast(ctx context.Context, orgID, nodeID uuid.UUID, min string) bool {
 	r.mu.Lock()
 	n := r.nodes[nodeID]
 	known := n != nil && n.sampler != ""
@@ -131,7 +137,7 @@ func (r *Registry) Supports(ctx context.Context, orgID, nodeID uuid.UUID) bool {
 	}
 	r.mu.Unlock()
 	if known {
-		return versionAtLeast(sampler, MinSamplerVersion)
+		return versionAtLeast(sampler, min)
 	}
 	if r.reader == nil {
 		return false
@@ -147,7 +153,7 @@ func (r *Registry) Supports(ctx context.Context, orgID, nodeID uuid.UUID) bool {
 		n.sampler = f.Sampler
 	}
 	r.mu.Unlock()
-	return versionAtLeast(f.Sampler, MinSamplerVersion)
+	return versionAtLeast(f.Sampler, min)
 }
 
 // Sweep removes the nodes with no sample for maxAge.

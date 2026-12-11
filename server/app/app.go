@@ -152,7 +152,14 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("open scan store: %w", err)
 	}
-	a.scans = scan.NewManager(scanStore, a.store, a.hub, a.log, nil)
+	// A nil *clickhouse.Client in the interface would not be nil.
+	var versions agents.VersionReader
+	if a.ch != nil {
+		versions = a.ch
+	}
+	a.agents = agents.NewRegistry(versions, time.Now)
+	care, _ := b.limits.(DiskCareLimits)
+	a.scans = scan.NewManager(scanStore, a.store, a.hub, care, a.agents, a.log, nil)
 
 	aiStore := assistantStore(a.store)
 	if aiStore != nil && cfg.Assistant.Enabled() {
@@ -169,12 +176,6 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 	if b.orgInfo != nil {
 		orgInfo = orgInfoAdapter{b.orgInfo}
 	}
-	// A nil *clickhouse.Client in the interface would not be nil.
-	var versions agents.VersionReader
-	if a.ch != nil {
-		versions = a.ch
-	}
-	a.agents = agents.NewRegistry(versions, time.Now)
 	// A nil *clickhouse.Client in the interface would not be nil.
 	var traces agents.TraceWriter
 	if a.ch != nil {

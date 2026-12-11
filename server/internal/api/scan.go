@@ -51,7 +51,7 @@ func (s *Server) handleRequestDiskScan(c echo.Context) error {
 	case err != nil:
 		return scanError(err)
 	}
-	s.audit(c, "disk_scan_request", "node", nodeID, "job_id", job.ID, "root", job.Root)
+	s.audit(c, "disk_scan_request", "node", nodeID, "job_id", job.ID, "root", job.Root, "mode", job.Mode)
 	return c.JSON(http.StatusAccepted, job.Wire())
 }
 
@@ -213,6 +213,10 @@ func scanError(err error) error {
 	switch {
 	case errors.Is(err, scan.ErrBadInput), errors.Is(err, scan.ErrTransition):
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	case errors.Is(err, scan.ErrPlan):
+		return &codedError{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: "incremental scans need a paid plan"}
+	case errors.Is(err, scan.ErrSamplerOld):
+		return &codedError{Status: http.StatusConflict, Code: "sampler_old", Message: "incremental scans need sampler " + scan.MinIncrementalSampler + " or newer: update the sampler of the host"}
 	case errors.Is(err, scan.ErrTooLarge):
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, scan.ErrFinal):

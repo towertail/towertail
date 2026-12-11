@@ -45,7 +45,27 @@ var (
 	ErrBadInput = errors.New("scan: bad input")
 	// ErrTooLarge is the error for a result over the limit.
 	ErrTooLarge = errors.New("scan: result too large")
+	// ErrPlan is the error for an incremental scan that the plan of the
+	// org does not permit.
+	ErrPlan = errors.New("scan: incremental scans need a paid plan")
+	// ErrSamplerOld is the error for an incremental scan on a host whose
+	// sampler has no size index.
+	ErrSamplerOld = errors.New("scan: incremental scans need sampler " + MinIncrementalSampler + " or newer on the host")
 )
+
+// MinIncrementalSampler is the first sampler version with the size index.
+const MinIncrementalSampler = "1.11.0"
+
+// PlanGate tells if the plan of an org permits the paid disk functions
+// (DiskCare): the incremental scan, the daily scan and the cleanup.
+type PlanGate interface {
+	DiskCareAllowed(ctx context.Context, orgID uuid.UUID) bool
+}
+
+// Versions tells if the sampler of a node is min or newer.
+type Versions interface {
+	AtLeast(ctx context.Context, orgID, nodeID uuid.UUID, min string) bool
+}
 
 // Enqueuer puts a control message on the queue of a node.
 type Enqueuer interface {
@@ -60,19 +80,22 @@ type Notifier interface {
 // Manager runs the life of the jobs: request, progress, result, cancel
 // and expiry.
 type Manager struct {
-	store  *Store
-	queue  Enqueuer
-	notify Notifier
-	log    *slog.Logger
-	now    func() time.Time
+	store    *Store
+	queue    Enqueuer
+	notify   Notifier
+	gate     PlanGate
+	versions Versions
+	log      *slog.Logger
+	now      func() time.Time
 
 	mu       sync.Mutex
 	notified map[uuid.UUID]time.Time
 }
 
-// NewManager makes a Manager. notify can be nil. now can be nil, then
-// the Manager uses time.Now.
-func NewManager(st *Store, q Enqueuer, notify Notifier, log *slog.Logger, now func() time.Time) *Manager {
+// NewManager makes a Manager. notify can be nil. A nil gate permits all
+// orgs (self-hosted). A nil versions means that no sampler has the size
+// index. now can be nil, then the Manager uses time.Now.
+func NewManager(st *Store, q Enqueuer, notify Notifier, gate PlanGate, versions Versions, log *slog.Logger, now func() time.Time) *Manager {
 	if now == nil {
 		now = time.Now
 	}
@@ -83,10 +106,18 @@ func NewManager(st *Store, q Enqueuer, notify Notifier, log *slog.Logger, now fu
 		store:    st,
 		queue:    q,
 		notify:   notify,
+		gate:     gate,
+		versions: versions,
 		log:      log,
 		now:      func() time.Time { return now().UTC() },
 		notified: map[uuid.UUID]time.Time{},
 	}
+}
+
+// DiskCareAllowed tells if the plan of the org permits the paid disk
+// functions. With no gate, all orgs have them.
+func (m *Manager) DiskCareAllowed(ctx context.Context, orgID uuid.UUID) bool {
+	return m.gate == nil || m.gate.DiskCareAllowed(ctx, orgID)
 }
 
 // Get gives the job, or store.ErrNotFound.
@@ -222,6 +253,10 @@ func (m *Manager) Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire
 	if req.RefreshOf != "" && !refreshes(req.RefreshOf, req.Root) {
 		return Job{}, fmt.Errorf("%w: refresh_of must be ~ or an absolute path, and root must be below it", ErrBadInput)
 	}
+	index, err := m.index(ctx, orgID, nodeID, req)
+	if err != nil {
+		return Job{}, err
+	}
 	j := Job{
 		ID:        uuid.New(),
 		OrgID:     orgID,
@@ -232,13 +267,17 @@ func (m *Manager) Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire
 		MinBytes:  req.MinBytes,
 		MinFrac:   req.MinFrac,
 		RefreshOf: req.RefreshOf,
+		Mode:      req.Mode,
 		CreatedTS: m.now(),
 	}
-	j, err := m.store.Create(ctx, j)
+	j, err = m.store.Create(ctx, j)
 	if err != nil {
 		return j, err
 	}
-	payload, err := json.Marshal(wire.DiskScanPayload{JobID: j.ID.String(), Root: j.Root, MaxDepth: j.MaxDepth, MinBytes: j.MinBytes, MinFrac: j.MinFrac})
+	payload, err := json.Marshal(wire.DiskScanPayload{
+		JobID: j.ID.String(), Root: j.Root, MaxDepth: j.MaxDepth, MinBytes: j.MinBytes, MinFrac: j.MinFrac,
+		Mode: j.Mode, Index: index,
+	})
 	if err == nil {
 		err = m.queue.EnqueueControl(ctx, store.ControlMessage{NodeID: nodeID, Kind: store.ControlKindDiskScan, Payload: payload})
 	}
@@ -252,6 +291,32 @@ func (m *Manager) Request(ctx context.Context, orgID, nodeID uuid.UUID, req wire
 	}
 	m.publish(j, true)
 	return j, nil
+}
+
+// index checks the mode of the request against the plan and the sampler.
+// It tells if the sampler must keep its size index: for each scan that is
+// not a refresh, when the plan and the sampler permit it. Then the first
+// incremental scan has a base.
+func (m *Manager) index(ctx context.Context, orgID, nodeID uuid.UUID, req wire.DiskScanRequest) (bool, error) {
+	incremental := req.Mode == wire.DiskScanModeIncremental
+	switch {
+	case req.Mode != "" && req.Mode != wire.DiskScanModeFull && !incremental:
+		return false, fmt.Errorf("%w: mode must be full or incremental", ErrBadInput)
+	case incremental && req.RefreshOf != "":
+		return false, fmt.Errorf("%w: mode incremental does not work with refresh_of", ErrBadInput)
+	}
+	care := m.DiskCareAllowed(ctx, orgID)
+	if incremental && !care {
+		return false, ErrPlan
+	}
+	if !care || req.RefreshOf != "" {
+		return false, nil
+	}
+	fresh := m.versions != nil && m.versions.AtLeast(ctx, orgID, nodeID, MinIncrementalSampler)
+	if incremental && !fresh {
+		return false, ErrSamplerOld
+	}
+	return fresh, nil
 }
 
 // Cancel cancels a queued job, and asks the sampler to stop a running
@@ -351,7 +416,8 @@ func (m *Manager) SaveResult(ctx context.Context, id uuid.UUID, gz []byte) (Job,
 	if len(gz) > MaxResultBytes {
 		return Job{}, ErrTooLarge
 	}
-	if err := checkResult(gz); err != nil {
+	facts, err := checkResult(gz)
+	if err != nil {
 		return Job{}, err
 	}
 	now := m.now()
@@ -366,6 +432,10 @@ func (m *Manager) SaveResult(ctx context.Context, id uuid.UUID, gz []byte) (Job,
 			j.StartedTS = &now
 		}
 		j.ResultBytes = int64(len(gz))
+		j.Ran, j.Incremental = facts.Mode, facts.Incremental
+		if facts.Incremental != nil {
+			j.Fallback = facts.Incremental.Fallback
+		}
 		return nil
 	})
 	if err != nil {
@@ -378,28 +448,40 @@ func (m *Manager) SaveResult(ctx context.Context, id uuid.UUID, gz []byte) (Job,
 	return j, nil
 }
 
+// resultFacts are the keys of a result that the job keeps.
+type resultFacts struct {
+	Mode        string
+	Incremental *wire.DiskScanIncremental
+}
+
 // checkResult decodes the gzip body as a scan result line.
-func checkResult(gz []byte) error {
+func checkResult(gz []byte) (resultFacts, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(gz))
 	if err != nil {
-		return fmt.Errorf("%w: body is not gzip", ErrBadInput)
+		return resultFacts{}, fmt.Errorf("%w: body is not gzip", ErrBadInput)
 	}
 	defer zr.Close()
 	lr := &io.LimitedReader{R: zr, N: MaxResultJSONBytes + 1}
-	var r schema.ScanResult
+	// The keys of resultFacts are on the outer struct, so they win over
+	// the same keys of a newer schema.ScanResult.
+	var r struct {
+		schema.ScanResult
+		Mode        string                    `json:"mode"`
+		Incremental *wire.DiskScanIncremental `json:"incremental"`
+	}
 	if err := json.NewDecoder(lr).Decode(&r); err != nil {
 		if lr.N <= 0 {
-			return ErrTooLarge
+			return resultFacts{}, ErrTooLarge
 		}
-		return fmt.Errorf("%w: %v", ErrBadInput, err)
+		return resultFacts{}, fmt.Errorf("%w: %v", ErrBadInput, err)
 	}
 	if lr.N <= 0 {
-		return ErrTooLarge
+		return resultFacts{}, ErrTooLarge
 	}
 	if r.T != schema.ScanLineResult || r.V != schema.ScanVersion {
-		return fmt.Errorf("%w: not a v%d result line", ErrBadInput, schema.ScanVersion)
+		return resultFacts{}, fmt.Errorf("%w: not a v%d result line", ErrBadInput, schema.ScanVersion)
 	}
-	return nil
+	return resultFacts{Mode: r.Mode, Incremental: r.Incremental}, nil
 }
 
 // Sweep expires the queued jobs that no sampler took, fails the running

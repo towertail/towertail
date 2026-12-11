@@ -167,6 +167,9 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 			return assistant.Change{}, writerError(err)
 		}
 		row := "scan of " + cmp.Or(req.Root, "the default folder")
+		if req.Mode == wire.DiskScanModeIncremental {
+			row = "incremental " + row
+		}
 		if req.RefreshOf != "" {
 			row = "refresh of " + req.Root
 		}

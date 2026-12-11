@@ -61,6 +61,12 @@ type Job struct {
 	// ProgressTS is the time of the last progress line.
 	ProgressTS  *time.Time `json:"progress_ts"`
 	ResultBytes int64      `json:"result_bytes"`
+	// Mode is the requested mode. Ran, Fallback and Incremental come
+	// from the result.
+	Mode        string                    `json:"mode,omitempty"`
+	Ran         string                    `json:"ran,omitempty"`
+	Fallback    string                    `json:"fallback,omitempty"`
+	Incremental *wire.DiskScanIncremental `json:"incremental,omitempty"`
 }
 
 // Transition moves the job to the state to, if the state table allows it.
@@ -101,6 +107,10 @@ func (j Job) Wire() wire.DiskScanJob {
 		StartedTS:       seconds(j.StartedTS),
 		FinishedTS:      seconds(j.FinishedTS),
 		ResultBytes:     j.ResultBytes,
+		Mode:            j.Mode,
+		Ran:             j.Ran,
+		Fallback:        j.Fallback,
+		Incremental:     j.Incremental,
 	}
 }
 

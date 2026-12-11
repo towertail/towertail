@@ -46,6 +46,23 @@ func TestSupportsVersion(t *testing.T) {
 	}
 }
 
+func TestRegistryAtLeast(t *testing.T) {
+	cases := map[string]bool{
+		"1.10.1":     false,
+		"1.11.0+abc": true,
+		"1.12.0":     true,
+		"0.0.0+dev":  true,
+	}
+	for v, want := range cases {
+		r := NewRegistry(nil, nil)
+		node := uuid.New()
+		r.Observe(node, v, nil)
+		if got := r.AtLeast(context.Background(), uuid.Nil, node, "1.11.0"); got != want {
+			t.Errorf("AtLeast(%q, 1.11.0) = %v, want %v", v, got, want)
+		}
+	}
+}
+
 func TestSupportsMissReadsFacts(t *testing.T) {
 	f := &fakeReader{sampler: "1.8.0", found: true}
 	r := NewRegistry(f, nil)

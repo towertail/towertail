@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/internal/scan"
@@ -43,7 +44,7 @@ func (f *fakeScans) Request(_ context.Context, org, node uuid.UUID, req wire.Dis
 	if f.err != nil {
 		return scan.Job{}, f.err
 	}
-	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root, RefreshOf: req.RefreshOf, CreatedTS: now}
+	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root, RefreshOf: req.RefreshOf, Mode: req.Mode, CreatedTS: now}
 	f.jobs = append(f.jobs, j)
 	return j, nil
 }
@@ -629,4 +630,66 @@ func TestStartDiskScanPath(t *testing.T) {
 			t.Errorf("requests = %d, want %d", len(fs.reqs), n)
 		}
 	})
+}
+
+func TestStartDiskScanMode(t *testing.T) {
+	e, fs := scanEnv(t, store.AIChangesAlerts)
+	start := func(args map[string]any) *sdk.CallToolResult {
+		args["host"] = "web-1"
+		return call(t, e.member(t), "start_disk_scan", args)
+	}
+	out := decode[StartDiskScanOut](t, start(map[string]any{"root": "/", "mode": "incremental"}))
+	if r := fs.reqs[len(fs.reqs)-1]; r != (wire.DiskScanRequest{Root: "/", Mode: "incremental"}) {
+		t.Fatalf("request = %+v", r)
+	}
+	if out.Job.Mode != "incremental" {
+		t.Fatalf("job = %+v", out.Job)
+	}
+
+	full := doneJob(orgA, e.web.ID, time.Hour, "", "")
+	fs.jobs = []scan.Job{full}
+	fs.results = map[uuid.UUID][]byte{full.ID: gzipScan(t, homeScan())}
+	n := len(fs.reqs)
+	if msg := failure(t, start(map[string]any{"path": "/home/dev/work/app", "mode": "incremental"})); !strings.Contains(msg, "refresh of a folder") {
+		t.Fatalf("refresh: text = %q", msg)
+	}
+	if msg := failure(t, start(map[string]any{"mode": "fast"})); !strings.Contains(msg, "full or incremental") {
+		t.Fatalf("bad mode: text = %q", msg)
+	}
+	if len(fs.reqs) != n {
+		t.Fatalf("requests = %d, want %d", len(fs.reqs), n)
+	}
+	// The root of the scan is no refresh, so incremental works.
+	start(map[string]any{"path": "~", "mode": "incremental"})
+	if r := fs.reqs[len(fs.reqs)-1]; r.Mode != "incremental" || r.RefreshOf != "" {
+		t.Fatalf("root: request = %+v", r)
+	}
+
+	for err, want := range map[error]string{scan.ErrPlan: "paid plan", scan.ErrSamplerOld: "update the sampler"} {
+		fs.err = err
+		msg := failure(t, start(map[string]any{"mode": "incremental"}))
+		if !strings.Contains(msg, want) || !strings.Contains(msg, "mode full") {
+			t.Errorf("%v: text = %q", err, msg)
+		}
+	}
+}
+
+func TestDiskScansIncremental(t *testing.T) {
+	f := newFake()
+	node := f.nodes[0].ID
+	j := doneJob(orgA, node, time.Hour, "/", "")
+	fin := now
+	j.FinishedTS, j.Mode, j.Ran, j.Fallback = &fin, "incremental", "full", "index_old"
+	j.Incremental = &wire.DiskScanIncremental{BaseTS: "2026-12-02T09:00:00.000Z", Source: "mtime", DirsChecked: 9, DirsRead: 2, FilesChecked: 3, Fallback: "index_old"}
+	scans := &fakeScans{jobs: []scan.Job{j}, results: map[uuid.UUID][]byte{j.ID: scanFixture(t)}}
+	cs := connectOpts(t, f, tokenA(), func(o *Options) { o.Scans = scans })
+	out := decode[DiskScansOut](t, call(t, cs, "disk_scans", map[string]any{"host": "web-1"}))
+	if got := out.Jobs[0]; got.Mode != "full" || got.Fallback != "index_old" {
+		t.Fatalf("job = %+v", got)
+	}
+	r := out.Result
+	want := ScanIncrementalOut{BaseTS: "2026-12-02T09:00:00.000Z", DirsChecked: 9, DirsRead: 2, FilesChecked: 3, Fallback: "index_old"}
+	if r == nil || r.Mode != "full" || r.Incremental == nil || *r.Incremental != want {
+		t.Fatalf("result = %+v", r)
+	}
 }

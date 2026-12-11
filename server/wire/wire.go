@@ -37,9 +37,45 @@ type (
 	IngestGone               = schema.IngestGone
 	ControlNextResponse      = schema.ControlNextResponse
 	KillProcessPayload       = schema.KillProcessPayload
-	DiskScanPayload          = schema.DiskScanPayload
 	DiskScanProgressResponse = schema.DiskScanProgressResponse
 )
+
+// DiskScanPayload is the payload of a disk_scan control message. It is
+// schema.DiskScanPayload of sampler v1.11.0. Make it an alias again when
+// go.mod requires that version.
+type DiskScanPayload struct {
+	JobID    string `json:"job_id"`
+	Root     string `json:"root"`
+	MaxDepth int    `json:"max_depth,omitempty"`
+	MinBytes int64  `json:"min_bytes,omitempty"`
+	// MinFrac is nil for the scan default. A refresh sends 0.
+	MinFrac *float64 `json:"min_frac,omitempty"`
+	// Mode is DiskScanModeFull or DiskScanModeIncremental. Empty is full.
+	Mode string `json:"mode,omitempty"`
+	// Index tells the sampler to read and write its size index.
+	Index bool `json:"index,omitempty"`
+}
+
+// Modes of a disk scan.
+const (
+	DiskScanModeFull        = "full"
+	DiskScanModeIncremental = "incremental"
+)
+
+// DiskScanIncremental holds the facts of an incremental scan. It is
+// schema.ScanIncremental of sampler v1.11.0.
+type DiskScanIncremental struct {
+	// BaseTS is the time of the walk that made the index. It is empty
+	// when there was no usable index.
+	BaseTS       string `json:"base_ts"`
+	Source       string `json:"source"`
+	DirsChecked  int64  `json:"dirs_checked"`
+	DirsRead     int64  `json:"dirs_read"`
+	FilesChecked int64  `json:"files_checked"`
+	// Fallback is the reason for a full walk. Empty when the incremental
+	// scan ran.
+	Fallback string `json:"fallback,omitempty"`
+}
 
 // --- Agent shapes re-exported from schema ---
 
@@ -708,6 +744,8 @@ type DiskScanRequest struct {
 	// RefreshOf is the scope that this scan refreshes, for example ~.
 	// The apps merge the result into that scope.
 	RefreshOf string `json:"refresh_of,omitempty"`
+	// Mode is full or incremental. Empty is full.
+	Mode string `json:"mode,omitempty"`
 }
 
 // DiskScanJob is a disk scan as the app sees it (docs/wire.md §3.1).
@@ -727,6 +765,13 @@ type DiskScanJob struct {
 	StartedTS       *time.Time           `json:"started_ts"`
 	FinishedTS      *time.Time           `json:"finished_ts"`
 	ResultBytes     int64                `json:"result_bytes"`
+	// Mode is the requested mode. Ran is the mode that ran, from the
+	// result. Fallback is the reason for a full walk in place of an
+	// incremental scan.
+	Mode        string               `json:"mode,omitempty"`
+	Ran         string               `json:"ran,omitempty"`
+	Fallback    string               `json:"fallback,omitempty"`
+	Incremental *DiskScanIncremental `json:"incremental,omitempty"`
 }
 
 // DiskScanJobList is the body of GET /v1/nodes/{id}/disk-scans.

@@ -36,6 +36,20 @@ type scanEnv struct {
 
 func newScanEnv(t *testing.T) *scanEnv {
 	t.Helper()
+	return newGatedScanEnv(t, nil, nil)
+}
+
+type planGate bool
+
+func (g planGate) DiskCareAllowed(context.Context, uuid.UUID) bool { return bool(g) }
+
+type samplerVersions bool
+
+func (v samplerVersions) AtLeast(context.Context, uuid.UUID, uuid.UUID, string) bool { return bool(v) }
+
+// newGatedScanEnv is newScanEnv with a plan gate and sampler versions.
+func newGatedScanEnv(t *testing.T, gate scan.PlanGate, versions scan.Versions) *scanEnv {
+	t.Helper()
 	e := &scanEnv{testEnv: newTestEnv(t), on: uuid.New(), off: uuid.New()}
 	scanStore, err := scan.NewStore(e.st.DB())
 	if err != nil {
@@ -46,7 +60,7 @@ func newScanEnv(t *testing.T) *scanEnv {
 	e.serve(Deps{
 		Log:      log,
 		Hub:      h,
-		Scans:    scan.NewManager(scanStore, e.st, h, log, nil),
+		Scans:    scan.NewManager(scanStore, e.st, h, gate, versions, log, nil),
 		Channels: &fakeChannels{},
 	})
 	for _, n := range []store.Node{
@@ -127,6 +141,49 @@ func TestDiskScanRequestEndpoint(t *testing.T) {
 	wantCode(t, e.do(http.MethodPost, "/v1/nodes/"+uuid.NewString()+"/disk-scans", e.user, nil), http.StatusNotFound)
 	wantCode(t, e.do(http.MethodPost, "/v1/nodes/"+e.on.String()+"/disk-scans", e.otherUser, nil), http.StatusNotFound)
 	wantCode(t, e.do(http.MethodPost, "/v1/nodes/"+e.on.String()+"/disk-scans", e.samplerOn, nil), http.StatusForbidden)
+
+	t.Run("mode", func(t *testing.T) {
+		incremental := []byte(`{"root":"/","mode":"incremental"}`)
+		for _, tc := range []struct {
+			name     string
+			gate     scan.PlanGate
+			versions scan.Versions
+			status   int
+			code     string
+		}{
+			{"free plan", planGate(false), samplerVersions(true), http.StatusPaymentRequired, "plan_limit"},
+			{"old sampler", planGate(true), samplerVersions(false), http.StatusConflict, "sampler_old"},
+			{"bad mode", nil, samplerVersions(true), http.StatusBadRequest, "bad_request"},
+		} {
+			e := newGatedScanEnv(t, tc.gate, tc.versions)
+			body := incremental
+			if tc.name == "bad mode" {
+				body = []byte(`{"mode":"fast"}`)
+			}
+			rec := e.do(http.MethodPost, "/v1/nodes/"+e.on.String()+"/disk-scans", e.user, body)
+			wantCode(t, rec, tc.status)
+			var env wire.APIErrorEnvelope
+			decode(t, rec.Body.Bytes(), &env)
+			if env.Error.Code != tc.code {
+				t.Errorf("%s: code %q, want %q", tc.name, env.Error.Code, tc.code)
+			}
+		}
+
+		e := newGatedScanEnv(t, nil, samplerVersions(true))
+		rec := e.do(http.MethodPost, "/v1/nodes/"+e.on.String()+"/disk-scans", e.user, incremental)
+		wantCode(t, rec, http.StatusAccepted)
+		var j wire.DiskScanJob
+		decode(t, rec.Body.Bytes(), &j)
+		if j.Mode != "incremental" {
+			t.Fatalf("job: %+v", j)
+		}
+		rec = e.do(http.MethodGet, "/v1/control/next", e.samplerOn, nil)
+		var msg wire.ControlNextResponse
+		decode(t, rec.Body.Bytes(), &msg)
+		if !strings.Contains(string(msg.Payload), `"mode":"incremental","index":true`) {
+			t.Fatalf("payload %s", msg.Payload)
+		}
+	})
 }
 
 func TestDiskScanRefreshRequest(t *testing.T) {
