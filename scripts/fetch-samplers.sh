@@ -6,7 +6,8 @@
 #
 # Output: dist/samplers/<triple>/towertail-sampler[.exe], dist/samplers/manifest.json,
 # dist/samplers/sample-v1.json, dist/samplers/scan-<os>.ndjson,
-# dist/samplers/scan-incremental[-fallback].ndjson, dist/samplers/cleanup-digest-v1.json.
+# dist/samplers/scan-incremental[-fallback].ndjson, dist/samplers/cleanup-digest-v1.json,
+# dist/samplers/cleanup-order-v1.json.
 #
 # The script checks manifest.json, sample-v1.json and the other fixtures against the
 # sha256 values in samplers.lock, and each binary against the manifest. When the
@@ -112,3 +113,4 @@ done
 fixture scan-incremental.ndjson SAMPLER_SCAN_INCREMENTAL_SHA256
 fixture scan-incremental-fallback.ndjson SAMPLER_SCAN_INCREMENTAL_FALLBACK_SHA256
 fixture cleanup-digest-v1.json SAMPLER_CLEANUP_DIGEST_SHA256
+fixture cleanup-order-v1.json SAMPLER_CLEANUP_ORDER_SHA256
