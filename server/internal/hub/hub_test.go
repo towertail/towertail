@@ -232,6 +232,40 @@ func TestPublishCleanupPlanOnlyToClientsThatSeeTheNode(t *testing.T) {
 	}
 }
 
+func TestPublishCleanupOrderOnlyToClientsThatSeeTheNode(t *testing.T) {
+	h := New(slog.Default(), Options{})
+	org, other := uuid.New(), uuid.New()
+	node, node2 := uuid.New(), uuid.New()
+
+	sees := h.Register(org, nil, ClientOptions{})
+	sees.setSubset([]uuid.UUID{node})
+	notSub := h.Register(org, nil, ClientOptions{})
+	notSub.setSubset([]uuid.UUID{node2})
+	otherOrg := h.Register(other, nil, ClientOptions{})
+
+	h.PublishCleanupOrder(org, wire.CleanupOrder{ID: uuid.New(), NodeID: node, State: "approved"})
+
+	select {
+	case data := <-sees.send:
+		var msg wire.WSMessage
+		if err := json.Unmarshal(data, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Type != "cleanup_order_updated" || msg.NodeID == nil || *msg.NodeID != node || msg.Order == nil || msg.Order.State != "approved" {
+			t.Errorf("bad frame %s", data)
+		}
+	default:
+		t.Error("no frame")
+	}
+	for name, c := range map[string]*Client{"other node": notSub, "other org": otherOrg} {
+		select {
+		case data := <-c.send:
+			t.Errorf("%s: unexpected frame %s", name, data)
+		default:
+		}
+	}
+}
+
 func TestLegacyClientGetsFullSample(t *testing.T) {
 	e := newEnv(t, true)
 	c, node := e.client(false), uuid.New()

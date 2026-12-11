@@ -107,11 +107,12 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 	if err := json.Unmarshal(body, &n); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
-	// A client that does not know allowDiskScan, hideProcFolders,
+	// A client that does not know allowDiskScan, allowCleanup, hideProcFolders,
 	// ignoredProcs, machineId, mutedSignals or the rule keys keeps the
 	// stored values. Such a client also does not know customLongProc.
 	var opt struct {
 		AllowDiskScan      *bool           `json:"allowDiskScan"`
+		AllowCleanup       *bool           `json:"allowCleanup"`
 		HideProcFolders    *bool           `json:"hideProcFolders"`
 		IgnoredProcs       json.RawMessage `json:"ignoredProcs"`
 		MachineID          *string         `json:"machineId"`
@@ -133,10 +134,13 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if opt.ThresholdOverrides == nil || opt.AlertOverrides == nil || opt.RulesOrigin == nil || opt.CustomAgents == nil || opt.AllowDiskScan == nil || opt.HideProcFolders == nil || opt.IgnoredProcs == nil || opt.MachineID == nil || opt.MutedSignals == nil {
+	if opt.ThresholdOverrides == nil || opt.AlertOverrides == nil || opt.RulesOrigin == nil || opt.CustomAgents == nil || opt.AllowDiskScan == nil || opt.AllowCleanup == nil || opt.HideProcFolders == nil || opt.IgnoredProcs == nil || opt.MachineID == nil || opt.MutedSignals == nil {
 		if err == nil {
 			if opt.AllowDiskScan == nil {
 				n.AllowDiskScan = old.AllowDiskScan
+			}
+			if opt.AllowCleanup == nil {
+				n.AllowCleanup = old.AllowCleanup
 			}
 			if opt.HideProcFolders == nil {
 				n.HideProcFolders = old.HideProcFolders
@@ -188,7 +192,7 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 		return err
 	}
 	s.ranks.drop(t.OrgID)
-	s.audit(c, "update", "node", n.ID, "name", n.DisplayName)
+	s.audit(c, "update", "node", n.ID, "name", n.DisplayName, "allow_cleanup", n.AllowCleanup)
 	s.broadcastNode(t.OrgID, n)
 	return c.JSON(http.StatusOK, n)
 }

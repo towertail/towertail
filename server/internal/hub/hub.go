@@ -244,6 +244,19 @@ func (h *Hub) PublishCleanupPlan(orgID uuid.UUID, p wire.CleanupPlan) {
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)
 }
 
+// PublishCleanupOrder sends cleanup_order_updated to the clients of the
+// org that see the node of the order.
+func (h *Hub) PublishCleanupOrder(orgID uuid.UUID, o wire.CleanupOrder) {
+	nodeID := o.NodeID
+	msg := wire.WSMessage{Type: "cleanup_order_updated", NodeID: &nodeID, Order: &o}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		h.log.Error("hub: marshal cleanup order", "err", err)
+		return
+	}
+	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+}
+
 // BroadcastOrg sends a pre-serialised frame to every client in the
 // given org. Used by the API layer for node_updated / settings_updated.
 func (h *Hub) BroadcastOrg(orgID uuid.UUID, msg wire.WSMessage) {

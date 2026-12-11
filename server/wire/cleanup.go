@@ -95,3 +95,142 @@ type CleanupPlanReply struct {
 type CleanupPlanList struct {
 	Plans []CleanupPlan `json:"plans"`
 }
+
+// CleanupOrder is a signed cleanup order as the apps see it (docs/wire.md
+// §3.6). Order is the exact object that the approvers sign: a client
+// computes OrderHash of it, and signs only when that hash is the
+// challenge of the options and the items are the items on the screen.
+type CleanupOrder struct {
+	ID     uuid.UUID `json:"id"`
+	NodeID uuid.UUID `json:"node_id"`
+	PlanID uuid.UUID `json:"plan_id"`
+	// State is awaiting_signature, approved, done, refused or expired.
+	State string `json:"state"`
+	// Reason tells why the server set the state, for example "the host
+	// did not answer".
+	Reason     string            `json:"reason,omitempty"`
+	Items      []CleanupPlanItem `json:"items"`
+	TotalBytes int64             `json:"total_bytes"`
+	// Hash is the lowercase hex of OrderHash(order).
+	Hash      string    `json:"hash"`
+	Nonce     string    `json:"nonce"`
+	IssuedTS  time.Time `json:"issued_ts"`
+	ExpiresTS time.Time `json:"expires_ts"`
+	CreatedBy uuid.UUID `json:"created_by"`
+	// Required is the number of approvers that the order needs.
+	Required  int                   `json:"required"`
+	Approvals []CleanupApprovalOut  `json:"approvals"`
+	Report    *schema.CleanupReport `json:"report,omitempty"`
+	Order     schema.CleanupOrder   `json:"order"`
+}
+
+// CleanupApprovalOut is one approval of an order.
+type CleanupApprovalOut struct {
+	UserID      uuid.UUID `json:"user_id"`
+	Name        string    `json:"name"`
+	Fingerprint string    `json:"fingerprint"`
+	TS          time.Time `json:"ts"`
+}
+
+// CleanupOrderRequest is the body of POST /v1/cleanup-plans/{plan}/orders.
+type CleanupOrderRequest struct {
+	ItemIDs []string `json:"item_ids"`
+}
+
+// CleanupOrderReply is the reply of POST /v1/cleanup-plans/{plan}/orders.
+// Options.Challenge is the base64url of OrderHash(order.order).
+type CleanupOrderReply struct {
+	Order   CleanupOrder          `json:"order"`
+	Options PasskeyRequestOptions `json:"options"`
+}
+
+// PasskeyCreationOptions are the options of navigator.credentials.create
+// for an approver passkey. Byte values are base64url with no padding.
+// The algorithm is ES256 (-7) only. User verification and a resident key
+// are required.
+type PasskeyCreationOptions struct {
+	Challenge          string   `json:"challenge"`
+	RPID               string   `json:"rp_id"`
+	RPName             string   `json:"rp_name"`
+	UserID             string   `json:"user_id"`
+	UserName           string   `json:"user_name"`
+	UserDisplayName    string   `json:"user_display_name"`
+	ExcludeCredentials []string `json:"exclude_credentials"`
+	PubKeyAlg          int      `json:"pub_key_alg"`
+	UserVerification   string   `json:"user_verification"`
+	ResidentKey        string   `json:"resident_key"`
+	// Timeout is in milliseconds.
+	Timeout int `json:"timeout"`
+}
+
+// PasskeyRequestOptions are the options of navigator.credentials.get.
+// AllowCredentials holds approver passkeys only, never sign-in passkeys.
+type PasskeyRequestOptions struct {
+	Challenge        string   `json:"challenge"`
+	RPID             string   `json:"rp_id"`
+	AllowCredentials []string `json:"allow_credentials"`
+	UserVerification string   `json:"user_verification"`
+	// Timeout is in milliseconds.
+	Timeout int `json:"timeout"`
+}
+
+// ApproverRegistration is the body of POST /v1/cleanup/approvers. Byte
+// values are base64url with no padding. PublicKey is the SPKI DER of
+// response.getPublicKey().
+type ApproverRegistration struct {
+	Name           string `json:"name"`
+	CredentialID   string `json:"credential_id"`
+	PublicKey      string `json:"public_key"`
+	ClientDataJSON string `json:"client_data_json"`
+}
+
+// ApproverOut is an approver passkey of the user.
+type ApproverOut struct {
+	ID           uuid.UUID `json:"id"`
+	Name         string    `json:"name"`
+	CredentialID string    `json:"credential_id"`
+	// PublicKey is the base64 (standard) of the SPKI DER.
+	PublicKey   string     `json:"public_key"`
+	Fingerprint string     `json:"fingerprint"`
+	RPID        string     `json:"rp_id"`
+	CreatedTS   time.Time  `json:"created_ts"`
+	LastUsedTS  *time.Time `json:"last_used_ts,omitempty"`
+}
+
+// ApproverList is the body of GET /v1/cleanup/approvers.
+type ApproverList struct {
+	Approvers []ApproverOut `json:"approvers"`
+}
+
+// CleanupPairing is a trust pairing that `towertail-sampler cleanup trust`
+// opened. The client computes the challenge of the pairing itself:
+// SHA-256 of the netstrings "towertail-cleanup-trust-v1", id, node_id.
+type CleanupPairing struct {
+	ID     uuid.UUID `json:"id"`
+	Code   string    `json:"code"`
+	NodeID uuid.UUID `json:"node_id"`
+	// HostName is the display name of the node.
+	HostName string `json:"host_name"`
+	// Name is the name that the sampler sent.
+	Name      string `json:"name"`
+	MachineID string `json:"machine_id"`
+	// State is waiting, ready, used or expired.
+	State     string    `json:"state"`
+	ExpiresTS time.Time `json:"expires_ts"`
+}
+
+// CleanupPairingReply is the reply of POST /v1/cleanup/pairings/{code}.
+// The person compares Approver.Fingerprint with the terminal of the host.
+type CleanupPairingReply struct {
+	Pairing  CleanupPairing `json:"pairing"`
+	Approver ApproverOut    `json:"approver"`
+}
+
+// CleanupPolicy is the body of GET /v1/nodes/{id}/cleanup-policy.
+// Reported is false when the sampler of the node sent no policy.
+type CleanupPolicy struct {
+	Reported     bool                        `json:"reported"`
+	AllowCleanup bool                        `json:"allow_cleanup"`
+	Policy       *schema.CleanupPolicyReport `json:"policy,omitempty"`
+	UpdatedTS    *time.Time                  `json:"updated_ts,omitempty"`
+}

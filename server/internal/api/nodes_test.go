@@ -173,3 +173,25 @@ func TestPutSettingsKeepsAgentRule(t *testing.T) {
 		t.Fatalf("agents lost: %+v", got)
 	}
 }
+
+func TestNodeAllowCleanupKept(t *testing.T) {
+	e := newScanEnv(t)
+	path := "/v1/nodes/" + e.on.String()
+	get := func() store.Node {
+		var n store.Node
+		decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
+		return n
+	}
+	if get().AllowCleanup {
+		t.Fatal("a node starts with cleanup on")
+	}
+	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"a","kind":"ssh","allowCleanup":true}`)), http.StatusOK)
+	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"b","kind":"ssh"}`)), http.StatusOK)
+	if n := get(); !n.AllowCleanup || n.DisplayName != "b" {
+		t.Fatalf("node: %+v", n)
+	}
+	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"b","kind":"ssh","allowCleanup":false}`)), http.StatusOK)
+	if get().AllowCleanup {
+		t.Fatal("allowCleanup is still on")
+	}
+}

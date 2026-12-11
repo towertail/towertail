@@ -125,6 +125,8 @@ type WSMessage struct {
 	AgentJob *AgentDetailJob `json:"agentJob,omitempty"`
 	// Plan is the plan of a cleanup_plan_updated frame.
 	Plan *CleanupPlan `json:"plan,omitempty"`
+	// Order is the order of a cleanup_order_updated frame.
+	Order *CleanupOrder `json:"order,omitempty"`
 }
 
 // ClientMessage is sent client → server: subscribe (legacy mode), view

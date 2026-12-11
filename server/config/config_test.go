@@ -194,3 +194,33 @@ func TestLoadAssistantNoKeyIsOff(t *testing.T) {
 		t.Errorf("err = %v, enabled = %v; want no error and off", err, cfg.Assistant.Enabled())
 	}
 }
+
+func TestCleanupConfig(t *testing.T) {
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cleanup.RPID != "" || cfg.Cleanup.Origins != nil {
+		t.Fatalf("default: %+v", cfg.Cleanup)
+	}
+	t.Setenv("TT_CLEANUP__RP_ID", "towertail.com")
+	if cfg, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Cleanup.Origins) != 1 || cfg.Cleanup.Origins[0] != "https://towertail.com" {
+		t.Fatalf("default origin: %v", cfg.Cleanup.Origins)
+	}
+	t.Setenv("TT_CLEANUP__ORIGINS", "https://app.towertail.com,https://towertail.com")
+	if cfg, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Cleanup.Origins) != 2 || cfg.Cleanup.Origins[0] != "https://app.towertail.com" {
+		t.Fatalf("origins: %v", cfg.Cleanup.Origins)
+	}
+	for _, bad := range []string{"https://evil.example", "http://app.towertail.com", "https://app.towertail.com/x"} {
+		t.Setenv("TT_CLEANUP__ORIGINS", bad)
+		if _, err := Load(""); err == nil {
+			t.Errorf("origin %s: want error", bad)
+		}
+	}
+}

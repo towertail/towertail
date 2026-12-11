@@ -150,3 +150,23 @@ func TestCleanupToolsCannotApprove(t *testing.T) {
 		}
 	}
 }
+
+// TestNoMCPApprove: no field of Options can hold the cleanup orders, so no
+// tool of /mcp or /mcp/v1 can create or approve an order.
+func TestNoMCPApprove(t *testing.T) {
+	orders := reflect.TypeFor[*cleanup.Orders]()
+	typ := reflect.TypeFor[Options]()
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		if f.Type == orders || (f.Type.Kind() == reflect.Interface && orders.Implements(f.Type)) {
+			t.Fatalf("Options.%s can hold *cleanup.Orders", f.Name)
+		}
+	}
+	for _, set := range []ToolSet{ToolSetLatest, ToolSetV1} {
+		for _, tl := range newServer(newFake()).Tools(set) {
+			if strings.Contains(tl.Name, "order") || strings.Contains(tl.Name, "approver") || strings.Contains(tl.Name, "pairing") {
+				t.Fatalf("tool %s", tl.Name)
+			}
+		}
+	}
+}

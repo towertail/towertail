@@ -48,6 +48,9 @@ const detailSweepInterval = 5 * time.Second
 // cleanupSweepInterval is the time between two sweeps of the cleanup plans.
 const cleanupSweepInterval = 10 * time.Minute
 
+// orderSweepInterval is the time between two sweeps of the cleanup orders.
+const orderSweepInterval = time.Minute
+
 // agentSweepInterval is the time between two sweeps of the agent registry.
 const agentSweepInterval = 10 * time.Minute
 
@@ -67,6 +70,7 @@ type App struct {
 	calls   *aicalls.Log // nil when ClickHouse is off
 	scans   *scan.Manager
 	cleanup *cleanup.Manager
+	orders  *cleanup.Orders
 	agents  *agents.Registry
 	details *agents.DetailManager
 	api     *api.Server
@@ -172,6 +176,10 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 	}
 	// The scan manager is the plan gate: it permits all orgs with no gate.
 	a.cleanup = cleanup.NewManager(planStore, a.scans, a.scans, a.hub, a.log, nil)
+	a.cleanup.UsePolicies(planStore)
+	a.orders = cleanup.NewOrders(planStore, a.cleanup, a.store, a.store, a.scans, a.hub, cfg.Cleanup, a.log, nil)
+	// A Roles source that knows the emails gives them to the trust prompt.
+	emails, _ := b.roles.(api.UserEmails)
 
 	aiStore := assistantStore(a.store)
 	if aiStore != nil && cfg.Assistant.Enabled() {
@@ -207,6 +215,8 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		Alerter:        a.alerter,
 		Scans:          a.scans,
 		Cleanup:        a.cleanup,
+		CleanupOrders:  a.orders,
+		UserEmails:     emails,
 		DailyScans:     daily,
 		Agents:         a.agents,
 		Details:        a.details,
@@ -270,6 +280,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	go a.scans.Run(ctx, scanSweepInterval)
 	go a.cleanup.Run(ctx, cleanupSweepInterval)
+	go a.orders.Run(ctx, orderSweepInterval)
 	go a.alerter.Run(ctx, reachabilitySweepInterval)
 	go a.details.Run(ctx, detailSweepInterval)
 	go a.sweepAgents(ctx)

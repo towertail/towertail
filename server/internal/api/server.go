@@ -72,6 +72,8 @@ type Server struct {
 	samples       samplePublisher
 	scans         *scan.Manager
 	cleanup       *cleanup.Manager
+	orders        *cleanup.Orders
+	userEmails    UserEmails
 	dailyScans    dailyScans
 	agents        *agents.Registry
 	details       *agents.DetailManager
@@ -112,6 +114,13 @@ type Deps struct {
 	// Cleanup keeps the disk cleanup plans. Nil turns off the cleanup
 	// routes (503) and the cleanup tools.
 	Cleanup *cleanup.Manager
+	// CleanupOrders carries the signed cleanup orders. Nil turns off the
+	// order, approver and pairing routes (503). No MCP or assistant tool
+	// gets it.
+	CleanupOrders *cleanup.Orders
+	// UserEmails gives the email of a user for the trust prompt of a host.
+	// Nil sends no email.
+	UserEmails UserEmails
 	// DailyScans starts the daily disk scans. Nil turns off the daily
 	// scan routes (503).
 	DailyScans *scan.Scheduler
@@ -243,6 +252,8 @@ func New(d Deps) *Server {
 		alerter:       d.Alerter,
 		scans:         d.Scans,
 		cleanup:       d.Cleanup,
+		orders:        d.CleanupOrders,
+		userEmails:    d.UserEmails,
 		agents:        d.Agents,
 		details:       details,
 		limits:        d.Limits,
@@ -403,10 +414,12 @@ func (s *Server) registerRoutes() {
 	read.GET("/disk-scans/:job", s.handleGetDiskScan)
 	read.GET("/disk-scans/:job/result", s.handleGetDiskScanResult)
 	read.GET("/agents/details/:job", s.handleGetAgentDetail)
-	// Cleanup plans delete nothing. No route approves a plan.
+	// Cleanup plans delete nothing. Only a signed order deletes (below).
 	read.GET("/nodes/:id/cleanup-plans", s.handleListCleanupPlans, s.needCleanup)
 	read.POST("/nodes/:id/cleanup-plans/draft", s.handleCleanupDraft, s.needCleanup)
 	read.GET("/cleanup-plans/:plan", s.handleGetCleanupPlan, s.needCleanup)
+	read.GET("/cleanup-orders/:order", s.handleGetCleanupOrder, s.needOrders)
+	read.GET("/nodes/:id/cleanup-policy", s.handleCleanupPolicy, s.needOrders)
 
 	viewer := requireRole(store.RoleViewer)
 	write.POST("/auth/logout", s.handleLogout, viewer)
@@ -445,6 +458,17 @@ func (s *Server) registerRoutes() {
 	write.PUT("/settings", s.handlePutSettings, admin)
 	write.PUT("/nodes/:id/rules", s.handlePutNodeRules, admin)
 	write.POST("/rules/import", s.handleImportRules, admin)
+	// Signed cleanup orders: user sessions only, never an API key or an
+	// OAuth (MCP) token. Each approve needs a passkey assertion.
+	write.GET("/cleanup/approvers", s.handleListApprovers, viewer, s.needOrders)
+	write.POST("/cleanup/approvers/options", s.handleApproverOptions, admin, s.needOrders)
+	write.POST("/cleanup/approvers", s.handleRegisterApprover, admin, s.needOrders)
+	write.DELETE("/cleanup/approvers/:id", s.handleDeleteApprover, admin, s.needOrders)
+	write.GET("/cleanup/pairings/:code", s.handleGetPairing, admin, s.needOrders)
+	write.POST("/cleanup/pairings/:code/options", s.handlePairingOptions, admin, s.needOrders)
+	write.POST("/cleanup/pairings/:code", s.handleCompletePairing, admin, s.needOrders)
+	write.POST("/cleanup-plans/:plan/orders", s.handleCreateCleanupOrder, admin, s.needOrders)
+	write.POST("/cleanup-orders/:order/approve", s.handleApproveCleanupOrder, admin, s.needOrders)
 	write.GET("/rules/backups", s.handleListRulesBackups, admin)
 	write.POST("/rules/backups/:id/restore", s.handleRestoreRulesBackup, admin)
 	if s.channels != nil {
@@ -490,6 +514,10 @@ func (s *Server) registerRoutes() {
 	samplerGroup.POST("/disk-scans/:job/progress", s.handleDiskScanProgress)
 	samplerGroup.PUT("/disk-scans/:job/result", s.handlePutDiskScanResult)
 	samplerGroup.PUT("/agents/:job/detail", s.handleAgentDetailResult)
+	samplerGroup.POST("/sampler/cleanup-trust", s.handleSamplerTrustStart, s.needOrders)
+	samplerGroup.GET("/sampler/cleanup-trust/:pairing", s.handleSamplerTrustPoll, s.needOrders)
+	samplerGroup.PUT("/sampler/cleanup-policy", s.handlePutCleanupPolicy, s.needOrders)
+	samplerGroup.PUT("/cleanup-orders/:order/report", s.handleCleanupReport, s.needOrders)
 
 	// MCP: the stateless handler gives 405 for GET and DELETE, so only
 	// POST is routed. /mcp/v1 serves the frozen tool set. The OPTIONS

@@ -38,6 +38,9 @@ type Node struct {
 	Favorite       bool            `json:"favorite"`
 	// AllowDiskScan lets a user start a disk scan on the node. It is off by default.
 	AllowDiskScan bool `json:"allowDiskScan"`
+	// AllowCleanup lets an admin send a signed cleanup order to the node.
+	// It is off by default. The host file of the sampler is the real guard.
+	AllowCleanup bool `json:"allowCleanup"`
 	// DailyScan is the daily disk scan setting. Only the daily scan routes change it.
 	DailyScan *DailyScan `json:"dailyScan,omitempty"`
 	// HideProcFolders tells push samplers not to send process folders.
@@ -625,6 +628,7 @@ const (
 	ControlKindKillProcess = schema.ControlKindKillProcess
 	ControlKindDiskScan    = schema.ControlKindDiskScan
 	ControlKindAgentDetail = schema.ControlKindAgentDetail
+	ControlKindDiskCleanup = schema.ControlKindDiskCleanup
 )
 
 // ControlMessage is an out-of-band command for a specific node's sampler.

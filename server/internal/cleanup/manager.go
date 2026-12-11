@@ -48,8 +48,10 @@ type Manager struct {
 	scans  ScanReader
 	gate   Gate
 	notify Notifier
-	log    *slog.Logger
-	now    func() time.Time
+	// policies marks the items that the host does not allow. Nil marks none.
+	policies PolicyReader
+	log      *slog.Logger
+	now      func() time.Time
 }
 
 // NewManager makes a Manager. A nil gate permits all orgs. A nil notifier
@@ -92,7 +94,10 @@ func (m *Manager) Draft(ctx context.Context, orgID, nodeID uuid.UUID, jobID *uui
 	}
 	p, err := Build(nodeID, job.ID, r, *job.FinishedTS, sel)
 	p.OrgID = orgID
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	return p, m.markBlocked(ctx, &p)
 }
 
 // job gives the named job, or the newest done full job of the node.

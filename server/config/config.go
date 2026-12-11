@@ -33,6 +33,7 @@ type Config struct {
 	Sampler    SamplerConfig
 	Stream     StreamConfig
 	MCP        MCPConfig
+	Cleanup    CleanupConfig
 	// Assistant comes from the env var TT_ASSISTANT (one JSON object), so
 	// koanf does not decode it.
 	Assistant AssistantConfig `koanf:"-"`
@@ -53,6 +54,54 @@ type MCPConfig struct {
 	// AppURL is the base URL of the dashboard. The MCP tools search and
 	// fetch use it for the url of a result. Empty means no url.
 	AppURL string `koanf:"app_url"`
+}
+
+// CleanupConfig is the WebAuthn relying party of the signed cleanup
+// orders. An empty RPID turns off the passkey routes.
+type CleanupConfig struct {
+	// RPID is the WebAuthn RP ID, for example towertail.com.
+	RPID string `koanf:"rp_id"`
+	// Origins are the web origins that can sign. Empty gives https://<rp_id>.
+	Origins []string `koanf:"origins"`
+}
+
+// normalize sets the default origin and checks that each origin is on the
+// RP ID or below it.
+func (c *CleanupConfig) normalize() error {
+	c.RPID = strings.ToLower(strings.TrimSpace(c.RPID))
+	if c.RPID == "" {
+		c.Origins = nil
+		return nil
+	}
+	if strings.ContainsAny(c.RPID, ":/ ") {
+		return fmt.Errorf("cleanup.rp_id %q must be a host name", c.RPID)
+	}
+	// An env var gives one text with commas.
+	var origins []string
+	for _, o := range c.Origins {
+		for _, part := range strings.Split(o, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				origins = append(origins, part)
+			}
+		}
+	}
+	c.Origins = origins
+	if len(c.Origins) == 0 {
+		c.Origins = []string{"https://" + c.RPID}
+	}
+	for i, o := range c.Origins {
+		o = strings.TrimRight(o, "/")
+		u, err := url.Parse(o)
+		local := u != nil && u.Scheme == "http" && u.Hostname() == "localhost"
+		if err != nil || (u.Scheme != "https" && !local) || u.Path != "" || u.Host == "" {
+			return fmt.Errorf("cleanup.origins: %q must be an https origin", o)
+		}
+		if h := u.Hostname(); h != c.RPID && !strings.HasSuffix(h, "."+c.RPID) {
+			return fmt.Errorf("cleanup.origins: %q is not on the RP ID %s", o, c.RPID)
+		}
+		c.Origins[i] = o
+	}
+	return nil
 }
 
 // OAuth tells if the MCP server accepts OAuth tokens.
@@ -277,6 +326,9 @@ func Load(path string) (*Config, error) {
 	}
 	cfg.MCP.ResourceURL = strings.TrimRight(cfg.MCP.ResourceURL, "/")
 	if err := cfg.MCP.validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Cleanup.normalize(); err != nil {
 		return nil, err
 	}
 	if cfg.Assistant, err = loadAssistant(os.Getenv); err != nil {

@@ -13,9 +13,17 @@ import (
 	"github.com/towertail/towertail/server/store"
 )
 
-var bucketPlans = []byte("cleanup_plans")
+var (
+	bucketPlans     = []byte("cleanup_plans")
+	bucketApprovers = []byte("cleanup_approvers")
+	bucketPairings  = []byte("cleanup_pairings")
+	bucketOrders    = []byte("cleanup_orders")
+	bucketPolicies  = []byte("cleanup_policies")
+)
 
-// Store keeps the plans in the Bolt file of the scan store. Key = plan id.
+// Store keeps the plans, approver keys, pairings, orders and host
+// policies in the Bolt file of the scan store. The key of each value is
+// its id (a node id for a policy).
 type Store struct {
 	db *bolt.DB
 }
@@ -23,8 +31,12 @@ type Store struct {
 // NewStore makes the bucket when it is not there.
 func NewStore(db *bolt.DB) (*Store, error) {
 	err := db.Update(func(tx *bolt.Tx) error {
-		_, err := tx.CreateBucketIfNotExists(bucketPlans)
-		return err
+		for _, b := range [][]byte{bucketPlans, bucketApprovers, bucketPairings, bucketOrders, bucketPolicies} {
+			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -179,4 +191,38 @@ func putPlan(b *bolt.Bucket, p Plan) error {
 		return err
 	}
 	return b.Put(p.ID[:], data)
+}
+
+// getJSON reads the value of id into v. A missing value gives store.ErrNotFound.
+func getJSON(b *bolt.Bucket, id uuid.UUID, v any) error {
+	data := b.Get(id[:])
+	if data == nil {
+		return store.ErrNotFound
+	}
+	return json.Unmarshal(data, v)
+}
+
+func putJSON(b *bolt.Bucket, id uuid.UUID, v any) error {
+	if id == uuid.Nil {
+		return errors.New("cleanup: value has no id")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return b.Put(id[:], data)
+}
+
+// all gives each value of the bucket.
+func all[T any](b *bolt.Bucket) ([]T, error) {
+	var out []T
+	err := b.ForEach(func(_, data []byte) error {
+		var v T
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		out = append(out, v)
+		return nil
+	})
+	return out, err
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/towertail/sampler/pkg/schema"
 
+	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/internal/hub"
 	"github.com/towertail/towertail/server/internal/scan"
@@ -23,6 +24,9 @@ type cleanupEnv struct {
 	node                   uuid.UUID
 	job                    uuid.UUID
 	viewer, member, apiKey string
+	admin, sampler         string
+	adminID                uuid.UUID
+	orders                 *cleanup.Orders
 }
 
 func newCleanupEnv(t *testing.T, gate scan.PlanGate) *cleanupEnv {
@@ -40,13 +44,16 @@ func newCleanupEnv(t *testing.T, gate scan.PlanGate) *cleanupEnv {
 	h := hub.New(log, hub.Options{})
 	scans := scan.NewManager(scanStore, e.st, h, gate, nil, log, nil)
 	viewer, member := uuid.New(), uuid.New()
+	e.adminID = uuid.New()
+	plans := cleanup.NewManager(planStore, scans, scans, h, log, nil)
+	plans.UsePolicies(planStore)
+	e.orders = cleanup.NewOrders(planStore, plans, e.st, e.st, scans, h, config.CleanupConfig{RPID: "towertail.com", Origins: []string{"https://app.towertail.com"}}, log, nil)
 	e.serve(Deps{
-		Log: log, Hub: h, Scans: scans,
-		Cleanup: cleanup.NewManager(planStore, scans, scans, h, log, nil),
-		Roles:   mapRoles{viewer: store.RoleViewer, member: store.RoleMember},
+		Log: log, Hub: h, Scans: scans, Cleanup: plans, CleanupOrders: e.orders,
+		Roles: mapRoles{viewer: store.RoleViewer, member: store.RoleMember, e.adminID: store.RoleAdmin},
 	})
 	ctx := context.Background()
-	if err := e.st.PutNode(ctx, store.ZeroOrg, store.Node{ID: e.node, DisplayName: "web", Kind: "ssh"}); err != nil {
+	if err := e.st.PutNode(ctx, store.ZeroOrg, store.Node{ID: e.node, DisplayName: "web", Kind: "ssh", MachineID: "m-1", AllowCleanup: true}); err != nil {
 		t.Fatal(err)
 	}
 	res := schema.ScanResult{T: schema.ScanLineResult, V: 1, Root: "/", Recs: []schema.ScanRec{
@@ -75,7 +82,8 @@ func newCleanupEnv(t *testing.T, gate scan.PlanGate) *cleanupEnv {
 		}
 		return raw
 	}
-	e.viewer, e.member = user(viewer), user(member)
+	e.viewer, e.member, e.admin = user(viewer), user(member), user(e.adminID)
+	e.sampler = e.issue(store.ZeroOrg, store.TokenKindSampler, &e.node)
 	e.apiKey = e.issue(store.ZeroOrg, store.TokenKindAPI, nil)
 	return e
 }

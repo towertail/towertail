@@ -161,6 +161,17 @@ Base path `/v1`. Authed unless otherwise marked.
 | POST | `/v1/nodes/{id}/cleanup-plans` | `CleanupPlanRequest` | `CleanupPlanReply` (201, or 200 when `same` is `true`) | member |
 | GET | `/v1/cleanup-plans/{plan}` | — | `CleanupPlan` | viewer |
 | POST | `/v1/cleanup-plans/{plan}/dismiss` | — | `CleanupPlan` | member |
+| GET | `/v1/cleanup/approvers` | — | `ApproverList`: the approver passkeys of the user (see §3.6) | viewer, session |
+| POST | `/v1/cleanup/approvers/options` | — | `PasskeyCreationOptions` | admin, session |
+| POST | `/v1/cleanup/approvers` | `ApproverRegistration` | `ApproverOut` (201) | admin, session |
+| DELETE | `/v1/cleanup/approvers/{id}` | — | 204. Only a key of the user | admin, session |
+| GET | `/v1/cleanup/pairings/{code}` | — | `CleanupPairing` | admin, session |
+| POST | `/v1/cleanup/pairings/{code}/options` | — | `PasskeyRequestOptions` | admin, session |
+| POST | `/v1/cleanup/pairings/{code}` | `CleanupApproval` | `CleanupPairingReply` | admin, session |
+| POST | `/v1/cleanup-plans/{plan}/orders` | `{ "item_ids": [..] }` | `CleanupOrderReply` (201) | admin, session |
+| POST | `/v1/cleanup-orders/{order}/approve` | `CleanupApproval` | `CleanupOrder` | admin, session |
+| GET | `/v1/cleanup-orders/{order}` | — | `CleanupOrder` | viewer |
+| GET | `/v1/nodes/{id}/cleanup-policy` | — | `CleanupPolicy` | viewer |
 | GET | `/v1/nodes/{id}/daily-scan` | — | `DailyScan` (see §3.1, "Daily scan"). 503 when the server has no disk scans | viewer |
 | PUT | `/v1/nodes/{id}/daily-scan` | `DailyScanPut` | `DailyScan`. 400 for an hour out of 0 to 23, 402 `plan_limit` and 409 (see §3.1) | admin |
 | POST | `/v1/nodes/{id}/daily-scan/hint` | `{ "action": "later" \| "never" }` | 204. Hides the low-disk suggestion of the host (see §3.1). 400 for another action | member |
@@ -194,6 +205,10 @@ Base path `/v1`. Authed unless otherwise marked.
 | POST | `/v1/disk-scans/{job}/progress` | one scan line: `progress`, `error` or `cancelled` | `{ "cancel": bool }` |
 | PUT | `/v1/disk-scans/{job}/result` | the scan `result` line, gzip, 16 MiB at most | 204 |
 | PUT | `/v1/agents/{job}/detail` | `AgentDetail` (no wrapper), 2 MiB at most, gzip allowed | 204 |
+| POST | `/v1/sampler/cleanup-trust` | `CleanupTrustStart` | `CleanupTrustStartResponse` (201) (see §3.6) |
+| GET | `/v1/sampler/cleanup-trust/{pairing}` | — | `CleanupTrustPoll` |
+| PUT | `/v1/sampler/cleanup-policy` | `CleanupPolicyReport`, gzip allowed | 204 |
+| PUT | `/v1/cleanup-orders/{order}/report` | `CleanupReport`, gzip allowed | 204 |
 
 A sampler token can use the disk-scan and agent-detail endpoints only for jobs of its own node. Other jobs give 403.
 
@@ -482,7 +497,7 @@ A member asks for the process tree of one AI session. The server keeps the job i
 
 ### 3.5 Cleanup plans
 
-A cleanup plan is a list of items to delete on one host. It comes from the recs of one finished full disk scan. **A plan deletes nothing.** An admin approves a plan on a device with a passkey. No route, tool or schedule of this section approves a plan or sends an order to the sampler.
+A cleanup plan is a list of items to delete on one host. It comes from the recs of one finished full disk scan. **A plan deletes nothing.** An admin approves a plan on a device with a passkey (§3.6). No route, tool or schedule of this section approves a plan or sends an order to the sampler.
 
 **Build.** The server reads the result of the scan job (`job_id`). With no `job_id`, it uses the newest `done` job of the node that has no `refresh_of`, has a finish time and has a result. A named job that is not such a job gives 400. No such job gives 409 `no_scan`. Each rec of the result with `items` gives items to the plan:
 
@@ -500,19 +515,56 @@ A cleanup plan is a list of items to delete on one host. It comes from the recs 
 
 **Request.** `POST /v1/nodes/{id}/cleanup-plans` builds the plan again from the same input. A `digest` that is not empty must match the new build (no case), else 409 `digest_mismatch`. Send the digest of the draft that the user saw. A pending plan of the same node with the same digest gives that plan with `same: true` and 200. Else the server stores a new plan with the state `pending` and gives 201. `note` is 500 characters at most. `client` is `web`, `mac` or `windows`; other values give `api`. A node has 20 pending plans at most, else 409 `too_many_plans`.
 
-**States.** `draft` (not stored), `pending`, `ordered`, `done`, `dismissed` and `expired`. Only `pending` comes from this section; `ordered` and `done` are for the approval. A pending plan expires 7 days after `created_ts` (`expires_ts`). A member dismisses a pending plan (`dismissed_by`). A plan that is not pending gives 409 `conflict`. The server deletes a plan 30 days after it ended. It checks expiry each 10 min.
+**States.** `draft` (not stored), `pending`, `ordered`, `done`, `dismissed` and `expired`. Only `pending` comes from this section; `ordered` and `done` come from the signed orders of §3.6. A pending plan expires 7 days after `created_ts` (`expires_ts`). A member dismisses a pending plan (`dismissed_by`). A plan that is not pending gives 409 `conflict`. The server deletes a plan 30 days after it ended. It checks expiry each 10 min.
 
 **Plan and errors.** The plan of the org must permit DiskCare (Solo or Team in the cloud), else 402 `plan_limit` on all routes of this section. A self-hosted server allows it. A server with no cleanup store gives 503 `cleanup_unavailable`. A plan or a node of another org gives 404.
 
 `CleanupPlan` is `{ id?, node_id, job_id, state, source?, requested_by?, client?, note?, digest, total_bytes, items, skipped, scan_finished_ts, created_ts?, expires_ts?, updated_ts?, dismissed_by?, order_id? }`. `source` is `user`, `ai` or `rules`. `requested_by` is the user, else the token. A draft has no `id`, `created_ts`, `expires_ts` and `updated_ts`.
 
-`CleanupPlanItem` is `{ id, rec_id, label, group, kind?, regen?, action, path, glob?, bytes, fp, params?, blocked? }`. `fp` is the `Fingerprint` of the item (`dev`, `ino`, `kind`, `size`, `mtime`). `blocked` is a reason; a blocked item cannot go into an order.
+`CleanupPlanItem` is `{ id, rec_id, label, group, kind?, regen?, action, path, glob?, bytes, fp, params?, blocked? }`. `fp` is the `Fingerprint` of the item (`dev`, `ino`, `kind`, `size`, `mtime`). `blocked` is a reason; a blocked item cannot go into an order. The server sets it from the last policy of the host (§3.6): `cleanup is off on this host`, `this action is not allowed on this host` or `not in an allowed folder on this host`.
 
 `CleanupPlanSkip` is `{ rec_id, label, path, bytes, reason }`.
 
 `CleanupDraftRequest` is `{ job_id?, rec_ids?, item_ids?, review? }`. `CleanupPlanRequest` has the same keys and `digest?`, `note?` and `client?`. `CleanupPlanReply` is `{ plan, same }`. `CleanupPlanList` is `{ plans }`.
 
 The server sends `cleanup_plan_updated` (§4) when it stores, dismisses or expires a plan.
+
+### 3.6 Signed cleanup orders
+
+An order deletes the items of a pending plan on its host. **The server cannot sign.** An admin signs the order with an approver passkey (WebAuthn ES256, user verification required). The sampler checks the signature with the keys of its host file (`~/.towertail/cleanup.yaml`) and deletes only then. The server checks each approval first, but only to stop a bad order early. The sampler is the real gate (sampler wire format §3.5 and §3.8).
+
+**Who.** The routes of this section take user sessions only: no API key, no OAuth (MCP) token, no token without a user (the bootstrap token). Creating and approving need the admin role. No MCP tool and no assistant tool creates or approves an order.
+
+**Setup.** `cleanup.rp_id` (env `TT_CLEANUP__RP_ID`) is the WebAuthn RP ID. `cleanup.origins` (env `TT_CLEANUP__ORIGINS`, comma separated) are the web origins that can sign; default `https://<rp_id>`. Each origin must be https on the RP ID or below it (`http://localhost` is allowed). The cloud uses `towertail.com` and `https://app.towertail.com,https://towertail.com`. With no RP ID, the passkey, pairing and order routes give 503 `unavailable`. A self-hosted server can set its own RP ID. The plan of the org must permit DiskCare, else 402 `plan_limit`. The node switch `allowCleanup` (`PUT /v1/nodes/{id}`, admin) is off by default. A client that does not send the key keeps the stored value.
+
+**Base64.** Each byte value (challenge, credential id, user id, authenticator data, client data, signature, a public key in a request) is base64url with no padding. A public key in a reply (`ApproverOut.public_key`, the trust key of the sampler) is standard base64 of the SPKI DER.
+
+**Approver passkeys.** Approver passkeys are not sign-in passkeys. Their user handle is `SHA-256("towertail-cleanup-approver-v1" ‖ user uuid bytes)[0:16]`, so a new approver passkey does not replace a sign-in passkey. The approve and pairing options name only approver credentials. A sign-in flow must never name an approver credential.
+
+1. `POST /v1/cleanup/approvers/options` gives `PasskeyCreationOptions` `{ challenge, rp_id, rp_name, user_id, user_name, user_display_name, exclude_credentials, pub_key_alg: -7, user_verification: "required", resident_key: "required", timeout }`. The challenge is random, for one use, and lives 5 min.
+2. The client calls `navigator.credentials.create` and sends `ApproverRegistration` `{ name, credential_id, public_key, client_data_json }` to `POST /v1/cleanup/approvers`. `public_key` is the SPKI of `response.getPublicKey()`. The server checks `type` `webauthn.create`, the challenge, an allowed origin and no `crossOrigin`. It needs an ECDSA P-256 key. It does not check attestation: the pin on the host is the trust step. `name` has 1 to 64 bytes and no control characters (C0, DEL, C1, bidi controls), else 400. A wrong challenge or origin gives 400 `bad_request` "The passkey check failed.".
+3. The reply is `ApproverOut` `{ id, name, credential_id, public_key, fingerprint, rp_id, created_ts, last_used_ts? }`. `fingerprint` is `SHA256:` and the base64 (standard, no padding) of SHA-256 of the SPKI DER, as `ssh-keygen -l`.
+
+**Trust a host (pairing).** On the host, `towertail-sampler cleanup trust` sends `POST /v1/sampler/cleanup-trust` `{ name, machine_id }` and shows a 6-character code (no 0, O, 1, I). The machine id must be the machine id of the node, else 409 `wrong_host`. A pairing lives 10 min. A new pairing expires the open pairing of the node.
+
+1. `GET /v1/cleanup/pairings/{code}` gives `CleanupPairing` `{ id, code, node_id, host_name, name, machine_id, state, expires_ts }`. The code has no case. Five wrong codes in an org expire the open pairings of the org and give 429 `too_many_tries` for 10 min.
+2. The client computes the challenge itself: SHA-256 of the netstrings `towertail-cleanup-trust-v1`, `id` and `node_id` (lowercase UUID text), as `26:towertail-cleanup-trust-v1,36:<id>,36:<node_id>,`. `POST /v1/cleanup/pairings/{code}/options` gives `PasskeyRequestOptions` `{ challenge, rp_id, allow_credentials, user_verification: "required", timeout }` with this challenge and the approver credentials of the user (409 `no_keys` when the user has none). The client signs only when the challenge is its own value.
+3. `POST /v1/cleanup/pairings/{code}` with a `CleanupApproval` (the assertion) gives `CleanupPairingReply` `{ pairing, approver }`. The person compares `approver.fingerprint` with the terminal of the host.
+4. The sampler polls `GET /v1/sampler/cleanup-trust/{pairing}`: `{ "state": "waiting" }`, then one time `{ "state": "ready", "key": { name, user, credential_id, public_key, rp_id, origins, node_id } }`, then `expired`. `user` is the email of the owner when the server knows it. A pairing of another node gives 404.
+
+**Host policy.** The sampler sends `PUT /v1/sampler/cleanup-policy` (`CleanupPolicyReport`, `v` 1) at start and after each change. `GET /v1/nodes/{id}/cleanup-policy` gives `CleanupPolicy` `{ reported, allow_cleanup, policy?, updated_ts? }`.
+
+**Create.** `POST /v1/cleanup-plans/{plan}/orders` with `{ "item_ids": [..] }` (1 to 500 items of the plan, each one time). The plan must be `pending` (409 `conflict`). The node must have `allowCleanup` and a machine id, and its policy must be there, with `enabled`, no `error` and not `runs_as_root` (409 `cleanup_off` with the reason). Each item must not be blocked by the policy (400). The sum of the item bytes must be at most `max_bytes_per_order` (409 `too_large`). The user must have an approver passkey that the host pinned (a fingerprint in `policy.approvers`), else 409 `no_keys`. The reply is `CleanupOrderReply` `{ order, options }` (201). The order lives 15 min. `options.challenge` is the base64url of `OrderHash(order.order)` and `options.allow_credentials` are the approver credentials of the user that the host pinned.
+
+**Approve.** The client computes `OrderHash` of `order.order` itself (sampler wire format §3.5, fixture `cleanup-order-v1.json`). It signs only when the hash is the challenge of the options and the items of `order.order` are the items on the screen. It sends the assertion as `CleanupApproval` `{ credential_id, authenticator_data, client_data_json, signature }` to `POST /v1/cleanup-orders/{order}/approve`. The server checks that the key is of the user and pinned on the host (400 `unknown_key`), and the assertion over the order hash (400 `bad_request`). An expired order gives 409 `expired`. An order that does not wait for a signature, or a second approval of the same key, gives 409 `conflict`. When the order has `required` approvals, it is `approved`, the plan is `ordered` with `order_id`, and the server puts one `disk_cleanup` control message on the queue of the node: `{ "order": order.order, "approvals": [..] }`.
+
+**Report.** The sampler sends `PUT /v1/cleanup-orders/{order}/report` (`CleanupReport`). `done` sets the order `done` and the plan `done`. `refused` sets the order `refused`. With the code `expired` or `busy` the plan goes back to `pending`, else it is `done`. A report of an order of another node gives 404. A report for an order that is not `approved` gives 409, except a late report of an order that the sweep expired. A report with `bad_signature`, `unknown_key` or `wrong_host` writes an audit line at warn level.
+
+**States.** `awaiting_signature`, `approved`, `done`, `refused` and `expired`. An order that no one signs in 15 min becomes `expired`. An `approved` order with no report 1 h after its expiry becomes `expired` with the reason `the host did not answer`, and its plan goes back to `pending`. The server checks each minute and deletes an ended order after 30 days.
+
+`CleanupOrder` is `{ id, node_id, plan_id, state, reason?, items, total_bytes, hash, nonce, issued_ts, expires_ts, created_by, required, approvals, report?, order }`. `hash` is the lowercase hex of the order hash. `order` is the exact signed object (`v`, `id`, `plan_id`, `node_id`, `machine_id`, `issued_ts`, `expires_ts`, `nonce`, `plan_digest`, `items`; times in Unix seconds). `approvals` are `{ user_id, name, fingerprint, ts }`.
+
+Each create, approve, register, delete and pairing writes an audit line. The server sends `cleanup_order_updated` (§4) on each change of an order.
 
 ## 4. WebSocket messages
 
@@ -566,6 +618,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 { "type": "disk_scan_updated", "nodeId": "uuid", "job": { DiskScanJob } }
 { "type": "agent_detail_updated", "nodeId": "uuid", "agentJob": { AgentDetailJob } }
 { "type": "cleanup_plan_updated", "nodeId": "uuid", "plan": { CleanupPlan } }
+{ "type": "cleanup_order_updated", "nodeId": "uuid", "order": { CleanupOrder } }
 { "type": "pong" }
 { "type": "hello",   "hello":   { "lease": true, "renew_s": 30, "max_ttl_s": 120 } }
 { "type": "summary", "nodeId": "uuid", "summary": { LiveSummary } }
@@ -575,7 +628,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 
 `sample` is for legacy mode. `hello`, `summary`, `detail` and `lease` are for lease mode.
 
-Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated`, `agent_detail_updated` and `cleanup_plan_updated` go to the clients that see the node. `cleanup_plan_updated` is a notification only: it approves nothing. `agent_detail_updated` always reaches a lease client too. The server sends `disk_scan_updated` on each state change, and for progress at most once each 2 s for each job.
+Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated`, `cleanup_order_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated` and `cleanup_order_updated` go to the clients that see the node. `cleanup_plan_updated` is a notification only: it approves nothing. `agent_detail_updated` always reaches a lease client too. The server sends `disk_scan_updated` on each state change, and for progress at most once each 2 s for each job.
 
 **`hello`.** The first frame of a lease connection. `renew_s` is the time between two `view` frames. `max_ttl_s` is the largest `ttl`. A client that asked for lease mode and gets no `hello` knows that the server is old. Then it uses the `sample` frames.
 
