@@ -88,8 +88,10 @@ final class CloudAccount {
         return endpoint.port.map { "\(host):\($0)" } ?? host
     }
 
-    /// The web dashboard: `api.` in the host becomes `app.`.
-    var dashboardURL: URL {
+    var dashboardURL: URL { Self.dashboardURL(for: endpoint) }
+
+    /// The web dashboard of an API endpoint: `api.` in the host becomes `app.`.
+    nonisolated static func dashboardURL(for endpoint: URL) -> URL {
         guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
               let host = parts.host, host.hasPrefix("api.") else { return endpoint }
         parts.host = "app." + host.dropFirst(4)

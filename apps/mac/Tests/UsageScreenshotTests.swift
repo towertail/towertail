@@ -390,7 +390,7 @@ final class UsageScreenshotTests: XCTestCase {
     // MARK: Cleanup plans
 
     private func plansModel(_ api: FakeCleanupPlanAPI) async -> CleanupPlansModel {
-        let m = CleanupPlansModel(nodeID: FakeCleanupPlanAPI.nodeID, api: api)
+        let m = CleanupPlansModel(nodeID: FakeCleanupPlanAPI.nodeID, api: api, webURL: URL(string: "https://app.towertail.com"))
         await m.load()
         return m
     }
@@ -443,5 +443,50 @@ final class UsageScreenshotTests: XCTestCase {
         let mismatch = await plansModel(FakeCleanupPlanAPI(draft: bad))
         await mismatch.newDraft()
         try renderFitting(CleanupPlanSheet(model: mismatch, hostLabel: "mbp"), name: "cleanup-plan-sheet-mismatch")
+    }
+
+    // MARK: Signed orders
+
+    /// A pending plan: "Approve in browser" opens the web page that signs.
+    func testCleanupOrderSheets() async throws {
+        let pending = FakeCleanupPlanAPI.samplePlan(state: .pending)
+        let approve = await plansModel(FakeCleanupPlanAPI(plans: [pending]))
+        approve.show(pending)
+        try renderFitting(CleanupPlanSheet(model: approve, hostLabel: "mbp"), name: "cleanup-order-approve")
+
+        var ordered = FakeCleanupPlanAPI.samplePlan(state: .done)
+        let done = FakeCleanupPlanAPI.sampleOrder(ordered, state: .done)
+        ordered.orderID = done.id
+        let api = FakeCleanupPlanAPI(plans: [ordered])
+        api.orders = [done]
+        let doneModel = await plansModel(api)
+        doneModel.show(ordered)
+        await doneModel.refresh(for: ordered)
+        try renderFitting(CleanupPlanSheet(model: doneModel, hostLabel: "mbp"), name: "cleanup-order-done")
+
+        let refused = await plansModel(FakeCleanupPlanAPI(plans: [pending]))
+        refused.apply(FakeCleanupPlanAPI.sampleOrder(pending, state: .refused))
+        refused.show(pending)
+        try renderFitting(CleanupPlanSheet(model: refused, hostLabel: "mbp"), name: "cleanup-order-refused")
+    }
+
+    /// Cleanup is off on the host: one line in the list and in the sheet.
+    func testCleanupOff() async throws {
+        let pending = FakeCleanupPlanAPI.samplePlan(state: .pending)
+        let api = FakeCleanupPlanAPI(plans: [pending, FakeCleanupPlanAPI.samplePlan(state: .expired)])
+        api.policy = CleanupPolicy(reported: false, allowCleanup: false)
+        let off = await plansModel(api)
+        let admin = FakeCleanupPlanAPI(plans: [pending])
+        admin.policy = CleanupPolicy(reported: true, allowCleanup: false, policy: FakeCleanupPlanAPI.readyPolicy.policy)
+        let adminOnly = await plansModel(admin)
+        let view = VStack(alignment: .leading, spacing: 18) {
+            CleanupPlansList(model: off, hostLabel: "mbp")
+            CleanupPlansList(model: adminOnly, hostLabel: "mbp")
+        }
+        .frame(width: 388)
+        .padding(16)
+        try renderFitting(view, name: "cleanup-off-list")
+        off.show(pending)
+        try renderFitting(CleanupPlanSheet(model: off, hostLabel: "mbp"), name: "cleanup-off-sheet")
     }
 }

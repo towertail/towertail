@@ -372,6 +372,18 @@ final class RemoteClient {
         return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
     }
 
+    // MARK: - Cleanup orders (docs/wire.md §3.6). The app reads them; the web signs.
+
+    func cleanupOrder(id: UUID) async throws -> CleanupOrder {
+        let data = try await cleanupCall("GET", "/v1/cleanup-orders/\(id.uuidString)", body: nil)
+        return try decode(CleanupOrder.self, data, using: SampleCodec.decoder())
+    }
+
+    func cleanupPolicy(nodeID: UUID) async throws -> CleanupPolicy {
+        let data = try await cleanupCall("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-policy", body: nil)
+        return try decode(CleanupPolicy.self, data, using: SampleCodec.decoder())
+    }
+
     /// The body of the draft and the request routes. Nil keys are left out.
     private struct CleanupDraftBody: Encodable {
         var jobID: UUID?

@@ -705,13 +705,14 @@ struct UsagePrimaryButtonStyle: ButtonStyle {
 
 /// Blue button: "Turn on daily scan", "Ask for approval".
 struct UsageAccentButtonStyle: ButtonStyle {
+    var height: CGFloat = 30
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .padding(.horizontal, 14)
-            .frame(height: 30)
+            .frame(height: height)
             .foregroundStyle(.white)
             .background(UsagePalette.accent, in: RoundedRectangle(cornerRadius: 7))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)

@@ -231,9 +231,9 @@ final class FullViewModel {
     @ObservationIgnored private var planModels: [UUID: CleanupPlansModel] = [:]
 
     /// One cleanup plan model per remote node.
-    func cleanupPlansModel(for node: Node, api: any CleanupPlanAPI, feed: CleanupPlanFeed?) -> CleanupPlansModel {
+    func cleanupPlansModel(for node: Node, api: any CleanupPlanAPI, feed: CleanupPlanFeed?, webURL: URL?) -> CleanupPlansModel {
         if let m = planModels[node.id] { return m }
-        let m = CleanupPlansModel(nodeID: node.id, api: api, feed: feed)
+        let m = CleanupPlansModel(nodeID: node.id, api: api, feed: feed, webURL: webURL)
         planModels[node.id] = m
         return m
     }

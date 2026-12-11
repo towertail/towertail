@@ -333,25 +333,39 @@ protocol CleanupPlanAPI: AnyObject {
     func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan
     func requestCleanupPlan(nodeID: UUID, jobID: UUID, itemIDs: [String], digest: String) async throws -> CleanupPlanReply
     func dismissCleanupPlan(id: UUID) async throws -> CleanupPlan
+    /// A signed order (docs/wire.md §3.6). The app only reads it.
+    func cleanupOrder(id: UUID) async throws -> CleanupOrder
+    func cleanupPolicy(nodeID: UUID) async throws -> CleanupPolicy
 }
 
-/// `cleanup_plan_updated` frames of the stream, for each node.
+/// `cleanup_plan_updated` and `cleanup_order_updated` frames of the stream, for each node.
 @MainActor
 final class CleanupPlanFeed {
-    private var subs: [UUID: (node: UUID, cont: AsyncStream<CleanupPlan>.Continuation)] = [:]
+    private let plans = NodeStreams<CleanupPlan>()
+    private let orders = NodeStreams<CleanupOrder>()
 
-    func subscribe(nodeID: UUID) -> AsyncStream<CleanupPlan> {
-        let key = UUID()
-        let (stream, cont) = AsyncStream<CleanupPlan>.makeStream()
-        subs[key] = (nodeID, cont)
-        cont.onTermination = { [weak self] _ in
-            Task { @MainActor in self?.subs[key] = nil }
+    func subscribe(nodeID: UUID) -> AsyncStream<CleanupPlan> { plans.subscribe(nodeID) }
+    func subscribeOrders(nodeID: UUID) -> AsyncStream<CleanupOrder> { orders.subscribe(nodeID) }
+    func publish(_ plan: CleanupPlan) { plans.publish(plan, node: plan.nodeID) }
+    func publish(_ order: CleanupOrder) { orders.publish(order, node: order.nodeID) }
+
+    @MainActor
+    private final class NodeStreams<T: Sendable> {
+        private var subs: [UUID: (node: UUID, cont: AsyncStream<T>.Continuation)] = [:]
+
+        func subscribe(_ nodeID: UUID) -> AsyncStream<T> {
+            let key = UUID()
+            let (stream, cont) = AsyncStream<T>.makeStream()
+            subs[key] = (nodeID, cont)
+            cont.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.subs[key] = nil }
+            }
+            return stream
         }
-        return stream
-    }
 
-    func publish(_ plan: CleanupPlan) {
-        for sub in subs.values where sub.node == plan.nodeID { sub.cont.yield(plan) }
+        func publish(_ value: T, node: UUID) {
+            for sub in subs.values where sub.node == node { sub.cont.yield(value) }
+        }
     }
 }
 
@@ -406,6 +420,8 @@ final class CleanupPlansModel {
     @ObservationIgnored private let api: any CleanupPlanAPI
     @ObservationIgnored private let feed: CleanupPlanFeed?
     @ObservationIgnored let now: () -> Date
+    /// The web app. An admin approves an order there with a passkey.
+    @ObservationIgnored let webURL: URL?
 
     /// Newest first.
     private(set) var plans: [CleanupPlan] = []
@@ -421,11 +437,18 @@ final class CleanupPlansModel {
     var error: String?
     /// The text after a request, in the sheet.
     private(set) var requested: String?
+    /// The newest order of each plan, by plan id.
+    private(set) var orders: [UUID: CleanupOrder] = [:]
+    /// The cleanup policy of the host. Nil until it loads, or when the
+    /// server has no signed orders.
+    private(set) var policy: CleanupPolicy?
 
-    init(nodeID: UUID, api: any CleanupPlanAPI, feed: CleanupPlanFeed? = nil, now: @escaping () -> Date = Date.init) {
+    init(nodeID: UUID, api: any CleanupPlanAPI, feed: CleanupPlanFeed? = nil, webURL: URL? = nil,
+         now: @escaping () -> Date = Date.init) {
         self.nodeID = nodeID
         self.api = api
         self.feed = feed
+        self.webURL = webURL
         self.now = now
     }
 
@@ -445,12 +468,66 @@ final class CleanupPlansModel {
             Logger.shared.warn("cleanup plans: load failed: \(error)", category: "cloud")
         }
         loaded = true
+        if available && !planLimit { await loadPolicy() }
+    }
+
+    /// A server with no signed orders (503) or a failed call leaves `policy` nil.
+    func loadPolicy() async {
+        do {
+            policy = try await api.cleanupPolicy(nodeID: nodeID)
+        } catch {
+            policy = nil
+            Logger.shared.debug("cleanup plans: no cleanup policy: \(error)", category: "cloud")
+        }
+    }
+
+    /// Gets the order of a plan that has one, and the policy again.
+    func refresh(for plan: CleanupPlan) async {
+        await loadPolicy()
+        guard let orderID = plan.orderID else { return }
+        do {
+            apply(try await api.cleanupOrder(id: orderID))
+        } catch {
+            Logger.shared.warn("cleanup plans: order load failed: \(error)", category: "cloud")
+        }
     }
 
     /// Reads the frames of the stream until the task ends.
     func watch() async {
         guard let feed else { return }
-        for await plan in feed.subscribe(nodeID: nodeID) { apply(plan) }
+        let plans = feed.subscribe(nodeID: nodeID)
+        let orders = feed.subscribeOrders(nodeID: nodeID)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in for await plan in plans { self.apply(plan) } }
+            group.addTask { @MainActor in for await order in orders { self.apply(order) } }
+        }
+    }
+
+    /// Keeps the newest order of its plan.
+    func apply(_ order: CleanupOrder) {
+        guard order.nodeID == nodeID else { return }
+        if let old = orders[order.planID], old.id != order.id, old.issuedTs > order.issuedTs { return }
+        orders[order.planID] = order
+    }
+
+    func order(for plan: CleanupPlan) -> CleanupOrder? { plan.id.flatMap { orders[$0] } }
+
+    /// The web page that makes and signs the order:
+    /// `<web>/hosts/<node>/cleanup/<plan>?approve=1`.
+    func approveURL(_ plan: CleanupPlan) -> URL? {
+        guard let webURL, let id = plan.id,
+              var parts = URLComponents(url: webURL, resolvingAgainstBaseURL: false) else { return nil }
+        let base = parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path
+        parts.path = base + "/hosts/\(nodeID.uuidString.lowercased())/cleanup/\(id.uuidString.lowercased())"
+        parts.queryItems = [URLQueryItem(name: "approve", value: "1")]
+        return parts.url
+    }
+
+    /// "Approve in browser" shows for a pending plan when the server has
+    /// signed orders and no order of the plan waits for the host.
+    func canApprove(_ plan: CleanupPlan) -> Bool {
+        guard plan.state == .pending, policy != nil, approveURL(plan) != nil else { return false }
+        return order(for: plan)?.state != .approved
     }
 
     /// Puts a new or changed plan into the list and into the open sheet.

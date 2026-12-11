@@ -25,7 +25,7 @@ struct DisksTab: View {
                     try await backend.updateNode(n)
                 } : nil,
                 daily: remote.map { model.dailyScanModel(for: node, api: $0.dailyScans) },
-                plans: remote.map { model.cleanupPlansModel(for: node, api: $0.cleanupPlans, feed: $0.cleanupPlanFeed) }
+                plans: remote.map { model.cleanupPlansModel(for: node, api: $0.cleanupPlans, feed: $0.cleanupPlanFeed, webURL: $0.webURL) }
             ) {
                 subTabPicker
             }

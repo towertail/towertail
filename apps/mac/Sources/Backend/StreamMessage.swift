@@ -23,6 +23,8 @@ enum StreamMessage {
     case diskScan(DiskScanJob)
     /// `cleanup_plan_updated`: a notification only. It approves nothing.
     case cleanupPlan(CleanupPlan)
+    /// `cleanup_order_updated`: the state of a signed order.
+    case cleanupOrder(CleanupOrder)
     case event(StreamEvent)
     case alertUpdated(RemoteAlert)
     case hello
@@ -68,6 +70,9 @@ enum StreamMessage {
         case "cleanup_plan_updated":
             struct Wrap: Decodable { let plan: CleanupPlan }
             return (try? SampleCodec.decoder().decode(Wrap.self, from: data)).map { .cleanupPlan($0.plan) } ?? .other
+        case "cleanup_order_updated":
+            struct Wrap: Decodable { let order: CleanupOrder }
+            return (try? SampleCodec.decoder().decode(Wrap.self, from: data)).map { .cleanupOrder($0.order) } ?? .other
         case "event":
             struct Wrap: Decodable { let event: StreamEvent }
             return (try? decoder.decode(Wrap.self, from: data)).map { .event($0.event) } ?? .other

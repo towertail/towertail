@@ -44,6 +44,9 @@ struct CleanupPlansList: View {
                         .help("Make a plan from the newest full scan. You check the items before you ask for approval.")
                 }
             }
+            if let block = model.policy?.block, !model.planLimit {
+                CleanupPolicyLine(block: block)
+            }
             if model.planLimit {
                 Text(CleanupPlanError.planLimit.errorDescription ?? "")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -75,11 +78,14 @@ struct CleanupPlansList: View {
         Button { model.show(plan) } label: {
             HStack(spacing: 8) {
                 CleanupPlanStateChip(state: plan.state)
+                if plan.state == .pending, let order = model.order(for: plan) {
+                    CleanupOrderStateChip(state: order.state)
+                }
                 Text(DiskSize.text(plan.totalBytes)).font(.system(size: 12, weight: .semibold, design: .monospaced))
                 Text("· \(plan.items.count) \(plan.items.count == 1 ? "item" : "items")")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                Text(CleanupPlanText.when(plan, now: model.now()))
+                Text(CleanupPlanText.when(plan, order: model.order(for: plan), now: model.now()))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
@@ -110,6 +116,9 @@ struct CleanupPlanSheet: View {
         }
         .frame(width: 580)
         .background(UsagePalette.card)
+        .task(id: model.review?.plan.id) {
+            if let plan = model.review?.plan, plan.id != nil { await model.refresh(for: plan) }
+        }
     }
 
     private func header(_ r: CleanupPlanReview) -> some View {
@@ -163,7 +172,9 @@ struct CleanupPlanSheet: View {
     private func itemRow(_ item: CleanupPlanItem, _ r: CleanupPlanReview) -> some View {
         let canToggle = r.canToggle(item)
         return HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(get: { r.isOn(item) }, set: { _ in model.toggle(item.id) }))
+            // A plan with an order shows the items of the order.
+            let ordered = model.order(for: r.plan).map { o in o.items.contains { $0.id == item.id } }
+            Toggle("", isOn: Binding(get: { ordered ?? r.isOn(item) }, set: { _ in model.toggle(item.id) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .tint(UsagePalette.accent)
@@ -178,6 +189,9 @@ struct CleanupPlanSheet: View {
                     .lineLimit(1).truncationMode(.middle)
                 if let blocked = item.blocked {
                     Text(blocked).font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
+                }
+                if let result = model.order(for: r.plan)?.report?.result(for: item.id) {
+                    CleanupItemResultLine(result: result)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,7 +220,30 @@ struct CleanupPlanSheet: View {
 
     @ViewBuilder
     private func actions(_ r: CleanupPlanReview) -> some View {
+        let order = model.order(for: r.plan)
+        let canApprove = model.canApprove(r.plan)
+        let block = r.plan.state == .pending ? model.policy?.block : nil
         VStack(alignment: .leading, spacing: 10) {
+            if let order {
+                CleanupOrderStatus(order: order, now: model.now())
+            }
+            if let block {
+                CleanupPolicyLine(block: block)
+            }
+            if canApprove, let url = model.approveURL(r.plan) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label("Approve in browser", systemImage: "arrow.up.forward.app")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(UsageAccentButtonStyle(height: 38))
+                .disabled(model.busy || block != nil)
+                .help("Opens the plan in the web app. You check the items and sign the order with a passkey there.")
+                Text("You approve with a passkey in the browser. Nothing is deleted until then.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
             if r.isDraft && !r.digestMatches {
                 Text("The plan of the server does not match its items. Make the plan again.")
                     .font(.system(size: 12)).foregroundStyle(UsagePalette.dangerFG)
@@ -234,7 +271,7 @@ struct CleanupPlanSheet: View {
                         .help("Stores the plan. An admin approves it on a device.")
                 }
             }
-            Text(footnote(r))
+            Text(footnote(r, approve: canApprove))
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                 .lineLimit(2)
         }
@@ -242,15 +279,20 @@ struct CleanupPlanSheet: View {
         .background(UsagePalette.footer)
     }
 
-    private func footnote(_ r: CleanupPlanReview) -> String {
+    /// With "Approve in browser", the line under the button tells what deletes.
+    private func footnote(_ r: CleanupPlanReview, approve: Bool) -> String {
         let digest = r.isDraft ? r.requestDigest : r.plan.digest
-        var s = "Nothing is deleted until an admin approves on a device."
+        guard r.isDraft || r.plan.state == .pending else { return "Digest \(digest.prefix(16))…" }
+        var lines: [String] = []
         if r.isDraft && r.selectedItems.isEmpty {
-            s = "Select at least one item."
-        } else if r.plan.state == .pending, let exp = r.plan.expiresTs {
-            s += " Expires \(CleanupPlanText.left(exp, now: model.now()))."
+            lines.append("Select at least one item.")
+        } else if !approve {
+            lines.append("Nothing is deleted until an admin approves on a device.")
         }
-        return s + "\nDigest \(digest.prefix(16))…"
+        if r.plan.state == .pending, let exp = r.plan.expiresTs {
+            lines.append("The plan expires \(CleanupPlanText.left(exp, now: model.now())).")
+        }
+        return lines.joined(separator: " ") + "\nDigest \(digest.prefix(16))…"
     }
 }
 
@@ -296,8 +338,11 @@ enum CleanupPlanText {
         item.isToolAction ? "known action \(item.action) · \(item.displayPath)" : item.displayPath
     }
 
-    /// The right side of a list row.
-    static func when(_ plan: CleanupPlan, now: Date) -> String {
+    /// The right side of a list row. A done order gives the freed bytes.
+    static func when(_ plan: CleanupPlan, order: CleanupOrder? = nil, now: Date) -> String {
+        if let order, order.state == .done, let report = order.report {
+            return "freed \(DiskSize.text(report.freedBytes))"
+        }
         switch plan.state {
         case .pending:
             if let exp = plan.expiresTs { return "expires \(left(exp, now: now))" }

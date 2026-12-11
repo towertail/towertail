@@ -10,6 +10,10 @@ final class FakeCleanupPlanAPI: CleanupPlanAPI {
     var listError: Error?
     var draftError: Error?
     var requestError: Error?
+    var orders: [CleanupOrder] = []
+    /// Nil gives 503: the server has no signed orders.
+    var policy: CleanupPolicy? = FakeCleanupPlanAPI.readyPolicy
+    private(set) var orderCalls: [UUID] = []
     var now = Date()
     private(set) var draftCalls: [(jobID: UUID?, itemIDs: [String]?, review: Bool)] = []
     private(set) var requests: [(jobID: UUID, itemIDs: [String], digest: String)] = []
@@ -68,7 +72,54 @@ final class FakeCleanupPlanAPI: CleanupPlanAPI {
         return plans[i]
     }
 
+    func cleanupOrder(id: UUID) async throws -> CleanupOrder {
+        orderCalls.append(id)
+        guard let o = orders.first(where: { $0.id == id }) else { throw CleanupPlanError.server("not found") }
+        return o
+    }
+
+    func cleanupPolicy(nodeID: UUID) async throws -> CleanupPolicy {
+        guard let policy else { throw CleanupPlanError.unavailable }
+        return policy
+    }
+
     // MARK: Sample data (the design artifact "Approved disk cleanup")
+
+    nonisolated static let readyPolicy = CleanupPolicy(
+        reported: true, allowCleanup: true,
+        policy: CleanupPolicyReport(enabled: true, allow: ["/Users/dev/Library/Developer/Xcode/DerivedData", "/Users/dev/Library/Caches"],
+                                    actions: ["delete_tree", "docker_prune_images", "go_cache_trim"],
+                                    maxBytesPerOrder: 100_000_000_000,
+                                    approvers: [.init(name: "fritz MacBook", fingerprint: "SHA256:Qm4xZ0a9sKe")]),
+        updatedTs: Date())
+
+    /// An order of the plan in the given state. A done order has a report.
+    nonisolated static func sampleOrder(_ plan: CleanupPlan, state: CleanupOrderState, now: Date = Date()) -> CleanupOrder {
+        let items = plan.items.filter { $0.blocked == nil && $0.group == "safe" }
+        var o = CleanupOrder(nodeID: plan.nodeID, planID: plan.id ?? UUID(), state: state, items: items,
+                             hash: "7c1e2a90d4b3f6e1a8c5b2d9e0f7a6c3b4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9",
+                             issuedTs: now.addingTimeInterval(-180))
+        if state != .awaitingSignature && state != .expired {
+            o.approvals = [CleanupOrderApproval(userID: UUID(), name: "fritz MacBook",
+                                                fingerprint: "SHA256:Qm4xZ0a9sKe", ts: now.addingTimeInterval(-120))]
+        }
+        switch state {
+        case .done:
+            var results = items.map { CleanupItemResult(id: $0.id, state: CleanupItemResult.deleted, freedBytes: $0.bytes) }
+            if results.count > 1 {
+                results[results.count - 1] = CleanupItemResult(id: items[items.count - 1].id, state: CleanupItemResult.skipped,
+                                                               freedBytes: 0, reason: "the folder changed since the scan")
+            }
+            o.report = CleanupReport(orderID: o.id.uuidString.lowercased(), state: "done", approvers: ["SHA256:Qm4xZ0a9sKe"],
+                                     items: results, freedBytes: results.reduce(0) { $0 + $1.freedBytes },
+                                     startedTs: "2026-12-11T09:31:00Z", durationMs: 4_200)
+        case .refused:
+            o.report = CleanupReport(orderID: o.id.uuidString.lowercased(), state: "refused", code: "unknown_key")
+        default:
+            break
+        }
+        return o
+    }
 
     nonisolated static let nodeID = UUID(uuidString: "6f1c2a7e-4b8d-4c3e-9a51-0d2b7e9f13a4")!
     nonisolated static let jobID = UUID(uuidString: "b2e4d6f8-1a3c-4e5f-8a9b-0c1d2e3f4a5b")!
