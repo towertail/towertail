@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,7 @@ type writerActions interface {
 type writerTools interface {
 	RulesEditFor(ctx context.Context, tool string, args json.RawMessage) (actions.RulesEdit, error)
 	SnoozeUntil(until, forText string, undo bool) (*time.Time, error)
+	DiskScanRequestFor(ctx context.Context, orgID uuid.UUID, node store.Node, in mcp.StartDiskScanIn) (wire.DiskScanRequest, error)
 }
 
 // writerScans is the part of scan.Manager that the writer uses.
@@ -160,11 +162,15 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 		if err != nil {
 			return assistant.Change{}, err
 		}
-		root := strings.TrimSpace(in.Root)
-		if root == "" {
-			root = "the default folder"
+		req, err := w.tools.DiskScanRequestFor(ctx, a.OrgID, n, in)
+		if err != nil {
+			return assistant.Change{}, writerError(err)
 		}
-		return alertChange(tool, input, assistant.ChangeRow{Target: n.DisplayName, Field: "disk scan", Old: "none", New: "scan of " + root}), nil
+		row := "scan of " + cmp.Or(req.Root, "the default folder")
+		if req.RefreshOf != "" {
+			row = "refresh of " + req.Root
+		}
+		return alertChange(tool, input, assistant.ChangeRow{Target: n.DisplayName, Field: "disk scan", Old: "none", New: row}), nil
 	case "mute_metric":
 		in, err := decodeInput[mcp.MuteMetricIn](input)
 		if err != nil {
@@ -390,8 +396,12 @@ func (w *assistantWriter) Apply(ctx context.Context, a assistant.Actor, c assist
 		if err != nil {
 			return ap, writerError(err)
 		}
+		req, err := w.tools.DiskScanRequestFor(ctx, actor.OrgID, n, in)
+		if err != nil {
+			return ap, writerError(err)
+		}
 		// A scan that runs already is the wanted result. A scan cannot be undone.
-		if _, err := w.scans.Request(ctx, actor.OrgID, n.ID, wire.DiskScanRequest{Root: strings.TrimSpace(in.Root)}); err != nil && !errors.Is(err, scan.ErrActive) {
+		if _, err := w.scans.Request(ctx, actor.OrgID, n.ID, req); err != nil && !errors.Is(err, scan.ErrActive) {
 			return ap, writerError(scanError(err))
 		}
 		return ap, nil

@@ -35,7 +35,7 @@ func (f *fakeScans) Request(_ context.Context, org, node uuid.UUID, req wire.Dis
 	if f.err != nil {
 		return scan.Job{}, f.err
 	}
-	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root, CreatedTS: now}
+	j := scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateQueued, Root: req.Root, RefreshOf: req.RefreshOf, CreatedTS: now}
 	f.jobs = append(f.jobs, j)
 	return j, nil
 }
@@ -78,6 +78,11 @@ func scanFixture(t *testing.T) []byte {
 		Tree: schema.ScanNode{N: "/", B: 4000, C: []schema.ScanNode{{N: "var", B: 3000, C: files}, {N: "tmp", B: 15}}},
 		Recs: []schema.ScanRec{{ID: "r1", Group: "cache", Label: "Old logs", Path: "/var/log", Bytes: 99, Elevated: true}},
 	}
+	return gzipScan(t, res)
+}
+
+func gzipScan(t *testing.T, res schema.ScanResult) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	if err := json.NewEncoder(zw).Encode(res); err != nil {
@@ -87,6 +92,213 @@ func scanFixture(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// homeScan is a result with the root /home/dev (the home folder). work
+// has a small-items node, and .cache/pip is a joined name.
+func homeScan() schema.ScanResult {
+	return schema.ScanResult{
+		T: schema.ScanLineResult, V: schema.ScanVersion, Root: "/home/dev", OS: "linux", Home: "/home/dev", ScannedBytes: 1000,
+		Limits: &schema.ScanLimits{MaxDepth: 6, MinBytes: 1000},
+		Tree: schema.ScanNode{N: "/home/dev", B: 1000, C: []schema.ScanNode{
+			{N: "work", B: 900, Cat: "code", C: []schema.ScanNode{
+				{N: "docs", B: 100},
+				{N: "app", B: 500, C: []schema.ScanNode{
+					{N: "build", B: 200},
+					{N: "src", B: 300, C: []schema.ScanNode{{N: "main.go", B: 300, F: true}}},
+				}},
+				{N: "(small)", B: 300, O: true},
+			}},
+			{N: ".cache/pip", B: 100, C: []schema.ScanNode{{N: "wheels", B: 100}}},
+		}},
+	}
+}
+
+func names(es []ScanEntry) []string {
+	var out []string
+	for _, e := range es {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+func doneJob(org, node uuid.UUID, ago time.Duration, root, refreshOf string) scan.Job {
+	return scan.Job{ID: uuid.New(), OrgID: org, NodeID: node, State: scan.StateDone, Root: root, RefreshOf: refreshOf, CreatedTS: now.Add(-ago)}
+}
+
+func TestDiskScansFolder(t *testing.T) {
+	f := newFake()
+	node := f.nodes[0].ID
+	full := doneJob(orgA, node, time.Hour, "~", "")
+	// A refresh of the folder work, newer than the full scan.
+	rs := schema.ScanResult{
+		T: schema.ScanLineResult, V: schema.ScanVersion, Root: "/home/dev/work", OS: "linux", Home: "/home/dev",
+		Tree: schema.ScanNode{N: "/home/dev/work", B: 50, C: []schema.ScanNode{{N: "app", B: 50, C: []schema.ScanNode{{N: "new", B: 50}}}}},
+	}
+	refresh := doneJob(orgA, node, time.Minute, "/home/dev/work", "~")
+	scans := &fakeScans{
+		jobs:    []scan.Job{refresh, full},
+		results: map[uuid.UUID][]byte{full.ID: gzipScan(t, homeScan()), refresh.ID: gzipScan(t, rs)},
+	}
+	cs := connectOpts(t, f, tokenA(), func(o *Options) { o.Scans = scans })
+	get := func(args map[string]any) DiskScansOut {
+		args["host"] = "web-1"
+		return decode[DiskScansOut](t, call(t, cs, "disk_scans", args))
+	}
+
+	t.Run("children largest first", func(t *testing.T) {
+		out := get(map[string]any{"job_id": full.ID.String(), "path": "/home/dev/work"})
+		fo := out.Result.Folder
+		if fo == nil || fo.Path != "/home/dev/work" || fo.Bytes != 900 || fo.Category != "code" || fo.Truncated {
+			t.Fatalf("folder = %+v", fo)
+		}
+		if got := strings.Join(names(fo.Children), ","); got != "app,(small),docs" {
+			t.Fatalf("children = %s", got)
+		}
+		app, small := fo.Children[0], fo.Children[1]
+		if app.Path != "/home/dev/work/app" || app.Bytes != 500 || len(app.Children) != 0 {
+			t.Errorf("app = %+v", app)
+		}
+		if !small.Other || small.Path != "" {
+			t.Errorf("small = %+v", small)
+		}
+		if out.Result.Top == nil || out.Result.JobID != full.ID.String() {
+			t.Errorf("result = %+v", out.Result)
+		}
+	})
+	t.Run("depth", func(t *testing.T) {
+		fo := get(map[string]any{"job_id": full.ID.String(), "path": "/home/dev/work", "depth": 2}).Result.Folder
+		app := fo.Children[0]
+		if got := strings.Join(names(app.Children), ","); got != "src,build" || len(app.Children[0].Children) != 0 {
+			t.Fatalf("app children = %s", got)
+		}
+		fo = get(map[string]any{"job_id": full.ID.String(), "path": "/home/dev/work", "depth": 3}).Result.Folder
+		if src := fo.Children[0].Children[0]; len(src.Children) != 1 || !src.Children[0].File || src.Children[0].Path != "/home/dev/work/app/src/main.go" {
+			t.Fatalf("src = %+v", src)
+		}
+		for _, d := range []int{4, -1} {
+			args := map[string]any{"host": "web-1", "path": "/home/dev/work", "depth": d}
+			if msg := failure(t, call(t, cs, "disk_scans", args)); !strings.Contains(msg, "depth must be from 1 to 3") {
+				t.Fatalf("depth %d: %q", d, msg)
+			}
+		}
+	})
+	t.Run("joined name", func(t *testing.T) {
+		fo := get(map[string]any{"job_id": full.ID.String(), "path": "/home/dev/.cache/pip"}).Result.Folder
+		if fo == nil || fo.Path != "/home/dev/.cache/pip" || len(fo.Children) != 1 || fo.Children[0].Path != "/home/dev/.cache/pip/wheels" {
+			t.Fatalf("folder = %+v", fo)
+		}
+		root := get(map[string]any{"job_id": full.ID.String(), "path": "/home/dev/"}).Result.Folder
+		if root.Path != "/home/dev" || names(root.Children)[0] != "work" || root.Children[1].Name != ".cache/pip" || root.Children[1].Path != "/home/dev/.cache/pip" {
+			t.Fatalf("root = %+v", root)
+		}
+	})
+	t.Run("home", func(t *testing.T) {
+		fo := get(map[string]any{"job_id": full.ID.String(), "path": "~/work/app"}).Result.Folder
+		if fo == nil || fo.Path != "/home/dev/work/app" || fo.Bytes != 500 {
+			t.Fatalf("folder = %+v", fo)
+		}
+		if fo := get(map[string]any{"job_id": full.ID.String(), "path": "~"}).Result.Folder; fo == nil || fo.Path != "/home/dev" {
+			t.Fatalf("home = %+v", fo)
+		}
+	})
+	t.Run("outside the tree", func(t *testing.T) {
+		msg := failure(t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "job_id": full.ID.String(), "path": "/home/dev/work/app/src/lib"}))
+		if !strings.Contains(msg, "deepest folder that the scan holds is /home/dev/work/app/src") || !strings.Contains(msg, "start_disk_scan") {
+			t.Fatalf("text = %q", msg)
+		}
+		// A file and the small-items node are not folders.
+		msg = failure(t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "job_id": full.ID.String(), "path": "/home/dev/work/app/src/main.go"}))
+		if !strings.Contains(msg, "is /home/dev/work/app/src") {
+			t.Fatalf("file: %q", msg)
+		}
+		msg = failure(t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "path": "/etc"}))
+		if !strings.Contains(msg, "no finished disk scan holds /etc") || !strings.Contains(msg, "start_disk_scan") {
+			t.Fatalf("no scan: %q", msg)
+		}
+		if msg := failure(t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "path": "work"})); !strings.Contains(msg, "absolute") {
+			t.Fatalf("relative: %q", msg)
+		}
+	})
+	t.Run("newest scan that holds the path", func(t *testing.T) {
+		out := get(map[string]any{"path": "/home/dev/work/app"})
+		r := out.Result
+		if r.JobID != refresh.ID.String() || r.RefreshOf != "~" || r.Root != "/home/dev/work" || r.Folder == nil || r.Folder.Bytes != 50 {
+			t.Fatalf("result = %+v", r)
+		}
+		if out.Jobs[0].RefreshOf != "~" || out.Jobs[1].RefreshOf != "" {
+			t.Errorf("jobs = %+v", out.Jobs)
+		}
+		// The refresh does not hold this path: the full scan answers.
+		r = get(map[string]any{"path": "/home/dev/.cache/pip"}).Result
+		if r.JobID != full.ID.String() || r.Folder == nil {
+			t.Fatalf("result = %+v", r)
+		}
+	})
+	t.Run("no path", func(t *testing.T) {
+		r := get(map[string]any{}).Result
+		if r.JobID != full.ID.String() || r.RefreshOf != "" || r.Folder != nil {
+			t.Fatalf("result = %+v", r)
+		}
+	})
+}
+
+func TestDiskScansFolderCaps(t *testing.T) {
+	f := newFake()
+	var dirs []schema.ScanNode
+	for i := range 10 {
+		var kids []schema.ScanNode
+		for j := range 30 {
+			kids = append(kids, schema.ScanNode{N: fmt.Sprintf("k%02d", j), B: int64(j + 1)})
+		}
+		dirs = append(dirs, schema.ScanNode{N: fmt.Sprintf("d%02d", i), B: int64(1000 - i), C: kids})
+	}
+	var many []schema.ScanNode
+	for i := range 60 {
+		many = append(many, schema.ScanNode{N: fmt.Sprintf("m%02d", i), B: int64(i + 1), F: true})
+	}
+	dirs = append(dirs, schema.ScanNode{N: "many", B: 10, C: many})
+	res := schema.ScanResult{Root: "/", OS: "linux", Tree: schema.ScanNode{N: "/", B: 99999, C: dirs}}
+	j := doneJob(orgA, f.nodes[0].ID, time.Hour, "", "")
+	scans := &fakeScans{jobs: []scan.Job{j}, results: map[uuid.UUID][]byte{j.ID: gzipScan(t, res)}}
+	cs := connectOpts(t, f, tokenA(), func(o *Options) { o.Scans = scans })
+	fo := decode[DiskScansOut](t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "path": "/many"})).Result.Folder
+	if len(fo.Children) != 50 || !fo.Truncated || fo.Children[0].Name != "m59" {
+		t.Fatalf("children = %d, truncated = %v", len(fo.Children), fo.Truncated)
+	}
+	fo = decode[DiskScansOut](t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "path": "/", "depth": 2})).Result.Folder
+	total := len(fo.Children)
+	for _, c := range fo.Children {
+		total += len(c.Children)
+	}
+	if len(fo.Children) != 11 || total != 200 || !fo.Truncated {
+		t.Fatalf("children = %d, total = %d, truncated = %v", len(fo.Children), total, fo.Truncated)
+	}
+	fo = decode[DiskScansOut](t, call(t, cs, "disk_scans", map[string]any{"host": "web-1", "path": "/d00"})).Result.Folder
+	if len(fo.Children) != 30 || fo.Truncated {
+		t.Fatalf("children = %d, truncated = %v", len(fo.Children), fo.Truncated)
+	}
+}
+
+func TestScanTreeWindows(t *testing.T) {
+	r := schema.ScanResult{Root: `C:\`, OS: "windows", Home: `C:\Users\Dev`, Tree: schema.ScanNode{N: `C:\`, B: 10, C: []schema.ScanNode{
+		{N: `Users\Dev`, B: 10, C: []schema.ScanNode{{N: "Docs", B: 10}}},
+	}}}
+	tr := scanTree{r}
+	for _, p := range []string{`c:\users\dev\docs`, `C:/Users/Dev/Docs/`, `~\docs`, `~/Docs`} {
+		if h := tr.find(p); h.Node == nil || h.Path != `C:\Users\Dev\Docs` || h.Segs != 3 {
+			t.Errorf("find(%q) = %+v", p, h)
+		}
+	}
+	if h := tr.find(`C:\`); h.Node == nil || h.Segs != 0 || h.Path != `C:\` {
+		t.Errorf("root = %+v", h)
+	}
+	if h := tr.find(`C:\Users`); h.Node != nil || h.Near != `C:\` {
+		t.Errorf("mid chain = %+v", h)
+	}
+	if h := tr.find(`D:\x`); h.Node != nil || h.Near != "" {
+		t.Errorf("other drive = %+v", h)
+	}
 }
 
 func TestDiskScansTool(t *testing.T) {
@@ -270,4 +482,89 @@ func TestStartDiskScanScansNil(t *testing.T) {
 	if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"})); msg != "disk scans are off" {
 		t.Fatalf("text = %q", msg)
 	}
+}
+
+func TestStartDiskScanPath(t *testing.T) {
+	e, fs := scanEnv(t, store.AIChangesAlerts)
+	full := doneJob(orgA, e.web.ID, time.Hour, "", "")
+	refresh := doneJob(orgA, e.web.ID, time.Minute, "/home/dev/work", "~")
+	rs := homeScan()
+	rs.Root, rs.Tree.N = "/home/dev/work", "/home/dev/work"
+	fs.jobs = []scan.Job{refresh, full}
+	fs.results = map[uuid.UUID][]byte{full.ID: gzipScan(t, homeScan()), refresh.ID: gzipScan(t, rs)}
+	last := func() wire.DiskScanRequest { return fs.reqs[len(fs.reqs)-1] }
+	start := func(args map[string]any) StartDiskScanOut {
+		args["host"] = "web-1"
+		return decode[StartDiskScanOut](t, call(t, e.member(t), "start_disk_scan", args))
+	}
+
+	t.Run("refresh", func(t *testing.T) {
+		out := start(map[string]any{"path": "/home/dev/work/app"})
+		r := last()
+		if r.Root != "/home/dev/work/app" || r.RefreshOf != "~" || r.MinFrac == nil || *r.MinFrac != 0 || r.MinBytes != 1000 || r.MaxDepth != 4 {
+			t.Fatalf("request = %+v", r)
+		}
+		if out.Job.RefreshOf != "~" || out.Job.Root != "/home/dev/work/app" {
+			t.Fatalf("job = %+v", out.Job)
+		}
+	})
+	t.Run("home", func(t *testing.T) {
+		start(map[string]any{"path": "~/.cache/pip"})
+		if r := last(); r.Root != "/home/dev/.cache/pip" || r.RefreshOf != "~" || r.MaxDepth != 4 {
+			t.Fatalf("request = %+v", r)
+		}
+	})
+	t.Run("given limits win", func(t *testing.T) {
+		start(map[string]any{"path": "/home/dev/work/app", "max_depth": 9, "min_bytes": 77})
+		if r := last(); r.RefreshOf != "~" || r.MaxDepth != 9 || r.MinBytes != 77 || r.MinFrac == nil {
+			t.Fatalf("request = %+v", r)
+		}
+	})
+	t.Run("root of the scan", func(t *testing.T) {
+		start(map[string]any{"path": "~"})
+		if r := last(); r.RefreshOf != "" || r.Root != "" || r.MinFrac != nil || r.MaxDepth != 0 {
+			t.Fatalf("request = %+v", r)
+		}
+	})
+	t.Run("not in a full scan", func(t *testing.T) {
+		start(map[string]any{"path": "/etc"})
+		if r := last(); r.Root != "/etc" || r.RefreshOf != "" || r.MinFrac != nil {
+			t.Fatalf("request = %+v", r)
+		}
+		// Only a refresh holds the path: a refresh is not a full scan.
+		fs.jobs = []scan.Job{refresh}
+		start(map[string]any{"path": "/home/dev/work/app", "max_depth": 2, "min_bytes": 5})
+		if r := last(); r != (wire.DiskScanRequest{Root: "/home/dev/work/app", MaxDepth: 2, MinBytes: 5}) {
+			t.Fatalf("request = %+v", r)
+		}
+	})
+	t.Run("no scan", func(t *testing.T) {
+		fs.jobs = nil
+		out := start(map[string]any{"path": "/var/log"})
+		if r := last(); r != (wire.DiskScanRequest{Root: "/var/log"}) || out.Job.RefreshOf != "" {
+			t.Fatalf("request = %+v", r)
+		}
+	})
+	t.Run("limits of the tool", func(t *testing.T) {
+		n := len(fs.reqs)
+		for args, want := range map[string]string{
+			`{"root":"/a","path":"/b"}`: "root or path",
+			`{"max_depth":21}`:          "max_depth must be from 1 to 20",
+			`{"max_depth":-1}`:          "max_depth must be from 1 to 20",
+			`{"min_bytes":-1}`:          "min_bytes",
+			`{"path":"rel/x"}`:          "absolute",
+		} {
+			in := map[string]any{"host": "web-1"}
+			if err := json.Unmarshal([]byte(args), &in); err != nil {
+				t.Fatal(err)
+			}
+			in["host"] = "web-1"
+			if msg := failure(t, call(t, e.member(t), "start_disk_scan", in)); !strings.Contains(msg, want) {
+				t.Errorf("%s: text = %q", args, msg)
+			}
+		}
+		if len(fs.reqs) != n {
+			t.Errorf("requests = %d, want %d", len(fs.reqs), n)
+		}
+	})
 }

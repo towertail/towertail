@@ -13,12 +13,13 @@ import (
 
 // v1Form is the frozen form of a tool on ToolSetV1. Description is the
 // frozen tool text. Inputs holds the frozen text of input properties by
-// name. Drop names the output properties that came after the freeze. The
-// frozen schemas come from the types of the tool, so v1 needs no copy of
-// them.
+// name. DropIn names the input properties and Drop names the output
+// properties that came after the freeze. The frozen schemas come from the
+// types of the tool, so v1 needs no copy of them.
 type v1Form struct {
 	Description string
 	Inputs      map[string]string
+	DropIn      []string
 	Drop        []string
 }
 
@@ -40,8 +41,11 @@ func frozen[In, Out any](t *sdk.Tool, h sdk.ToolHandlerFor[In, Out], f *v1Form) 
 		}
 		p.Description = text
 	}
-	out, err := jsonschema.For[Out](&jsonschema.ForOptions{})
-	if err != nil {
+	dropProps(in, f.DropIn)
+	var out *jsonschema.Schema
+	if set, ok := t.OutputSchema.(*jsonschema.Schema); ok && set != nil {
+		out = set.CloneSchemas()
+	} else if out, err = jsonschema.For[Out](&jsonschema.ForOptions{}); err != nil {
 		panic(fmt.Sprintf("mcp: tool %q: output schema: %v", t.Name, err))
 	}
 	dropProps(out, f.Drop)

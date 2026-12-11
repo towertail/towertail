@@ -15,6 +15,7 @@ import (
 
 	"github.com/towertail/towertail/server/internal/actions"
 	"github.com/towertail/towertail/server/internal/assistant"
+	"github.com/towertail/towertail/server/internal/mcp"
 	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
@@ -75,6 +76,17 @@ func (f *fakeWriterActions) IgnoreProcesses(context.Context, actions.Actor, []ac
 
 type fakeWriterTools struct {
 	inputs []json.RawMessage
+	// scanReq is the request of DiskScanRequestFor. Without it, the request has the root of the input.
+	scanReq *wire.DiskScanRequest
+	scanIn  []mcp.StartDiskScanIn
+}
+
+func (f *fakeWriterTools) DiskScanRequestFor(_ context.Context, _ uuid.UUID, _ store.Node, in mcp.StartDiskScanIn) (wire.DiskScanRequest, error) {
+	f.scanIn = append(f.scanIn, in)
+	if f.scanReq != nil {
+		return *f.scanReq, nil
+	}
+	return wire.DiskScanRequest{Root: in.Root}, nil
 }
 
 func (f *fakeWriterTools) RulesEditFor(_ context.Context, _ string, args json.RawMessage) (actions.RulesEdit, error) {
@@ -288,8 +300,36 @@ func (f *fakeWriterScans) Request(_ context.Context, org, node uuid.UUID, req wi
 }
 
 func newScanWriter(allow bool, fs writerScans) (*assistantWriter, store.Node) {
+	return newScanWriterWith(allow, &fakeWriterTools{}, fs)
+}
+
+func newScanWriterWith(allow bool, tools *fakeWriterTools, fs writerScans) (*assistantWriter, store.Node) {
 	n := store.Node{ID: uuid.New(), DisplayName: "web-1", AllowDiskScan: allow}
-	return newAssistantWriter(&fakeWriterActions{}, &fakeWriterTools{}, &fakeSuggester{}, fakeHosts{n}, fs), n
+	return newAssistantWriter(&fakeWriterActions{}, tools, &fakeSuggester{}, fakeHosts{n}, fs), n
+}
+
+func TestWriterStartDiskScanRefresh(t *testing.T) {
+	zero := 0.0
+	want := wire.DiskScanRequest{Root: "/home/dev/work", MaxDepth: 4, MinBytes: 1000, MinFrac: &zero, RefreshOf: "~"}
+	tools := &fakeWriterTools{scanReq: &want}
+	fs := &fakeWriterScans{}
+	w, n := newScanWriterWith(true, tools, fs)
+	ctx := context.Background()
+	in := json.RawMessage(`{"host":"web-1","path":"~/work"}`)
+	ch, err := w.Plan(ctx, testActor, "start_disk_scan", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := assistant.ChangeRow{ID: "r1", Target: "web-1", Field: "disk scan", Old: "none", New: "refresh of /home/dev/work", Checked: true}
+	if len(ch.Rows) != 1 || ch.Rows[0] != row || len(fs.reqs) != 0 || tools.scanIn[0].Path != "~/work" {
+		t.Fatalf("change = %+v, requests = %d, inputs = %+v", ch, len(fs.reqs), tools.scanIn)
+	}
+	if _, err := w.Apply(ctx, testActor, ch, []string{"r1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.reqs) != 1 || fs.reqs[0].RefreshOf != "~" || fs.reqs[0].Root != "/home/dev/work" || fs.reqs[0].MinFrac == nil || *fs.reqs[0].MinFrac != 0 || fs.reqs[0].MaxDepth != 4 || fs.nodes[0] != n.ID {
+		t.Fatalf("requests = %+v", fs.reqs)
+	}
 }
 
 func TestWriterStartDiskScan(t *testing.T) {
