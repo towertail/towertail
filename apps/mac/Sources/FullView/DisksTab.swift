@@ -14,6 +14,7 @@ struct DisksTab: View {
     var body: some View {
         if model.diskSubTab == .usage, let backend, let node {
             let m = model.usageModel(for: node, backend: backend, defaultScope: vm.hostOS == "linux" ? "/" : "~")
+            let remote = backend as? RemoteBackend
             DiskUsageView(
                 model: m, vm: vm, via: scanVia(node: node, backend: backend),
                 scopeChoices: ["~"] + vm.disksPerMount.mounts.sorted(),
@@ -22,7 +23,8 @@ struct DisksTab: View {
                     guard var n = nodeStore.node(withId: node.id) else { return }
                     n.allowDiskScan = true
                     try await backend.updateNode(n)
-                } : nil
+                } : nil,
+                daily: remote.map { model.dailyScanModel(for: node, api: $0.dailyScans) }
             ) {
                 subTabPicker
             }

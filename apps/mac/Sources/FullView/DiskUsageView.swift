@@ -19,6 +19,8 @@ struct DiskUsageView<Leading: View>: View {
     var allowScan = true
     /// Remote mode: sets `allowDiskScan` on the node.
     var onAllowScans: (() async throws -> Void)?
+    /// Remote mode: the daily scan of the node. Nil for local and SSH hosts.
+    var daily: DailyScanModel?
     /// The sub-tab picker, at the start of the toolbar row.
     @ViewBuilder var leading: () -> Leading
 
@@ -27,6 +29,9 @@ struct DiskUsageView<Leading: View>: View {
             toolbar
             if showFDABanner { fdaBanner }
             if via == .server, let job = model.job, !showOptIn { RemoteJobStrip(job: job) }
+            if via == .server, let daily, daily.showsCard {
+                DailyScanCard(model: daily, hostLabel: vm.hostname, onAllowScans: onAllowScans)
+            }
             stats
             HStack(alignment: .top, spacing: 16) {
                 leftCard
@@ -38,6 +43,19 @@ struct DiskUsageView<Leading: View>: View {
         .padding(.bottom, 6)
         .overlay(alignment: .bottom) { toast }
         .task(id: ObjectIdentifier(model)) { await model.attach() }
+        .task(id: dailyReloadKey) {
+            if via == .server { await daily?.load() }
+        }
+        .onChange(of: daily?.error) { _, text in
+            guard let text else { return }
+            model.notice = text
+            daily?.error = nil
+        }
+    }
+
+    /// A new job state or a new opt-in can change the daily scan state.
+    private var dailyReloadKey: String {
+        "\(model.job?.id ?? "")|\(model.job?.state.rawValue ?? "")|\(allowScan)"
     }
 
     @ViewBuilder
@@ -71,6 +89,9 @@ struct DiskUsageView<Leading: View>: View {
         HStack(spacing: 12) {
             leading()
             scopeMenu
+            if via == .server, let daily {
+                DailyScanSwitch(model: daily, onAllowScans: onAllowScans)
+            }
             Spacer()
             statusText
             if model.isRunning {

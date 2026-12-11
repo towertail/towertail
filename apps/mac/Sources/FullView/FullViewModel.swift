@@ -218,6 +218,16 @@ final class FullViewModel {
         return m
     }
 
+    @ObservationIgnored private var dailyModels: [UUID: DailyScanModel] = [:]
+
+    /// One daily scan model per remote node.
+    func dailyScanModel(for node: Node, api: any DailyScanAPI) -> DailyScanModel {
+        if let m = dailyModels[node.id] { return m }
+        let m = DailyScanModel(nodeID: node.id, api: api)
+        dailyModels[node.id] = m
+        return m
+    }
+
     @ObservationIgnored private var changesModels: [UUID: DiskChangesModel] = [:]
 
     /// One "What changed" model per node. It starts on the scope of the Usage model.

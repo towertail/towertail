@@ -27,10 +27,10 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     func render(_ model: DiskUsageModel, vm: ServerViewModel, via: ScanVia, scopes: [String], name: String,
-                allowScan: Bool = true) throws {
+                allowScan: Bool = true, daily: DailyScanModel? = nil) throws {
         let view = VStack(spacing: 14) {
             DiskUsageView(model: model, vm: vm, via: via, scopeChoices: scopes, allowScan: allowScan,
-                          onAllowScans: via == .server ? {} : nil) {
+                          onAllowScans: via == .server ? {} : nil, daily: daily) {
                 Picker("Disk view", selection: .constant(DiskSubTab.usage)) {
                     ForEach(DiskSubTab.allCases) { Text($0.displayName).tag($0) }
                 }
@@ -258,6 +258,46 @@ final class UsageScreenshotTests: XCTestCase {
         try await waitFor { m.scansOff != nil }
         let vm = ServerViewModel(id: node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-sampler-off")
+    }
+
+    // MARK: Daily scan
+
+    private func dailyModel(_ state: DailyScanState) async -> DailyScanModel {
+        let m = DailyScanModel(nodeID: UUID(), api: FakeDailyScanAPI(state: state))
+        await m.load()
+        return m
+    }
+
+    func testDailyScanCardInUsage() async throws {
+        let node = Node(displayName: "mbp", kind: .ssh, sshUser: "fritz", sshHost: "mbp", allowDiskScan: true)
+        store.save(nodeID: node.id, scope: "~", result: try ScanFixtures.result("darwin"), finishedAt: Date().addingTimeInterval(-3_600))
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "~")
+        let daily = await dailyModel(FakeDailyScanAPI.lowDisk())
+        let vm = ServerViewModel(id: node.id, hostname: "mbp", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-daily-card", daily: daily)
+    }
+
+    /// The card states, one under the other.
+    func testDailyScanCardStates() async throws {
+        let paid = await dailyModel(FakeDailyScanAPI.lowDisk())
+        let free = await dailyModel(FakeDailyScanAPI.lowDisk(planOk: false))
+        let off = await dailyModel(FakeDailyScanAPI.lowDisk(scansAllowed: false))
+        let on = await dailyModel(FakeDailyScanAPI.lowDisk())
+        await on.turnOn()
+        let view = VStack(alignment: .leading, spacing: 14) {
+            DailyScanCard(model: paid, hostLabel: "mbp", onAllowScans: {})
+            DailyScanCard(model: free, hostLabel: "mbp", onAllowScans: {})
+            DailyScanCard(model: off, hostLabel: "web-1", onAllowScans: {})
+            DailyScanCard(model: on, hostLabel: "mbp", onAllowScans: {})
+            HStack(spacing: 12) {
+                DailyScanSwitch(model: paid)
+                DailyScanSwitch(model: on)
+                Spacer()
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        try write(view, name: "daily-card-states")
     }
 
     // MARK: Cleanup run sheet

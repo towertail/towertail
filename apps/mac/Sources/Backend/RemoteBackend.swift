@@ -213,6 +213,8 @@ final class RemoteBackend: Backend {
         RemoteDiskScanner(service: client, feed: scanJobs)
     }
 
+    var dailyScans: any DailyScanAPI { client }
+
     func updateServerSettings(_ settings: ServerSettings) async throws {
         let rs = RemoteServerSettings(
             thresholds: settings.thresholds,

@@ -292,6 +292,53 @@ final class RemoteClient {
         return r
     }
 
+    // MARK: - Daily scan (docs/wire.md §3.1)
+
+    func dailyScan(nodeId: UUID) async throws -> DailyScanState {
+        let data = try await dailyCall("GET", "/v1/nodes/\(nodeId.uuidString)/daily-scan", body: nil,
+                                       forbidden: "Your role does not allow this.")
+        return try decode(DailyScanState.self, data, using: SampleCodec.decoder())
+    }
+
+    /// Always sends `on`: null follows the org. A nil `hourUtc` keeps the stored hour.
+    func setDailyScan(nodeId: UUID, on: Bool?, hourUtc: Int?) async throws -> DailyScanState {
+        struct Body: Encodable {
+            let on: Bool?
+            let hourUtc: Int?
+            enum CodingKeys: String, CodingKey { case on, hourUtc = "hour_utc" }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let on { try c.encode(on, forKey: .on) } else { try c.encodeNil(forKey: .on) }
+                try c.encodeIfPresent(hourUtc, forKey: .hourUtc)
+            }
+        }
+        let data = try await dailyCall("PUT", "/v1/nodes/\(nodeId.uuidString)/daily-scan",
+                                       body: try encoder.encode(Body(on: on, hourUtc: hourUtc)),
+                                       forbidden: "Only an org admin can change this.")
+        return try decode(DailyScanState.self, data, using: SampleCodec.decoder())
+    }
+
+    /// "Not now" (30 days) or "Never" for the low-disk suggestion.
+    func dailyScanHint(nodeId: UUID, never: Bool) async throws {
+        struct Body: Encodable { let action: String }
+        _ = try await dailyCall("POST", "/v1/nodes/\(nodeId.uuidString)/daily-scan/hint",
+                                body: try encoder.encode(Body(action: never ? "never" : "later")),
+                                forbidden: "Your role does not allow this.")
+    }
+
+    private func dailyCall(_ method: String, _ path: String, body: Data?, forbidden: String) async throws -> Data {
+        let (data, http) = try await response(method, path, body: body)
+        switch http.statusCode {
+        case 200..<300: return data
+        case 402: throw DailyScanError.planLimit
+        case 403: throw DailyScanError.forbidden(forbidden)
+        case 409: throw DailyScanError.scansOff
+        case 503: throw DailyScanError.unavailable
+        default:
+            throw RemoteError.http(http.statusCode, Self.errorMessage(data) ?? String(decoding: data, as: UTF8.self))
+        }
+    }
+
     // MARK: - AI sessions
 
     /// Asks the sampler of the node for the detail of one session. The server gives a job (202).
@@ -759,6 +806,8 @@ extension Node {
         )
     }
 }
+
+extension RemoteClient: DailyScanAPI {}
 
 extension RemoteClient: Enroller {
     func enroll(nodeID: UUID, displayName: String, machineID: String?) async throws -> Enrollment {

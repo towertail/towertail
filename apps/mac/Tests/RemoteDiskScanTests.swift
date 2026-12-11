@@ -367,6 +367,89 @@ final class RemoteDiskScanTests: XCTestCase {
         XCTAssertNil(old.incremental)
     }
 
+    func testJobOrigin() throws {
+        let j = try JSONDecoder().decode(DiskScanJob.self, from: Data(#"{"id":"j1","state":"done","origin":"daily"}"#.utf8))
+        XCTAssertEqual(j.origin, "daily")
+        XCTAssertEqual(try JSONDecoder().decode(DiskScanJob.self, from: JSONEncoder().encode(j)).origin, "daily")
+        XCTAssertNil(try JSONDecoder().decode(DiskScanJob.self, from: Data(#"{"id":"j2","state":"done"}"#.utf8)).origin)
+    }
+
+    private static let dailyBody = #"{"on":false,"effective":false,"setting":null,"org_default":true,"hour_utc":3,"plan_ok":true,"scans_allowed":true,"incremental":false,"last":{"id":"j9","node_id":"n1","state":"done","root":"/","origin":"daily","created_ts":"2026-12-10T03:00:01.123456Z"},"next":"2026-12-12T03:00:00.5Z","hint":{"reasons":["disk_full","fast_growth"],"mount":"/","used_ratio":0.92,"growth_24h":20400000000,"days_to_full":4.2}}"#
+
+    func testDailyScanStateDecodes() throws {
+        let s = try SampleCodec.decoder().decode(DailyScanState.self, from: Data(Self.dailyBody.utf8))
+        XCTAssertFalse(s.on)
+        XCTAssertNil(s.setting)
+        XCTAssertEqual(s.orgDefault, true)
+        XCTAssertTrue(s.orgValue)
+        XCTAssertEqual(s.hourUtc, 3)
+        XCTAssertEqual(s.last?.origin, "daily")
+        XCTAssertEqual(s.next, SampleCodec.parseRFC3339UTC("2026-12-12T03:00:00.5Z"))
+        XCTAssertEqual(s.hint?.reasons, ["disk_full", "fast_growth"])
+        XCTAssertEqual(s.hint?.usedRatio, 0.92)
+        XCTAssertEqual(s.hint?.growth24h, 20_400_000_000)
+        XCTAssertEqual(s.hint?.daysToFull, 4.2)
+
+        let bare = #"{"on":true,"effective":true,"setting":true,"org_default":null,"hour_utc":8,"plan_ok":true,"scans_allowed":true,"incremental":true}"#
+        let b = try SampleCodec.decoder().decode(DailyScanState.self, from: Data(bare.utf8))
+        XCTAssertEqual(b.setting, true)
+        XCTAssertNil(b.orgDefault)
+        XCTAssertNil(b.hint)
+        XCTAssertNil(b.next)
+    }
+
+    func testDailyScanRoutes() async throws {
+        let id = node.id.uuidString
+        let body = Data(Self.dailyBody.utf8)
+        server.on("GET", "/v1/nodes/\(id)/daily-scan") { _ in .json(200, body) }
+        server.on("PUT", "/v1/nodes/\(id)/daily-scan") { req in
+            if String(decoding: req.body, as: UTF8.self).contains("true") {
+                return .json(402, Data(#"{"error":{"code":"plan_limit","message":"daily scans need a paid plan"}}"#.utf8))
+            }
+            return .json(200, body)
+        }
+        server.on("POST", "/v1/nodes/\(id)/daily-scan/hint") { _ in .empty(204) }
+        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+
+        let s = try await client.dailyScan(nodeId: node.id)
+        XCTAssertNotNil(s.hint)
+
+        _ = try await client.setDailyScan(nodeId: node.id, on: nil, hourUtc: nil)
+        do {
+            _ = try await client.setDailyScan(nodeId: node.id, on: true, hourUtc: 8)
+            XCTFail("expected the plan limit")
+        } catch let e as DailyScanError {
+            XCTAssertEqual(e, .planLimit)
+        }
+        try await client.dailyScanHint(nodeId: node.id, never: false)
+        try await client.dailyScanHint(nodeId: node.id, never: true)
+
+        let puts = server.captured.filter { $0.method == "PUT" && $0.path.hasSuffix("/daily-scan") }
+        XCTAssertEqual(puts.count, 2)
+        let first = try XCTUnwrap(JSONSerialization.jsonObject(with: puts[0].body) as? [String: Any])
+        XCTAssertTrue(first["on"] is NSNull, "nil sends null: follow the org")
+        XCTAssertNil(first["hour_utc"])
+        let second = try XCTUnwrap(JSONSerialization.jsonObject(with: puts[1].body) as? [String: Any])
+        XCTAssertEqual(second["on"] as? Bool, true)
+        XCTAssertEqual(second["hour_utc"] as? Int, 8)
+        let hints = server.captured.filter { $0.path.hasSuffix("/daily-scan/hint") }
+            .compactMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: String] }
+        XCTAssertEqual(hints.map { $0["action"] }, ["later", "never"])
+    }
+
+    func testDailyScanUnavailable() async throws {
+        server.on("GET", "/v1/nodes/\(node.id.uuidString)/daily-scan") { _ in
+            .json(503, Data(#"{"error":{"code":"unavailable","message":"disk scans are off on this server"}}"#.utf8))
+        }
+        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+        do {
+            _ = try await client.dailyScan(nodeId: node.id)
+            XCTFail("expected unavailable")
+        } catch let e as DailyScanError {
+            XCTAssertEqual(e, .unavailable)
+        }
+    }
+
     func testStripSteps() {
         let done = job(.done, resultBytes: 1_800_000)
         let steps = RemoteJobStrip.steps(done)

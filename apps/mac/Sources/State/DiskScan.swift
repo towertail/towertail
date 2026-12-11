@@ -492,9 +492,11 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
     /// The reason for a full walk in place of an incremental scan.
     var fallback: String?
     var incremental: DiskScanIncremental?
+    /// "user" or "daily". Nil for an old job (user).
+    var origin: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, root, progress, error, mode, ran, fallback, incremental
+        case id, state, root, progress, error, mode, ran, fallback, incremental, origin
         case nodeId = "node_id"
         case maxDepth = "max_depth"
         case minBytes = "min_bytes"
@@ -512,7 +514,7 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
          progress: DiskScanProgress? = nil, error: String = "",
          cancelRequested: Bool = false, createdTs: Date? = nil, startedTs: Date? = nil,
          finishedTs: Date? = nil, resultBytes: Int64 = 0, mode: String? = nil, ran: String? = nil,
-         fallback: String? = nil, incremental: DiskScanIncremental? = nil) {
+         fallback: String? = nil, incremental: DiskScanIncremental? = nil, origin: String? = nil) {
         self.id = id
         self.nodeId = nodeId
         self.state = state
@@ -532,6 +534,7 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         self.ran = ran
         self.fallback = fallback
         self.incremental = incremental
+        self.origin = origin
     }
 
     init(from decoder: Decoder) throws {
@@ -555,6 +558,7 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         ran = try c.decodeIfPresent(String.self, forKey: .ran).flatMap { $0.isEmpty ? nil : $0 }
         fallback = try c.decodeIfPresent(String.self, forKey: .fallback).flatMap { $0.isEmpty ? nil : $0 }
         incremental = try c.decodeIfPresent(DiskScanIncremental.self, forKey: .incremental)
+        origin = try c.decodeIfPresent(String.self, forKey: .origin).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -578,6 +582,7 @@ struct DiskScanJob: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(ran, forKey: .ran)
         try c.encodeIfPresent(fallback, forKey: .fallback)
         try c.encodeIfPresent(incremental, forKey: .incremental)
+        try c.encodeIfPresent(origin, forKey: .origin)
     }
 
     /// The store scope of the job: `refresh_of` for a refresh, else the root.
