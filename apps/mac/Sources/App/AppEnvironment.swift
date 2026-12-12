@@ -15,7 +15,7 @@ final class AppEnvironment {
     let installer: CloudInstaller?
     /// Moves hosts back to SSH and deletes the Cloud account. Nil in remote mode.
     let exit: CloudExit?
-    /// Restarts stopped samplers of Cloud hosts. Nil in remote mode.
+    /// Restarts stopped samplers of Cloud hosts and keeps them current. Nil in remote mode.
     let keeper: SamplerKeeper?
     /// Moves SSH hosts that exist already to Cloud. Nil in remote mode.
     let move: CloudMove?
@@ -59,7 +59,10 @@ final class AppEnvironment {
             )
             self.installer = installer
             self.exit = CloudExit(account: cloud.account, installer: installer, nodes: local.nodes)
-            self.keeper = SamplerKeeper(session: cloud, nodes: local.nodes, manifest: SamplerManifestLoader.load())
+            self.keeper = SamplerKeeper(
+                session: cloud, servers: local.servers, nodes: local.nodes,
+                settings: local.serverSettings, manifest: SamplerManifestLoader.load()
+            )
             self.move = CloudMove(session: cloud, installer: installer, nodes: local.nodes)
             self.rulesMove = CloudRulesMove(session: cloud, settings: local.serverSettings, nodes: local.nodes)
         case .remote:

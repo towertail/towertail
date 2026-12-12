@@ -22,7 +22,13 @@ final class SamplerKeeperTests: XCTestCase {
         clock = LockedBox(Date(timeIntervalSince1970: 1_000_000))
     }
 
-    private func keeper(manifest: SamplerManifest? = nil) -> SamplerKeeper {
+    private let bundled = SamplerManifest(version: "1.12.0", sha: "abc", binaries: [:])
+
+    private func keeper(
+        manifest: SamplerManifest? = nil,
+        live: String? = nil,
+        autoUpdate: Bool = true
+    ) -> SamplerKeeper {
         let session = self.session!
         let visits = self.visits!
         let uploads = self.uploads!
@@ -31,6 +37,8 @@ final class SamplerKeeperTests: XCTestCase {
             alerted: { [] },
             nodes: nodes,
             manifest: manifest,
+            liveVersion: { _ in live },
+            autoUpdate: { autoUpdate },
             connect: { _ in
                 visits.set(visits.get() + 1)
                 return session
@@ -96,5 +104,76 @@ final class SamplerKeeperTests: XCTestCase {
         let manifest = SamplerManifest(version: "1.4.0", sha: "abc", binaries: [:])
         await keeper(manifest: manifest).handle([node.id])
         XCTAssertEqual(uploads.get(), 0)
+    }
+
+    func testOldVersionWithoutAlertIsUpdated() async {
+        session.reply(" status", status(running: true, version: "1.8.0+c0ad739", update: "1.12.0"))
+        await keeper(manifest: bundled, live: "1.8.0+c0ad739").handle([])
+        XCTAssertEqual(visits.get(), 1)
+        XCTAssertEqual(uploads.get(), 1)
+        XCTAssertTrue(session.commands.last?.hasSuffix("towertail-sampler start") == true)
+    }
+
+    func testCurrentVersionIsNotVisited() async {
+        await keeper(manifest: bundled, live: "1.12.0+abc").handle([])
+        XCTAssertEqual(visits.get(), 0)
+    }
+
+    func testNewerVersionIsNotVisited() async {
+        await keeper(manifest: bundled, live: "1.13.0+def").handle([])
+        XCTAssertEqual(visits.get(), 0)
+    }
+
+    func testOrderForOtherVersionGivesNoUpdate() async {
+        session.reply(" status", status(running: true, version: "1.8.0+c0ad739", update: "1.11.0"))
+        await keeper(manifest: bundled, live: "1.8.0+c0ad739").handle([])
+        XCTAssertEqual(visits.get(), 1)
+        XCTAssertEqual(uploads.get(), 0)
+    }
+
+    func testOldVersionOneTryEach10Minutes() async {
+        session.reply(" status", status(running: true, version: "1.8.0+c0ad739"))
+        let keeper = keeper(manifest: bundled, live: "1.8.0+c0ad739")
+        await keeper.handle([])
+        clock.set(clock.get().addingTimeInterval(300))
+        await keeper.handle([])
+        XCTAssertEqual(visits.get(), 1)
+        clock.set(clock.get().addingTimeInterval(400))
+        await keeper.handle([])
+        XCTAssertEqual(visits.get(), 2)
+    }
+
+    func testUnknownVersionIsVisitedOnce() async {
+        session.reply(" status", status(running: true, version: "1.12.0+abc"))
+        let keeper = keeper(manifest: bundled)
+        await keeper.handle([])
+        XCTAssertEqual(visits.get(), 1)
+        XCTAssertEqual(nodes.node(withId: node.id)?.cloud?.lastStatus?.version, "1.12.0+abc")
+        clock.set(clock.get().addingTimeInterval(700))
+        await keeper.handle([])
+        XCTAssertEqual(visits.get(), 1)
+    }
+
+    func testSettingOffGivesNoUpdateVisit() async {
+        session.reply(" status", status(running: true, version: "1.8.0+c0ad739", update: "1.12.0"))
+        await keeper(manifest: bundled, live: "1.8.0+c0ad739", autoUpdate: false).handle([])
+        XCTAssertEqual(visits.get(), 0)
+    }
+
+    func testSettingOffStillRestartsAlertedHost() async {
+        session.reply(" status", status(running: false, version: "1.8.0+c0ad739", update: "1.12.0"))
+        await keeper(manifest: bundled, live: "1.8.0+c0ad739", autoUpdate: false).handle([node.id])
+        XCTAssertEqual(visits.get(), 1)
+        XCTAssertTrue(session.commands.contains { $0.hasSuffix("towertail-sampler start") })
+        XCTAssertEqual(uploads.get(), 0)
+    }
+
+    func testIsOlder() {
+        XCTAssertTrue(SamplerKeeper.isOlder("1.8.0+c0ad739", than: "1.12.0"))
+        XCTAssertTrue(SamplerKeeper.isOlder("1.4.0", than: "1.12.0"))
+        XCTAssertFalse(SamplerKeeper.isOlder("1.12.0+abc", than: "1.12.0"))
+        XCTAssertFalse(SamplerKeeper.isOlder("1.12.0+old", than: "1.12.0"))
+        XCTAssertFalse(SamplerKeeper.isOlder("2.0.0+x", than: "1.12.0"))
+        XCTAssertTrue(SamplerKeeper.isOlder("dev", than: "1.12.0"))
     }
 }
