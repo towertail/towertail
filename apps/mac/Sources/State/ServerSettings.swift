@@ -18,6 +18,8 @@ final class ServerSettings {
     var notifyCritical: Bool
     var notifyDebounceSeconds: Int
     var autoUpdateSamplersEnabled: Bool
+    /// True after the user sets the auto-update toggle.
+    var autoUpdateSamplersChosen: Bool
     /// Seconds after Mac wake / network-return during which collectors
     /// keep polling but notifications are suppressed. Short window that
     /// lets DHCP + Tailscale resettle without paging on the first failed
@@ -42,6 +44,7 @@ final class ServerSettings {
         self.notifyCritical = p.notifyCritical
         self.notifyDebounceSeconds = p.notifyDebounceSeconds
         self.autoUpdateSamplersEnabled = p.autoUpdateSamplersEnabled
+        self.autoUpdateSamplersChosen = p.autoUpdateSamplersChosen
         self.postWakeGraceSeconds = max(0, min(300, p.postWakeGraceSeconds))
         self.longProc = p.longProc
         self.aiSessions = p.aiSessions
@@ -63,6 +66,7 @@ final class ServerSettings {
         self.notifyCritical = p.notifyCritical
         self.notifyDebounceSeconds = p.notifyDebounceSeconds
         self.autoUpdateSamplersEnabled = p.autoUpdateSamplersEnabled
+        self.autoUpdateSamplersChosen = p.autoUpdateSamplersChosen
         self.postWakeGraceSeconds = max(0, min(300, p.postWakeGraceSeconds))
         self.longProc = p.longProc
         self.aiSessions = p.aiSessions
@@ -86,6 +90,7 @@ final class ServerSettings {
         p.notifyCritical = notifyCritical
         p.notifyDebounceSeconds = notifyDebounceSeconds
         p.autoUpdateSamplersEnabled = autoUpdateSamplersEnabled
+        p.autoUpdateSamplersChosen = autoUpdateSamplersChosen
         p.postWakeGraceSeconds = postWakeGraceSeconds
         p.longProc = longProc
         p.aiSessions = aiSessions

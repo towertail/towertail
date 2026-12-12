@@ -180,4 +180,78 @@ final class SettingsMigrationTests: XCTestCase {
         XCTAssertEqual(decoded.localPollingIntervalSeconds, 2)
         XCTAssertEqual(decoded.sshPollingIntervalSeconds, 10)
     }
+
+    private func autoUpdateFile(_ extra: String) -> Data {
+        """
+        {
+            "nodes": [],
+            "thresholds": {
+                "cpuWarn": 0.75, "cpuCritical": 0.9,
+                "memWarn": 0.75, "memCritical": 0.9,
+                "diskWarn": 0.85, "diskCritical": 0.95
+            },
+            "cardDensity": "a",
+            "notificationsEnabled": false,
+            "notifyWarn": true,
+            "notifyCritical": true,
+            "notifyDebounceSeconds": 60,
+            \(extra)
+            "launchAtLogin": false
+        }
+        """.data(using: .utf8)!
+    }
+
+    func testAutoUpdateIsOnByDefault() {
+        XCTAssertTrue(PersistedSettings.defaults.autoUpdateSamplersEnabled)
+        XCTAssertFalse(PersistedSettings.defaults.autoUpdateSamplersChosen)
+    }
+
+    func testOldAutoUpdateOffWithoutChoiceLoadsOn() throws {
+        let data = autoUpdateFile("\"autoUpdateSamplersEnabled\": false,")
+        let decoded = try JSONDecoder().decode(PersistedSettings.self, from: data)
+        XCTAssertTrue(decoded.autoUpdateSamplersEnabled)
+        XCTAssertFalse(decoded.autoUpdateSamplersChosen)
+    }
+
+    func testChosenAutoUpdateOffStaysOff() throws {
+        let data = autoUpdateFile("\"autoUpdateSamplersEnabled\": false, \"autoUpdateSamplersChosen\": true,")
+        let decoded = try JSONDecoder().decode(PersistedSettings.self, from: data)
+        XCTAssertFalse(decoded.autoUpdateSamplersEnabled)
+        XCTAssertTrue(decoded.autoUpdateSamplersChosen)
+    }
+
+    @MainActor
+    func testToggleOffIsKeptOnDisk() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-autoupdate-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("settings.json")
+        var old = PersistedSettings.defaults
+        old.autoUpdateSamplersEnabled = false
+        XCTAssertTrue(SettingsPersistence.save(old, to: url))
+        let settings = ServerSettings(url: url)
+        XCTAssertTrue(settings.autoUpdateSamplersEnabled)
+
+        settings.autoUpdateSamplersEnabled = false
+        settings.autoUpdateSamplersChosen = true
+        settings.persist()
+        XCTAssertFalse(ServerSettings(url: url).autoUpdateSamplersEnabled)
+    }
+
+    func testImportWithoutChoiceTurnsAutoUpdateOn() {
+        var source = PersistedSettings.defaults
+        source.autoUpdateSamplersEnabled = false
+        var export = SettingsExport.from(source)
+        export.general.autoUpdateSamplersChosen = nil
+        var base = PersistedSettings.defaults
+        base.autoUpdateSamplersEnabled = false
+        base.autoUpdateSamplersChosen = true
+        let (merged, _) = SettingsTransfer.apply(export, to: base, selection: .allDefaults)
+        XCTAssertTrue(merged.autoUpdateSamplersEnabled)
+        XCTAssertFalse(merged.autoUpdateSamplersChosen)
+
+        source.autoUpdateSamplersChosen = true
+        let (kept, _) = SettingsTransfer.apply(SettingsExport.from(source), to: PersistedSettings.defaults, selection: .allDefaults)
+        XCTAssertFalse(kept.autoUpdateSamplersEnabled)
+        XCTAssertTrue(kept.autoUpdateSamplersChosen)
+    }
 }

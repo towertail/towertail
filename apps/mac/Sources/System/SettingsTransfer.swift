@@ -36,6 +36,8 @@ struct SettingsExport: Codable, Equatable {
         var cardDensity: String
         var launchAtLogin: Bool
         var autoUpdateSamplersEnabled: Bool
+        /// Nil in files from older builds.
+        var autoUpdateSamplersChosen: Bool?
         var defaultTerminalApp: String
         var postWakeGraceSeconds: Int?
         var menuBarIconStyle: String?
@@ -43,7 +45,7 @@ struct SettingsExport: Codable, Equatable {
 
         enum CodingKeys: String, CodingKey {
             case localPollingIntervalSeconds, sshPollingIntervalSeconds
-            case cardDensity, launchAtLogin, autoUpdateSamplersEnabled
+            case cardDensity, launchAtLogin, autoUpdateSamplersEnabled, autoUpdateSamplersChosen
             case defaultTerminalApp, postWakeGraceSeconds, menuBarIconStyle, popoverLayout
         }
     }
@@ -67,6 +69,7 @@ struct SettingsExport: Codable, Equatable {
                 cardDensity: p.cardDensity,
                 launchAtLogin: p.launchAtLogin,
                 autoUpdateSamplersEnabled: p.autoUpdateSamplersEnabled,
+                autoUpdateSamplersChosen: p.autoUpdateSamplersChosen,
                 defaultTerminalApp: p.defaultTerminalApp,
                 postWakeGraceSeconds: p.postWakeGraceSeconds,
                 menuBarIconStyle: p.menuBarIconStyle,
@@ -205,7 +208,10 @@ enum SettingsTransfer {
             out.sshPollingIntervalSeconds = imported.general.sshPollingIntervalSeconds
             out.cardDensity = imported.general.cardDensity
             out.launchAtLogin = imported.general.launchAtLogin
-            out.autoUpdateSamplersEnabled = imported.general.autoUpdateSamplersEnabled
+            // Same rule as the settings file: only a choice of the user turns it off.
+            let chosen = imported.general.autoUpdateSamplersChosen ?? false
+            out.autoUpdateSamplersChosen = chosen
+            out.autoUpdateSamplersEnabled = chosen ? imported.general.autoUpdateSamplersEnabled : true
             out.defaultTerminalApp = imported.general.defaultTerminalApp
             if let grace = imported.general.postWakeGraceSeconds {
                 out.postWakeGraceSeconds = grace

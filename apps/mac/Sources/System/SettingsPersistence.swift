@@ -15,6 +15,8 @@ struct PersistedSettings: Codable, Equatable {
     var notifyDebounceSeconds: Int
     var launchAtLogin: Bool
     var autoUpdateSamplersEnabled: Bool
+    /// True after the user sets the auto-update toggle. Until then the value is on.
+    var autoUpdateSamplersChosen: Bool
     var defaultTerminalApp: String
     var postWakeGraceSeconds: Int
     var menuBarIconStyle: String
@@ -39,7 +41,7 @@ struct PersistedSettings: Codable, Equatable {
         notifyCritical: true,
         notifyDebounceSeconds: 60,
         launchAtLogin: false,
-        autoUpdateSamplersEnabled: false,
+        autoUpdateSamplersEnabled: true,
         defaultTerminalApp: "Terminal",
         postWakeGraceSeconds: 15,
         menuBarIconStyle: "pulse",
@@ -56,7 +58,7 @@ struct PersistedSettings: Codable, Equatable {
         case cardDensity
         case notificationsEnabled, notifyWarn, notifyCritical, notifyDebounceSeconds
         case launchAtLogin
-        case autoUpdateSamplersEnabled
+        case autoUpdateSamplersEnabled, autoUpdateSamplersChosen
         case defaultTerminalApp
         case postWakeGraceSeconds
         case popoverLayout
@@ -76,8 +78,12 @@ struct PersistedSettings: Codable, Equatable {
         self.notifyWarn = try c.decode(Bool.self, forKey: .notifyWarn)
         self.notifyCritical = try c.decode(Bool.self, forKey: .notifyCritical)
         self.notifyDebounceSeconds = try c.decode(Int.self, forKey: .notifyDebounceSeconds)
-        self.autoUpdateSamplersEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateSamplersEnabled)
-            ?? PersistedSettings.defaults.autoUpdateSamplersEnabled
+        // Old files stored the old default (off). Only a choice of the user stays.
+        self.autoUpdateSamplersChosen = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateSamplersChosen) ?? false
+        let autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateSamplersEnabled)
+        self.autoUpdateSamplersEnabled = autoUpdateSamplersChosen
+            ? autoUpdate ?? PersistedSettings.defaults.autoUpdateSamplersEnabled
+            : PersistedSettings.defaults.autoUpdateSamplersEnabled
         self.postWakeGraceSeconds = try c.decodeIfPresent(Int.self, forKey: .postWakeGraceSeconds)
             ?? PersistedSettings.defaults.postWakeGraceSeconds
         self.popoverLayout = try c.decodeIfPresent(String.self, forKey: .popoverLayout)
@@ -155,6 +161,7 @@ struct PersistedSettings: Codable, Equatable {
         try c.encode(notifyCritical, forKey: .notifyCritical)
         try c.encode(notifyDebounceSeconds, forKey: .notifyDebounceSeconds)
         try c.encode(autoUpdateSamplersEnabled, forKey: .autoUpdateSamplersEnabled)
+        try c.encode(autoUpdateSamplersChosen, forKey: .autoUpdateSamplersChosen)
         try c.encode(postWakeGraceSeconds, forKey: .postWakeGraceSeconds)
         try c.encode(popoverLayout, forKey: .popoverLayout)
         try c.encode(longProc, forKey: .longProc)
@@ -193,6 +200,7 @@ struct PersistedSettings: Codable, Equatable {
         notifyDebounceSeconds: Int,
         launchAtLogin: Bool,
         autoUpdateSamplersEnabled: Bool,
+        autoUpdateSamplersChosen: Bool = false,
         defaultTerminalApp: String,
         postWakeGraceSeconds: Int,
         menuBarIconStyle: String = "pulse",
@@ -213,6 +221,7 @@ struct PersistedSettings: Codable, Equatable {
         self.notifyDebounceSeconds = notifyDebounceSeconds
         self.launchAtLogin = launchAtLogin
         self.autoUpdateSamplersEnabled = autoUpdateSamplersEnabled
+        self.autoUpdateSamplersChosen = autoUpdateSamplersChosen
         self.defaultTerminalApp = defaultTerminalApp
         self.postWakeGraceSeconds = postWakeGraceSeconds
         self.menuBarIconStyle = menuBarIconStyle

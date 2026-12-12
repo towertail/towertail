@@ -364,7 +364,11 @@ private struct AutoUpdateToggle: View {
     var body: some View {
         Toggle("Auto-update Remote Samplers", isOn: Binding(
             get: { serverSettings.autoUpdateSamplersEnabled },
-            set: { serverSettings.autoUpdateSamplersEnabled = $0; serverSettings.persist() }
+            set: {
+                serverSettings.autoUpdateSamplersEnabled = $0
+                serverSettings.autoUpdateSamplersChosen = true
+                serverSettings.persist()
+            }
         ))
     }
 }
