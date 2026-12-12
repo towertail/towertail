@@ -224,3 +224,19 @@ func TestCleanupConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSamplerLatest(t *testing.T) {
+	old := samplerModule
+	t.Cleanup(func() { samplerModule = old })
+	samplerModule = func() string { return "1.12.0" }
+	for _, tc := range []struct{ in, want string }{
+		{"", "1.12.0"},
+		{"  ", "1.12.0"},
+		{"off", ""},
+		{"1.7.0", "1.7.0"},
+	} {
+		if got := (SamplerConfig{LatestVersion: tc.in}).Latest(); got != tc.want {
+			t.Errorf("Latest(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -149,7 +149,8 @@ func orderKey(d time.Duration) string {
 // updateFor gives the configured latest sampler version when the sampler
 // in the User-Agent header is older. Else it gives "".
 func (s *Server) updateFor(userAgent string) string {
-	latest, ok := parseSemver(s.cfg.Sampler.LatestVersion)
+	want := s.cfg.Sampler.Latest()
+	latest, ok := parseSemver(want)
 	if !ok {
 		return ""
 	}
@@ -162,7 +163,7 @@ func (s *Server) updateFor(userAgent string) string {
 	if !ok || slices.Compare(cur[:], latest[:]) >= 0 {
 		return ""
 	}
-	return s.cfg.Sampler.LatestVersion
+	return want
 }
 
 // parseSemver reads MAJOR.MINOR.PATCH. A "v" prefix and a "-" or "+"

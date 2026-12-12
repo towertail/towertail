@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -152,8 +153,38 @@ type StreamConfig struct {
 // SamplerConfig is for the samplers that push to this server.
 type SamplerConfig struct {
 	// LatestVersion is the sampler version that the server asks older
-	// samplers to run, for example "0.7.1". Empty means no order.
+	// samplers to run, for example "0.7.1". Empty means the sampler module
+	// version of this build. "off" means no order.
 	LatestVersion string `koanf:"latest_version"`
+}
+
+// samplerModule gives the version of the sampler module in this build.
+var samplerModule = func() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, d := range info.Deps {
+		if d.Path == "github.com/towertail/sampler" {
+			if d.Replace != nil {
+				return ""
+			}
+			return strings.TrimPrefix(d.Version, "v")
+		}
+	}
+	return ""
+}
+
+// Latest gives the version of the update order, or "" for no order.
+func (c SamplerConfig) Latest() string {
+	switch v := strings.TrimSpace(c.LatestVersion); v {
+	case "off":
+		return ""
+	case "":
+		return samplerModule()
+	default:
+		return v
+	}
 }
 
 type HTTPConfig struct {
