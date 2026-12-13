@@ -346,17 +346,21 @@ final class RealCollector: Sendable {
             store.register(vm)
         }
         let cloudHosts = Set(nodes.filter(\.isCloud).map(\.id))
+        store.clearLocalHistory(of: cloudHosts)
         // On every sync, push the currently-effective thresholds per VM —
         // node override takes precedence, otherwise the global. This also
         // picks up edits to either the global sliders or a node's custom
         // set without waiting for the next collector tick.
         for vm in store.serverVMs {
-            // A cloud host uses the rules of the cloud, once it has them.
-            if cloudHosts.contains(vm.id), let rules = cloud?.effective(for: vm.id) {
-                vm.applyCloudRules(rules)
+            // A cloud host uses only the rules of the cloud. Until they come
+            // (no fetch and no disk cache), it shows no alert state.
+            if cloudHosts.contains(vm.id) {
+                if let rules = cloud?.effective(for: vm.id) { vm.applyCloudRules(rules) }
+                vm.awaitsCloudRules = cloud?.effective(for: vm.id) == nil
                 if let node = byID[vm.id], node.lastSuccessfulConnect != nil { vm.everConnected = true }
                 continue
             }
+            vm.awaitsCloudRules = false
             let override = byID[vm.id]?.thresholdOverrides
             vm.thresholds = MetricThresholds.effective(global: settings.thresholds, override: override)
             vm.alertRules = byID[vm.id]?.customAlerts ?? settings.alertRules

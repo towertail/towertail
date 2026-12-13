@@ -102,7 +102,10 @@ struct FullViewWindow: View {
     private var loader: (any CloudHistoryLoader)? { loaderOverride ?? backend?.cloudHistory }
 
     /// A Cloud host with a history loader: REST data, not the local store.
-    private var isCloud: Bool { vm?.liveSource == .cloud && loader != nil }
+    /// A host with a Cloud link is a Cloud host before its first frame too.
+    private var isCloud: Bool {
+        (nodeStore.node(withId: activeHostId)?.isCloud == true || vm?.liveSource == .cloud) && loader != nil
+    }
 
     /// The window of the REST load, on a grid so that a moving window reloads rarely.
     private var cloudKey: CloudKey {
@@ -235,7 +238,10 @@ struct FullViewWindow: View {
         if isCloud {
             next = WorkbenchFrame(vm: vm, window: w, cloud: cloudSeries)
         } else {
-            if vm.liveSource != .cloud { loadOlder(vm: vm, window: w, now: now, force: force) }
+            // A Cloud host never shows the old local rows.
+            if vm.liveSource != .cloud, nodeStore.node(withId: vm.id)?.isCloud != true {
+                loadOlder(vm: vm, window: w, now: now, force: force)
+            }
             next = WorkbenchFrame(vm: vm, window: w, older: older)
         }
         if next != frame { frame = next }

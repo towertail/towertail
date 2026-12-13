@@ -281,6 +281,22 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Deletes all rows of a node: samples, processes, AI sessions and disks.
+    /// A host that moves to Cloud keeps its history in the cloud only.
+    func deleteNode(nodeID: UUID) {
+        let id = nodeID.uuidString
+        queue.async { [weak self] in
+            guard let db = self?.db else { return }
+            for table in ["samples", "proc_snapshots", "agent_snapshots", "disk_capacity", "disk_io"] {
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, "DELETE FROM \(table) WHERE node_id = ?;", -1, &stmt, nil) == SQLITE_OK else { continue }
+                _ = id.withCString { sqlite3_bind_text(stmt, 1, $0, -1, Self.sqliteTransient) }
+                sqlite3_step(stmt)
+                sqlite3_finalize(stmt)
+            }
+        }
+    }
+
     /// Trim rows older than the most recent `keep` per node.
     func trim(nodeID: UUID, keep: Int = HistoryStore.maxRowsPerNode) {
         let id = nodeID.uuidString

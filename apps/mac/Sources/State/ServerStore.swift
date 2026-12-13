@@ -20,6 +20,9 @@ final class ServerStore {
     private var lastLoggedAggregate: AggregateState?
     @ObservationIgnored
     private var watchdog: Task<Void, Never>?
+    /// Cloud hosts whose local rows are deleted already in this run.
+    @ObservationIgnored
+    private var clearedCloudHosts: Set<UUID> = []
 
     init(
         history: HistoryStore? = nil,
@@ -29,8 +32,11 @@ final class ServerStore {
         self.nodeLookup = nodeLookup
     }
 
+    /// The data of a Cloud host comes from the cloud. It keeps no local rows.
+    private func isCloud(_ id: UUID) -> Bool { nodeLookup?(id)?.isCloud == true }
+
     func register(_ vm: ServerViewModel) {
-        if let history {
+        if let history, !isCloud(vm.id) {
             // Scalar history is small (a few KB) and cheap to decode —
             // keep it synchronous so the very first render already has
             // CPU/MEM/DISK/NET lines drawn.
@@ -60,7 +66,7 @@ final class ServerStore {
     /// window-open and proc-table-populated is acceptable — the table
     /// already shows a "Waiting for first process sample…" placeholder.
     func ensureProcsHydrated(for id: UUID) {
-        guard let history, let vm = serverVMs.first(where: { $0.id == id }) else { return }
+        guard let history, !isCloud(id), let vm = serverVMs.first(where: { $0.id == id }) else { return }
         if vm.procsHydrationStarted { return }
         vm.procsHydrationStarted = true
         Task.detached(priority: .utility) { [weak vm, history] in
@@ -77,6 +83,7 @@ final class ServerStore {
     func ingest(_ sample: Sample, for id: UUID) {
         guard let vm = serverVMs.first(where: { $0.id == id }) else { return }
         let point = vm.ingest(sample)
+        let history = isCloud(id) ? nil : self.history
         history?.append(nodeID: id, point: point)
         if let history, let ps = sample.procs {
             history.appendProcs(
@@ -115,7 +122,17 @@ final class ServerStore {
 
     /// Local rows of a window, averaged to `maxPoints`. Empty without a store.
     func loadRange(for id: UUID, from: Date, to: Date, maxPoints: Int) -> [HistoryPoint] {
-        history?.loadRange(nodeID: id, from: from, to: to, maxPoints: maxPoints) ?? []
+        guard !isCloud(id) else { return [] }
+        return history?.loadRange(nodeID: id, from: from, to: to, maxPoints: maxPoints) ?? []
+    }
+
+    /// Deletes the local rows of each Cloud host one time in each run. A
+    /// host that moves to Cloud loses its SSH-era rows at the next sync.
+    func clearLocalHistory(of cloudHosts: Set<UUID>) {
+        let fresh = cloudHosts.subtracting(clearedCloudHosts)
+        clearedCloudHosts = cloudHosts
+        guard let history else { return }
+        for id in fresh { history.deleteNode(nodeID: id) }
     }
 
     func merge(history points: [HistoryPoint], for id: UUID) {

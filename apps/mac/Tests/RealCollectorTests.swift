@@ -104,13 +104,61 @@ final class RealCollectorTests: XCTestCase {
         XCTAssertEqual(store.serverVMs.first?.thresholds.cpuWarn, 0.8)
     }
 
-    func testCloudHostWithoutRulesKeepsLocal() {
+    func testCloudHostWithoutRulesHasNoLocalTint() throws {
         let cloud = Node(displayName: "cloud", kind: .ssh, sshUser: "u", sshHost: "c", cloud: CloudLink(enrolledAt: Date()))
+        let ssh = Node(displayName: "ssh", kind: .ssh, sshUser: "u", sshHost: "s")
         let settings = makeSettings(cpuWarn: 0.5)
+        var rules = AlertRules.defaults
+        rules.cpu.sustainSeconds = 0
+        settings.alertRules = rules
+        let source = FakeCloudRules()
         let store = ServerStore()
-        RealCollector.syncViewModels(for: [cloud], store: store, settings: settings, cloud: FakeCloudRules())
-        XCTAssertEqual(store.serverVMs.first?.thresholds.cpuWarn, 0.5)
-        RealCollector.syncViewModels(for: [cloud], store: store, settings: settings, cloud: nil)
-        XCTAssertEqual(store.serverVMs.first?.thresholds.cpuWarn, 0.5)
+        RealCollector.syncViewModels(for: [cloud, ssh], store: store, settings: settings, cloud: source)
+        let cloudVM = try XCTUnwrap(store.serverVMs.first { $0.id == cloud.id })
+        let sshVM = try XCTUnwrap(store.serverVMs.first { $0.id == ssh.id })
+        XCTAssertTrue(cloudVM.awaitsCloudRules)
+        XCTAssertFalse(sshVM.awaitsCloudRules)
+        for vm in [cloudVM, sshVM] { vm.ingest(makeSample(cpuPct: 99, memFrac: 0.1, diskFrac: 0.1)) }
+        XCTAssertEqual(cloudVM.tint(for: .cpu), .nominal, "no tint from the local rules")
+        XCTAssertEqual(cloudVM.alertLevel, .nominal)
+        XCTAssertEqual(cloudVM.state, .online)
+        XCTAssertEqual(sshVM.tint(for: .cpu), .critical, "an SSH host keeps the local rules")
+
+        RealCollector.syncViewModels(for: [cloud, ssh], store: store, settings: settings, cloud: nil)
+        XCTAssertTrue(cloudVM.awaitsCloudRules, "no rules source also waits")
+
+        var r = cloudRules()
+        r.alerts.cpu.sustainSeconds = 0
+        source.byNode[cloud.id] = r
+        RealCollector.syncViewModels(for: [cloud, ssh], store: store, settings: settings, cloud: source)
+        XCTAssertFalse(cloudVM.awaitsCloudRules)
+        cloudVM.ingest(makeSample(cpuPct: 99, memFrac: 0.1, diskFrac: 0.1))
+        XCTAssertEqual(cloudVM.tint(for: .cpu), .critical, "the rules of the cloud tint")
+    }
+
+    func testMovingHostToCloudDeletesLocalRows() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-move-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let history = HistoryStore(url: url)
+        var node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "w")
+        let other = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
+        let now = Date()
+        for id in [node.id, other.id] {
+            history.append(nodeID: id, point: HistoryPoint(t: now, cpu: 0.5, mem: 0.2, disk: 0.3, net: 0, rxMBps: 0, txMBps: 0))
+            history.appendProcs(nodeID: id, t: now, root: false, items: [ProcSample(pid: 1, name: "a", cmd: "a", cpuPct: 1, rss: 1)])
+        }
+        let settings = makeSettings(cpuWarn: 0.5)
+        let nodes = NodeStore(nodes: [node, other], url: url.deletingPathExtension().appendingPathExtension("json"))
+        let store = ServerStore(history: history, nodeLookup: { nodes.node(withId: $0) })
+        RealCollector.syncViewModels(for: nodes.nodes, store: store, settings: settings)
+        XCTAssertEqual(history.loadRecent(nodeID: node.id).count, 1, "an SSH host keeps its rows")
+
+        node.cloud = CloudLink(enrolledAt: Date())
+        nodes.update(node)
+        RealCollector.syncViewModels(for: nodes.nodes, store: store, settings: settings)
+        XCTAssertTrue(history.loadRecent(nodeID: node.id).isEmpty)
+        XCTAssertTrue(history.loadRecentProcs(nodeID: node.id).isEmpty)
+        XCTAssertEqual(history.loadRecent(nodeID: other.id).count, 1, "other hosts keep their rows")
+        XCTAssertEqual(history.loadRecentProcs(nodeID: other.id).count, 1)
     }
 }

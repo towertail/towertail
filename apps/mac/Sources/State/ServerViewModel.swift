@@ -172,6 +172,19 @@ final class ServerViewModel: Identifiable {
     /// Worst sustained alert level across metrics. Drives the menu-bar icon;
     /// the card uses the raw `state`.
     private(set) var alertLevel: ThresholdTint = .nominal
+    /// True for a Cloud host that has no rules of the cloud yet. It then
+    /// shows no tint from the local rules.
+    var awaitsCloudRules = false {
+        didSet {
+            guard awaitsCloudRules != oldValue else { return }
+            windows.removeAll()
+            updateAlertLevel()
+            switch state {
+            case .online, .warn, .critical: state = computeState()
+            case .unknown, .offline, .suspended: break
+            }
+        }
+    }
     /// True when the host shows memory pressure (PSI, the macOS pressure
     /// number or level, or fast swap growth). Nil when the sample has no signal for it.
     private(set) var memPressured: Bool?
@@ -818,6 +831,10 @@ final class ServerViewModel: Identifiable {
     }
 
     private func updateAlertLevel() {
+        guard !awaitsCloudRules else {
+            alertLevel = .nominal
+            return
+        }
         let metrics = [Metric.cpu, .mem, .disk, .health].map(alertTint(for:))
         let long: ThresholdTint = !longProcs.isEmpty && longProcRule.notifies ? .warn : .nominal
         alertLevel = (metrics + [long]).max { $0.rank < $1.rank } ?? .nominal
@@ -876,6 +893,7 @@ final class ServerViewModel: Identifiable {
 
     /// Raw per-metric tint of the latest sample. The card uses it.
     func tint(for metric: Metric) -> ThresholdTint {
+        if awaitsCloudRules { return .nominal }
         switch metric {
         case .cpu: return cpu.tint(warn: thresholds.cpuWarn, critical: thresholds.cpuCritical)
         case .mem: return mem.tint(warn: thresholds.memWarn, critical: thresholds.memCritical)

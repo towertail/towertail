@@ -70,7 +70,7 @@ struct PopoverRoot: View {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled, let lease = viewLease else { return }
         let ids = store.serverVMs
-            .filter { $0.liveSource == .cloud && lease.visibleCards.contains($0.id) }
+            .filter { ($0.liveSource == .cloud || nodeStore.node(withId: $0.id)?.isCloud == true) && lease.visibleCards.contains($0.id) }
             .map(\.id)
         await loader.backfillCards(ids)
     }

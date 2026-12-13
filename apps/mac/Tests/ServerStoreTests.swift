@@ -34,4 +34,28 @@ final class ServerStoreTests: XCTestCase {
         XCTAssertFalse(notifier.lastTint.keys.contains { $0.hostId == cloud.id })
         XCTAssertTrue(notifier.lastTint.keys.contains { $0.hostId == ssh.id })
     }
+
+    func testCloudHostIsNotSeededFromSQLite() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-seed-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let history = HistoryStore(url: url)
+        let cloud = Node(displayName: "c", kind: .ssh, sshUser: "u", sshHost: "c", cloud: CloudLink(enrolledAt: Date()))
+        let ssh = Node(displayName: "s", kind: .ssh, sshUser: "u", sshHost: "s")
+        let now = Date()
+        for id in [cloud.id, ssh.id] {
+            history.append(nodeID: id, point: HistoryPoint(t: now.addingTimeInterval(-60), cpu: 0.5, mem: 0.2, disk: 0.3, net: 0, rxMBps: 0, txMBps: 0))
+        }
+        let store = ServerStore(history: history, nodeLookup: { $0 == cloud.id ? cloud : ssh })
+        let cloudVM = ServerViewModel(id: cloud.id, hostname: "c", dnsName: "c", osArch: "x", kind: .ssh)
+        let sshVM = ServerViewModel(id: ssh.id, hostname: "s", dnsName: "s", osArch: "x", kind: .ssh)
+        store.register(cloudVM)
+        store.register(sshVM)
+        XCTAssertTrue(cloudVM.cpu.snapshot().isEmpty, "a Cloud host takes no old SQLite rows")
+        XCTAssertEqual(sshVM.cpu.snapshot().count, 1)
+        XCTAssertTrue(store.loadRange(for: cloud.id, from: now.addingTimeInterval(-600), to: now, maxPoints: 10).isEmpty)
+        XCTAssertFalse(store.loadRange(for: ssh.id, from: now.addingTimeInterval(-600), to: now, maxPoints: 10).isEmpty)
+
+        store.ingest(makeSample(cpuPct: 10, memFrac: 0.1, diskFrac: 0.1), for: cloud.id)
+        XCTAssertEqual(history.loadRecent(nodeID: cloud.id).count, 1, "a cloud sample writes no local row")
+    }
 }
