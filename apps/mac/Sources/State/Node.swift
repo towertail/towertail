@@ -15,6 +15,9 @@ struct CloudLink: Codable, Equatable, Sendable {
     var samplerVersion: String?
     /// The last `status` of the sampler that the app read over SSH.
     var lastStatus: SamplerStatus?
+    /// True after the first node sync of the link. From then on the cloud
+    /// holds the name and tags. Nil in links that are older than this field.
+    var seeded: Bool?
 }
 
 /// How we authenticate to an SSH host. "Key" covers both on-disk private

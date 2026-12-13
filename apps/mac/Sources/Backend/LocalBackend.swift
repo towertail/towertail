@@ -114,8 +114,16 @@ final class LocalBackend: Backend {
         nodes.remove(id: id)
     }
 
+    /// A Cloud host keeps "Monitor this server" in the cloud.
     func setNodeEnabled(id: UUID, enabled: Bool) async throws {
-        nodes.setEnabled(id: id, enabled: enabled)
+        guard let node = nodes.node(withId: id), node.isCloud else {
+            nodes.setEnabled(id: id, enabled: enabled)
+            return
+        }
+        guard let hosts = cloud?.hosts else { throw CloudHostError.signedOut }
+        var fields = node.cloudFields
+        fields.enabled = enabled
+        try await hosts.save(fields, for: id)
     }
 
     /// A Cloud host keeps its snooze in the cloud, so every Mac and the web see it.

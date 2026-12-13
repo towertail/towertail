@@ -95,16 +95,22 @@ final class ThresholdNotifier: CloudAlertPoster {
         return content
     }
 
-    func postCloud(event: StreamEvent, hostName: String) {
-        guard let alertId = event.alertId else { return }
+    /// Delivers a cloud notification. Tests replace it.
+    var deliverCloud: @MainActor (UNNotificationRequest) -> Void = { req in
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center.add(req, withCompletionHandler: nil)
+    }
+
+    /// The global switch of this Mac also stops the notifications of the cloud.
+    func postCloud(event: StreamEvent, hostName: String) {
+        guard settings.notificationsEnabled, let alertId = event.alertId else { return }
         let req = UNNotificationRequest(
             identifier: Self.cloudIdentifier(alertId: alertId),
             content: Self.cloudContent(event: event, hostName: hostName, alertId: alertId),
             trigger: nil
         )
-        center.add(req, withCompletionHandler: nil)
+        deliverCloud(req)
         Logger.shared.info(
             "notification: cloud",
             category: "notifications",

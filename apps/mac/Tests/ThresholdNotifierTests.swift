@@ -152,4 +152,25 @@ final class ThresholdNotifierTests: XCTestCase {
         XCTAssertEqual(CloudAlertAction.from(identifier: "SNOOZE_1H", now: now), .snooze(now.addingTimeInterval(3600)))
         XCTAssertNil(CloudAlertAction.from(identifier: UNNotificationDefaultActionIdentifier))
     }
+
+    func testPostCloudPostsNothingWhenNotificationsAreOff() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-notify-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let settings = ServerSettings(url: url)
+        let notifier = ThresholdNotifier(settings: settings)
+        final class Box { var ids: [String] = [] }
+        let delivered = Box()
+        notifier.deliverCloud = { delivered.ids.append($0.identifier) }
+        let alert = UUID()
+        let event = StreamEvent(
+            nodeId: UUID(), metric: "cpu", tint: "critical", kind: "threshold_crossed",
+            alertId: alert, notify: true, title: "web: CPU critical", text: "CPU at 97%."
+        )
+        settings.notificationsEnabled = false
+        notifier.postCloud(event: event, hostName: "web")
+        XCTAssertTrue(delivered.ids.isEmpty)
+        settings.notificationsEnabled = true
+        notifier.postCloud(event: event, hostName: "web")
+        XCTAssertEqual(delivered.ids, [ThresholdNotifier.cloudIdentifier(alertId: alert)])
+    }
 }

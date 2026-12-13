@@ -25,6 +25,11 @@ struct ServerDetailView: View {
     @State private var terminalError: String?
     @State private var folderError: String?
     @State private var confirmTurnOff = false
+    @State private var cloudError: String?
+    /// Cloud saves run one after the other.
+    @State private var cloudChain: Task<Void, Never>?
+    /// The fields of the last cloud save, so a second commit does not send them again.
+    @State private var cloudSent: CloudHostFields?
     @FocusState private var focus: Field?
 
     enum Tab: Hashable { case connection, alerts }
@@ -61,6 +66,10 @@ struct ServerDetailView: View {
         }
         .onDisappear(perform: commit)
         .task(id: draft.id) { await readFolderSwitch() }
+        .onChange(of: nodeStore.node(withId: draft.id)?.cloudFields) { _, fields in
+            // The cloud holds these fields. A change from the cloud or another Mac shows at once.
+            if draft.isCloud, let fields { draft.cloudFields = fields }
+        }
         .onAppear {
             if draft.authMethod == .password {
                 savedPassword = (try? KeychainStore.getPassword(for: draft.id)) ?? ""
@@ -141,6 +150,7 @@ struct ServerDetailView: View {
                 TextField("Name", text: $draft.displayName)
                     .focused($focus, equals: .name)
                     .onSubmit(commit)
+                    .disabled(cloudLock != nil)
                 if draft.kind == .ssh {
                     LabeledContent("Address") {
                         HStack(spacing: 4) {
@@ -194,12 +204,16 @@ struct ServerDetailView: View {
                 LabeledContent("Tags") {
                     TagEditor(tags: Binding(get: { draft.tags }, set: { draft.tags = $0; commit() }))
                 }
+                .disabled(cloudLock != nil)
                 Toggle("Monitor this server", isOn: Binding(get: { draft.enabled }, set: { draft.enabled = $0; commit() }))
+                    .disabled(cloudLock != nil)
                 Toggle("Send working folders", isOn: Binding(get: { draft.sendProcFolders }, set: setSendFolders))
                     .help("The sampler sends the working folder and repository of the top processes. Turn off to keep folder paths on this host.")
+                    .disabled(cloudLock != nil)
                 if let folderError {
                     Text(folderError).font(.caption).foregroundStyle(.red)
                 }
+                cloudNote
             }
 
             if draft.kind == .ssh {
@@ -296,6 +310,7 @@ struct ServerDetailView: View {
                     Text("Warn + Critical").tag(AlertNotify.all)
                 }
                 .pickerStyle(.segmented)
+                .disabled(cloudLock != nil)
                 Picker("Tint menu-bar icon on", selection: Binding(
                     get: { AlertNotify(warn: draft.iconOnWarn, critical: draft.iconOnCritical) },
                     set: { draft.iconOnWarn = $0.notifiesWarn; draft.iconOnCritical = $0.notifiesCritical; commit() }
@@ -305,6 +320,8 @@ struct ServerDetailView: View {
                     Text("Warn + Critical").tag(AlertNotify.all)
                 }
                 .pickerStyle(.segmented)
+                .disabled(cloudLock != nil)
+                cloudNote
             } header: {
                 Text("For this server")
             } footer: {
@@ -482,6 +499,48 @@ struct ServerDetailView: View {
         return nil
     }
 
+    // MARK: cloud
+
+    /// Why the cloud fields of the host are read-only. Nil when the user can change them.
+    private var cloudLock: String? {
+        Self.cloudLock(isCloud: draft.isCloud, signedIn: cloud?.client != nil, me: cloud?.account.me)
+    }
+
+    static func cloudLock(isCloud: Bool, signedIn: Bool, me: CloudMe?) -> String? {
+        guard isCloud else { return nil }
+        guard signedIn else { return "Sign in to Cloud to change these settings." }
+        return me?.isAdmin == true ? nil : "The cloud holds these settings. Only an org admin can change them."
+    }
+
+    @ViewBuilder
+    private var cloudNote: some View {
+        if let cloudError {
+            Text(cloudError).font(.caption).foregroundStyle(ThresholdTint.critical.color)
+        } else if let cloudLock {
+            Text(cloudLock).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Saves the cloud fields, one save after the other. A failure shows
+    /// the error and puts back the values of the cloud.
+    private func saveToCloud(_ fields: CloudHostFields) {
+        guard cloudLock == nil, let hosts = cloud?.hosts, fields != cloudSent else { return }
+        cloudSent = fields
+        let id = draft.id
+        let previous = cloudChain
+        cloudChain = Task { @MainActor in
+            await previous?.value
+            do {
+                try await hosts.save(fields, for: id)
+                cloudError = nil
+            } catch {
+                cloudError = "Cloud did not save the change. \(error.localizedDescription)"
+                cloudSent = nil
+                if let stored = nodeStore.node(withId: id) { draft.cloudFields = stored.cloudFields }
+            }
+        }
+    }
+
     /// A Cloud host gets the switch from the server, so the change goes there first.
     /// Local, SSH and Remote hosts keep it on the node.
     private func setSendFolders(_ send: Bool) {
@@ -537,6 +596,12 @@ struct ServerDetailView: View {
         n.iconOnCritical = draft.iconOnCritical
         n.notifyOnWarn = draft.notifyOnWarn
         n.notifyOnCritical = draft.notifyOnCritical
+        if stored.isCloud {
+            // The cloud holds these fields. The reply of the cloud writes them to the node.
+            let wanted = n.cloudFields
+            n.cloudFields = stored.cloudFields
+            if wanted != stored.cloudFields { saveToCloud(wanted) }
+        }
         n.thresholdOverrides = draft.thresholdOverrides
         n.customAlerts = draft.customAlerts
         n.customLongProc = draft.customLongProc

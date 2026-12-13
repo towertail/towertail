@@ -425,6 +425,88 @@ final class CloudFeedTests: XCTestCase {
         try await waitFor { self.nodes.node(withId: node.id)?.snoozedUntil == nil }
     }
 
+    func testNodeUpdatedTakesTheCloudTagsAndFlags() async throws {
+        var node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        node.favorite = true
+        serveNodes([node])
+        addHost(node)
+        try await connectAndSync()
+        let frame = nodeUpdatedFrame(node, "").replacingOccurrences(of: #""tags":[]"#, with: #""tags":["prod","eu"]"#)
+            .replacingOccurrences(of: #""notifyOnWarn":true"#, with: #""notifyOnWarn":false"#)
+            .replacingOccurrences(of: #""displayName":"web""#, with: #""displayName":"web-1""#)
+        server.sendToAllWebSockets(text: frame)
+        try await waitFor { self.nodes.node(withId: node.id)?.tags == ["prod", "eu"] }
+        let local = try XCTUnwrap(nodes.node(withId: node.id))
+        XCTAssertEqual(local.displayName, "web-1")
+        XCTAssertFalse(local.notifyOnWarn)
+        XCTAssertTrue(local.favorite, "favorite stays on this Mac")
+    }
+
+    func testSyncNodesTakesTheCloudTags() async throws {
+        let node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        nodes.add(node)
+        var remote = node
+        remote.tags = ["prod"]
+        serveNodes([remote])
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: node.id)?.tags, ["prod"])
+    }
+
+    func testFirstSyncKeepsAndSendsTheLocalTagsOnce() async throws {
+        var node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        node.tags = ["db", "eu"]
+        nodes.add(node)
+        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+        let hosts = CloudHosts(api: client, nodes: nodes)
+        feed.hosts = hosts
+        var enrolled = node
+        enrolled.tags = []
+        serveNodes([enrolled])
+        let stored = try JSONEncoder().encode(enrolled.toRemote(global: .defaults))
+        server.on("GET", "/v1/nodes/\(node.id.uuidString)") { _ in .json(200, stored) }
+        server.on("PUT", "/v1/nodes/\(node.id.uuidString)") { req in .json(200, req.body) }
+        let puts = { self.server.captured.filter { $0.method == "PUT" } }
+
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: node.id)?.tags, ["db", "eu"], "empty cloud tags do not replace local tags")
+        try await waitFor { self.nodes.node(withId: node.id)?.cloud?.seeded == true }
+        XCTAssertEqual(puts().count, 1)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: puts()[0].body) as? [String: Any])
+        XCTAssertEqual(body["tags"] as? [String], ["db", "eu"])
+
+        var changed = node
+        changed.tags = ["prod"]
+        serveNodes([changed])
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: node.id)?.tags, ["prod"], "after the first push the cloud wins")
+
+        serveNodes([enrolled])
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: node.id)?.tags, [], "a later clear in the cloud wins too")
+        XCTAssertEqual(puts().count, 1, "the push runs once")
+    }
+
+    func testFirstSyncWithoutAdminKeepsTheLocalTags() async throws {
+        var node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        node.tags = ["db"]
+        nodes.add(node)
+        let hosts = CloudHosts(api: RemoteClient(config: .init(endpoint: server.baseURL, token: token)), nodes: nodes)
+        feed.hosts = hosts
+        var enrolled = node
+        enrolled.tags = []
+        serveNodes([enrolled])
+        let stored = try JSONEncoder().encode(enrolled.toRemote(global: .defaults))
+        server.on("GET", "/v1/nodes/\(node.id.uuidString)") { _ in .json(200, stored) }
+        server.on("PUT", "/v1/nodes/\(node.id.uuidString)") { _ in .json(403, Data(#"{"error":"forbidden"}"#.utf8)) }
+
+        await feed.syncNodes()
+        try await waitFor { self.server.captured.contains { $0.method == "PUT" } }
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: node.id)?.tags, ["db"])
+        XCTAssertNotEqual(nodes.node(withId: node.id)?.cloud?.seeded, true)
+        XCTAssertEqual(server.captured.filter { $0.method == "PUT" }.count, 1, "no new push in this session")
+    }
+
     func testNodeUpdatedOfPlainHostSkipsRules() async throws {
         let rules = attachRules()
         defer { rules.stop() }

@@ -19,6 +19,11 @@ final class CloudFeed {
     @ObservationIgnored private var stream: RemoteStream?
     /// The rules of the cloud. A change on the server fetches them again.
     @ObservationIgnored weak var rules: CloudRules?
+    /// Sends the local name and tags of a newly linked host to the cloud.
+    @ObservationIgnored weak var hosts: CloudHosts?
+    /// Hosts whose first push ran in this session. A failed push (for
+    /// example, no admin role) is not sent again until the next launch.
+    @ObservationIgnored private var seedSent: Set<UUID> = []
     /// Reachability events since the last connect. They win over the
     /// open alerts, which can be older than the events.
     @ObservationIgnored private var eventAlerts: [UUID: Bool] = [:]
@@ -145,11 +150,37 @@ final class CloudFeed {
     }
 
     /// The cloud holds the settings of a Cloud host. The local node follows it.
+    /// Before the first sync of a link, the local name and tags go to the
+    /// cloud once where the cloud has none.
     private func take(_ remote: RemoteNode) {
         guard let node = nodes.node(withId: remote.id), node.isCloud else { return }
         var next = node
-        next.takeCloud(remote)
+        if node.cloud?.seeded == true {
+            next.takeCloud(remote)
+        } else {
+            var seeded = remote
+            seeded.cloudFields = node.seedFields(from: remote)
+            next.takeCloud(seeded)
+            if seeded.cloudFields == remote.cloudFields {
+                next.cloud?.seeded = true
+            } else if !seedSent.contains(node.id) {
+                seedSent.insert(node.id)
+                Task { await push(seeded.cloudFields, for: node.id) }
+            }
+        }
         if next != node { nodes.update(next) }
+    }
+
+    private func push(_ fields: CloudHostFields, for id: UUID) async {
+        guard let hosts else { return }
+        do {
+            try await hosts.save(fields, for: id)
+            guard var node = nodes.node(withId: id) else { return }
+            node.cloud?.seeded = true
+            nodes.update(node)
+        } catch {
+            Logger.shared.warn("cloud: local tags not sent: \(error)", category: "cloud", hostID: id)
+        }
     }
 
     /// The apps run no rules for cloud hosts. They show what the server says to show.

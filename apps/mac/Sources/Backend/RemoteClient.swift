@@ -56,8 +56,10 @@ final class RemoteClient {
         try await send("POST", "/v1/nodes", body: node)
     }
 
+    /// Replaces the full node. Needs the admin role: a 403 gives a plain message.
     func updateNode(_ node: RemoteNode) async throws -> RemoteNode {
-        try await send("PUT", "/v1/nodes/\(node.id.uuidString)", body: node)
+        let data = try await rulesCall("PUT", "/v1/nodes/\(node.id.uuidString)", body: try encoder.encode(node))
+        return try decode(RemoteNode.self, data)
     }
 
     func getNode(id: UUID) async throws -> RemoteNode {
@@ -913,7 +915,7 @@ extension Node {
     /// Copies what the cloud holds for a Cloud host onto the local node.
     /// Favorite and the SSH fields stay on this Mac.
     mutating func takeCloud(_ r: RemoteNode) {
-        displayName = r.displayName
+        cloudFields = r.cloudFields
         snoozedUntil = r.snoozedUntil
     }
 

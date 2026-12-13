@@ -89,7 +89,9 @@ final class CloudSession {
         self.client = client
         self.feed = feed
         history = RemoteHistoryLoader(cache: CloudHistoryCache(client: client), store: servers)
-        hosts = CloudHosts(api: client, nodes: nodes)
+        let hosts = CloudHosts(api: client, nodes: nodes)
+        self.hosts = hosts
+        feed.hosts = hosts
         let rules = CloudRules(client: client, device: Self.deviceName, cache: rulesCache)
         self.rules = rules
         feed.rules = rules
