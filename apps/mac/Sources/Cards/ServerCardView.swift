@@ -37,8 +37,12 @@ struct ServerCardView: View {
             header
             subtitle
             metricGrid
-            if !offline && !suspended, let summary = vm.health.summary {
-                healthLine(summary)
+            if !offline && !suspended {
+                if vm.cloudAlerts != nil {
+                    cloudAlertLine
+                } else if let summary = vm.health.summary {
+                    healthLine(summary)
+                }
             }
         }
         .opacity(offline ? 0.55 : (suspended ? 0.7 : 1.0))
@@ -99,6 +103,27 @@ struct ServerCardView: View {
         openWindow(id: "full-view", value: FullViewContext(hostId: vm.id, metric: metric))
         dismiss()
         ActivationPolicyCoordinator.shared.bringToFront()
+    }
+
+    /// The open cloud alerts of a Cloud host. Opens the ALERTS tab.
+    @ViewBuilder
+    private var cloudAlertLine: some View {
+        let active = vm.activeCloudAlerts()
+        if let worst = active.first {
+            Button {
+                openWindow(id: "full-view", value: FullViewContext(hostId: vm.id, metric: .health, tab: .alerts))
+                dismiss()
+                ActivationPolicyCoordinator.shared.bringToFront()
+            } label: {
+                Label("\(active.count) open · \(worst.title(now: Date()))", systemImage: "bell.badge")
+                    .font(Typography.metaText)
+                    .foregroundStyle(worst.worst.color)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .help(active.map { $0.title(now: Date()) }.joined(separator: "\n"))
+        }
     }
 
     /// One compact line for host health problems. Opens the HEALTH tab.

@@ -6,7 +6,7 @@ enum FullViewMode: Equatable, Sendable {
 }
 
 /// The seven tabs of the host workbench.
-enum HostTab: String, CaseIterable, Identifiable, Sendable {
+enum HostTab: String, CaseIterable, Identifiable, Codable, Sendable {
     case overview, processes, agents, health, disks, alerts, settings
 
     var id: String { rawValue }
@@ -238,6 +238,16 @@ final class FullViewModel {
         return m
     }
 
+    @ObservationIgnored private var alertModels: [UUID: CloudAlertsModel] = [:]
+
+    /// One cloud alerts model per Cloud host and client.
+    func cloudAlertsModel(for node: Node, api: any CloudAlertAPI, feed: CloudAlertFeed?, webURL: URL?) -> CloudAlertsModel {
+        if let m = alertModels[node.id], m.api === api { return m }
+        let m = CloudAlertsModel(nodeID: node.id, api: api, feed: feed, webURL: webURL)
+        alertModels[node.id] = m
+        return m
+    }
+
     @ObservationIgnored private var changesModels: [UUID: DiskChangesModel] = [:]
 
     /// One "What changed" model per node. It starts on the scope of the Usage model.
@@ -280,7 +290,7 @@ final class FullViewModel {
         case .mem: (tab, rail) = (.overview, .mem)
         case .net: (tab, rail) = (.overview, .net)
         }
-        self.tab = context.focus == nil ? tab : .agents
+        self.tab = context.tab ?? (context.focus == nil ? tab : .agents)
         storedRail = rail
         storedRange = source == .cloud ? .h24 : .h1
         if let key = context.focus?.key { agents.focus(key) }

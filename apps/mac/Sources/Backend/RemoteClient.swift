@@ -153,11 +153,11 @@ final class RemoteClient {
         try await send("PUT", "/v1/settings", body: s)
     }
 
-    /// The open alerts of the org. The app reads the reachability ones.
-    func openAlerts() async throws -> [RemoteAlert] {
-        struct List: Decodable { let alerts: [RemoteAlert] }
-        let list: List = try await get("/v1/alerts")
-        return list.alerts
+    /// The open alerts of the org, for the reachability and the cards of Cloud hosts.
+    func openAlerts() async throws -> [CloudAlert] {
+        struct List: Decodable { let alerts: [CloudAlert]? }
+        let list: List = try await get("/v1/alerts", decoder: SampleCodec.decoder())
+        return list.alerts ?? []
     }
 
     func ackAlert(id: UUID) async throws -> RemoteAlert {
@@ -437,6 +437,80 @@ final class RemoteClient {
         case (400, "no_items"): throw CleanupPlanError.noItems
         case (503, _): throw CleanupPlanError.unavailable
         default: throw CleanupPlanError.server(msg)
+        }
+    }
+
+    // MARK: - Alerts of one host (docs/wire.md, `AlertPage`)
+
+    /// The alerts page of one host: all states, newest 1000.
+    func hostAlerts(nodeID: UUID, from: Date, to: Date) async throws -> CloudAlertPage {
+        let query = Self.rangeItems(from: from, to: to) + [
+            URLQueryItem(name: "state", value: "all"),
+            URLQueryItem(name: "host", value: nodeID.uuidString.lowercased()),
+            URLQueryItem(name: "limit", value: "1000"),
+        ]
+        var c = URLComponents()
+        c.queryItems = query
+        let data = try await alertCall("GET", "/v1/alerts?" + (c.percentEncodedQuery ?? ""), body: nil)
+        return try decode(CloudAlertPage.self, data, using: SampleCodec.decoder())
+    }
+
+    func alertDetail(id: UUID) async throws -> CloudAlertDetail {
+        let data = try await alertCall("GET", "/v1/alerts/\(id.uuidString)", body: nil)
+        return try decode(CloudAlertDetail.self, data, using: SampleCodec.decoder())
+    }
+
+    func markAlert(id: UUID, _ mark: CloudAlertMark) async throws -> CloudAlert {
+        let path = "/v1/alerts/\(id.uuidString)"
+        let data: Data
+        switch mark {
+        case .ack: data = try await alertCall("POST", path + "/ack", body: nil)
+        case .snooze(let until):
+            let stamp = SampleCodec.formatRFC3339UTC(until)
+            data = try await alertCall("POST", path + "/snooze?until=" + stamp, body: nil)
+        case .unsnooze: data = try await alertCall("DELETE", path + "/snooze", body: nil)
+        }
+        return try decode(CloudAlert.self, data, using: SampleCodec.decoder())
+    }
+
+    func markAlerts(ids: [UUID], _ mark: CloudAlertMark) async throws -> [CloudAlertBulkResult] {
+        struct Body: Encodable { let action: String; let ids: [UUID]; let until: Date? }
+        struct Reply: Decodable { let results: [CloudAlertBulkResult]? }
+        var until: Date?
+        if case .snooze(let u) = mark { until = u }
+        let body = try encoder.encode(Body(action: mark.bulkAction, ids: ids, until: until))
+        let data = try await alertCall("POST", "/v1/alerts/bulk", body: body)
+        return try decode(Reply.self, data, using: SampleCodec.decoder()).results ?? []
+    }
+
+    /// CPU and memory come from the history, disk from the mounts. Other kinds have no series.
+    func alertSeries(_ alert: CloudAlert, from: Date, to: Date) async throws -> [MetricPoint] {
+        switch alert.group {
+        case .cpu, .mem:
+            let metric = alert.group == .cpu ? "cpu" : "mem"
+            let h = try await history(nodeID: alert.nodeId, metrics: [metric], from: from, to: to)
+            return (h.series[metric] ?? []).map { MetricPoint(t: $0.ts, v: $0.value) }
+        case .disk:
+            var worst: [Date: Double] = [:]
+            for m in try await diskHistory(nodeID: alert.nodeId, from: from, to: to).mounts {
+                for p in m.points where p.total > 0 {
+                    worst[p.ts] = max(worst[p.ts] ?? 0, Double(p.used) / Double(p.total))
+                }
+            }
+            return worst.keys.sorted().map { MetricPoint(t: $0, v: worst[$0] ?? 0) }
+        case .health, .long, .agent, .nodata:
+            return []
+        }
+    }
+
+    private func alertCall(_ method: String, _ path: String, body: Data?) async throws -> Data {
+        let (data, http) = try await response(method, path, body: body)
+        switch http.statusCode {
+        case 200..<300: return data
+        case 403: throw CloudAlertError.forbidden
+        case 404: throw CloudAlertError.gone
+        case 503: throw CloudAlertError.unavailable
+        default: throw CloudAlertError.server(Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)")
         }
     }
 
@@ -733,6 +807,8 @@ private final class OnceGate: @unchecked Sendable {
         run?()
     }
 }
+
+extension RemoteClient: CloudAlertAPI {}
 
 // MARK: - Wire DTOs
 

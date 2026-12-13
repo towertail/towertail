@@ -15,6 +15,8 @@ final class CloudSession {
     private(set) var rules: CloudRules?
     /// Changes Cloud hosts through the cloud.
     @ObservationIgnored private(set) var hosts: CloudHosts?
+    /// The alert frames of the stream, for the Alerts tab. It outlives the feed.
+    let alertFeed = CloudAlertFeed()
 
     /// Reports what the user looks at. It outlives the feed, so a
     /// sign-in while the popover is open sends the view.
@@ -95,6 +97,7 @@ final class CloudSession {
         let rules = CloudRules(client: client, device: Self.deviceName, cache: rulesCache)
         self.rules = rules
         feed.rules = rules
+        feed.alertFeed = alertFeed
         NotificationTapRouter.shared.setActionHandler { [weak self] alertId, action in
             await self?.perform(action, alertId: alertId)
         }

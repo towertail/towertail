@@ -101,6 +101,19 @@ struct FullViewWindow: View {
 
     private var loader: (any CloudHistoryLoader)? { loaderOverride ?? backend?.cloudHistory }
 
+    /// The cloud alerts of a host with a Cloud link. Nil for local and SSH-only hosts.
+    private var cloudAlerts: CloudAlertsModel? {
+        guard let node = nodeStore.node(withId: activeHostId), node.isCloud, let session, let client = session.client
+        else { return nil }
+        return model.cloudAlertsModel(for: node, api: client, feed: session.alertFeed, webURL: session.account.dashboardURL)
+    }
+
+    /// Viewers see the cloud alerts but cannot ack or snooze them.
+    private var canActOnAlerts: Bool {
+        guard let me = session?.account.me else { return false }
+        return me.role == nil || me.canMute
+    }
+
     /// A Cloud host with a history loader: REST data, not the local store.
     /// A host with a Cloud link is a Cloud host before its first frame too.
     private var isCloud: Bool {
@@ -129,7 +142,10 @@ struct FullViewWindow: View {
                 WorkbenchTabBar(
                     model: model, lastSample: frame.latest ?? vm.cpu.latest?.t,
                     oldest: [frame.oldest, storeOldest].compactMap { $0 }.min(), allRanges: isCloud,
-                    badges: [.agents: vm.agents.latest.map { AgentsModel.offenders(in: $0.list, local: vm.agentOffenders).count } ?? 0]
+                    badges: [
+                        .agents: vm.agents.latest.map { AgentsModel.offenders(in: $0.list, local: vm.agentOffenders).count } ?? 0,
+                        .alerts: cloudAlerts?.counts.action ?? 0,
+                    ]
                 )
                 HStack(alignment: .top, spacing: 0) {
                     tabBody(vm: vm)
@@ -188,6 +204,12 @@ struct FullViewWindow: View {
             }
         }
         .task(id: cloudKey) { await loadCloud(cloudKey) }
+        .task(id: cloudAlerts.map(ObjectIdentifier.init)) {
+            guard let m = cloudAlerts else { return }
+            async let watch: Void = m.watch()
+            await m.load()
+            await watch
+        }
         .onChange(of: isCloud) { _, _ in resetCloud() }
         .onChange(of: model.range) { _, _ in rebuild(force: true) }
         .onChange(of: model.zoomRange) { _, _ in rebuild(force: true) }
@@ -327,7 +349,7 @@ struct FullViewWindow: View {
         case .disks:
             DisksTab(vm: vm, model: model, frame: frame, node: node, cloud: isCloud ? cloudSeries : nil)
         case .alerts:
-            AlertsTab(vm: vm, model: model)
+            AlertsTab(vm: vm, model: model, cloud: cloudAlerts, canAct: canActOnAlerts)
         case .settings:
             SettingsTab(vm: vm, node: node)
         }

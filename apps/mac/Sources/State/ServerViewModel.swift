@@ -185,6 +185,12 @@ final class ServerViewModel: Identifiable {
             }
         }
     }
+    /// The open cloud alerts of a Cloud host. Nil: the app checks the live
+    /// data itself (local and SSH-only hosts).
+    private(set) var cloudAlerts: [CloudAlert]?
+    /// The worst tint of the open cloud alerts that are not acked or snoozed.
+    /// Nil while `cloudAlerts` is nil. The state and the icon follow it.
+    private(set) var cloudTint: ThresholdTint?
     /// True when the host shows memory pressure (PSI, the macOS pressure
     /// number or level, or fast swap growth). Nil when the sample has no signal for it.
     private(set) var memPressured: Bool?
@@ -439,6 +445,7 @@ final class ServerViewModel: Identifiable {
         staleBaseline = t
         let previous = state
         state = everConnected ? computeState() : .unknown
+        updateAlertLevel()
         Logger.shared.info(
             "state: \(Self.stateLabel(previous)) → \(Self.stateLabel(state))",
             category: "thresholds",
@@ -781,7 +788,36 @@ final class ServerViewModel: Identifiable {
         return (max(fallbackRx, 0), max(fallbackTx, 0))
     }
 
+    /// Takes the open cloud alerts of the host. Acked and snoozed alerts
+    /// do not tint. A reachability alert sets the offline state, not the tint.
+    func applyCloudAlerts(_ alerts: [CloudAlert]?, now: Date = Date()) {
+        cloudAlerts = alerts
+        cloudTint = alerts.map { list in
+            list.filter { $0.metric != "reachability" && $0.state(at: now) == .open }
+                .map(\.worst).max { $0.rank < $1.rank } ?? .nominal
+        }
+        updateAlertLevel()
+        switch state {
+        case .online, .warn, .critical: state = computeState()
+        case .unknown, .offline, .suspended: break
+        }
+    }
+
+    /// The open cloud alerts that tint the card, worst first.
+    func activeCloudAlerts(now: Date = Date()) -> [CloudAlert] {
+        (cloudAlerts ?? [])
+            .filter { $0.metric != "reachability" && $0.state(at: now) == .open }
+            .sorted { $0.worst.rank > $1.worst.rank }
+    }
+
     private func computeState() -> ServerConnState {
+        if let cloudTint {
+            switch cloudTint {
+            case .critical: return .critical
+            case .warn: return .warn
+            case .nominal, .stale: return .online
+            }
+        }
         let tints = [Metric.cpu, .mem, .disk, .health].map(tint(for:))
         if tints.contains(.critical) { return .critical }
         if tints.contains(.warn) { return .warn }
@@ -831,6 +867,10 @@ final class ServerViewModel: Identifiable {
     }
 
     private func updateAlertLevel() {
+        if let cloudTint {
+            alertLevel = cloudTint
+            return
+        }
         guard !awaitsCloudRules else {
             alertLevel = .nominal
             return
@@ -846,7 +886,7 @@ final class ServerViewModel: Identifiable {
         windows.removeAll()
         prevSwap = nil
         memPressured = nil
-        alertLevel = .nominal
+        alertLevel = cloudTint ?? .nominal
     }
 
     /// PSI first, then the macOS pressure number, then the macOS pressure

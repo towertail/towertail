@@ -1,13 +1,27 @@
 import SwiftUI
 
-/// What is wrong now. Local and SSH hosts keep no alert history.
+/// The cloud alerts of a Cloud host, or what is wrong now on a local or
+/// SSH-only host. Local and SSH hosts keep no alert history.
 struct AlertsTab: View {
     let vm: ServerViewModel
     @Bindable var model: FullViewModel
+    /// The cloud alerts of a host with a Cloud link.
+    var cloud: CloudAlertsModel? = nil
+    var canAct = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if vm.liveSource == .cloud {
+            if let cloud {
+                CloudAlertsList(
+                    model: cloud, canAct: canAct,
+                    onProcesses: openProcesses,
+                    onEditRule: {
+                        openWindow(id: "server-edit", value: vm.id)
+                        ActivationPolicyCoordinator.shared.bringToFront()
+                    }
+                )
+            } else if vm.liveSource == .cloud {
                 note("Alert history for cloud hosts is on the web.")
             } else {
                 current
@@ -16,6 +30,16 @@ struct AlertsTab: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
+    }
+
+    /// Shows the process of the alert next to the host, or the Processes tab.
+    private func openProcesses(_ a: CloudAlert) {
+        guard let p = a.proc else {
+            model.tab = .processes
+            return
+        }
+        model.compare(ProcessRef(
+            key: p.key ?? ProcessRef.key(name: p.name, cmd: p.cmd), pid: p.pid, name: p.name, cmd: p.cmd ?? ""))
     }
 
     private var current: some View {

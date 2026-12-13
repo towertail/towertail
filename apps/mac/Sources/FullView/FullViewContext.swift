@@ -23,4 +23,6 @@ struct FullViewContext: Codable, Hashable, Sendable {
     var hostId: UUID
     var metric: Metric
     var focus: AgentFocus? = nil
+    /// Opens this tab. Nil: the tab of the metric.
+    var tab: HostTab? = nil
 }

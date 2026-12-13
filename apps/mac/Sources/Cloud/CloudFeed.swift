@@ -27,6 +27,12 @@ final class CloudFeed {
     /// Reachability events since the last connect. They win over the
     /// open alerts, which can be older than the events.
     @ObservationIgnored private var eventAlerts: [UUID: Bool] = [:]
+    /// Gets the alert frames for the Alerts tab.
+    @ObservationIgnored weak var alertFeed: CloudAlertFeed?
+    /// The open alerts of the org. The cards of Cloud hosts follow them.
+    @ObservationIgnored private var open = CloudOpenAlerts()
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var refetch: Task<Void, Never>?
 
     init(client: RemoteClient, servers: ServerStore, nodes: NodeStore, viewLease: ViewLeaseController? = nil, released: ReleasedHosts = ReleasedHosts(), notifier: CloudAlertPoster? = nil) {
         self.notifier = notifier
@@ -64,8 +70,11 @@ final class CloudFeed {
         stream?.cancel()
         stream = nil
         connected = false
+        expiry?.cancel()
+        refetch?.cancel()
         // Without the feed no data comes, so the stale check takes over.
         for vm in servers.serverVMs where vm.liveSource == .cloud { vm.liveSource = .poll }
+        for vm in servers.serverVMs { vm.applyCloudAlerts(nil) }
     }
 
     /// Sends a `view` frame. The stream drops it when there is no connection.
@@ -123,6 +132,11 @@ final class CloudFeed {
             servers.apply(detail: detail, tab: tab, for: id)
         case .event(let event):
             postIfNotify(event)
+            alertFeed?.publish(.event(event), node: event.nodeId)
+            if let node = self.open.apply(event) {
+                publishCardAlerts(nodes: [node])
+                refetchSoon()
+            }
             guard event.metric == "reachability" else { return }
             if nodes.node(withId: event.nodeId)?.isCloud == true { servers.apply(reachability: event) }
             let open = event.tint == "critical"
@@ -142,6 +156,8 @@ final class CloudFeed {
             if notice.isLimit { viewLease?.didReceiveLimit() }
         case .alertUpdated(let alert):
             if alert.isSilenced() { notifier?.withdrawCloud(alertId: alert.id) }
+            alertFeed?.publish(.updated(alert), node: alert.nodeId)
+            if let node = open.apply(alert) { publishCardAlerts(nodes: [node]) }
         case .settingsUpdated:
             rules?.refreshSoon()
         case .diskScan, .cleanupPlan, .cleanupOrder, .other:
@@ -189,13 +205,50 @@ final class CloudFeed {
         notifier?.postCloud(event: event, hostName: node.displayName)
     }
 
-    /// Seeds `alerted` with the alerts that opened before the connection.
+    /// Seeds `alerted` and the open alerts of the cards with the alerts
+    /// that opened before the connection.
     private func loadAlerts() async {
-        guard let open = try? await client.openAlerts() else { return }
-        var ids = Set(open.filter { $0.metric == "reachability" && $0.tint == "critical" }.map(\.nodeId))
+        guard let list = try? await client.openAlerts() else { return }
+        var ids = Set(list.filter { $0.metric == "reachability" && $0.tint == "critical" }.map(\.nodeId))
         for (id, isOpen) in eventAlerts {
             if isOpen { ids.insert(id) } else { ids.remove(id) }
         }
         alerted = ids
+        open.replace(list)
+        publishCardAlerts(nodes: nil)
+    }
+
+    /// Loads the open list again after a burst of events, for the values of new alerts.
+    private func refetchSoon() {
+        refetch?.cancel()
+        refetch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await self?.loadAlerts()
+        }
+    }
+
+    /// Gives each Cloud host its open alerts. Nil `nodes` means all hosts.
+    private func publishCardAlerts(nodes ids: Set<UUID>?) {
+        let now = Date()
+        for vm in servers.serverVMs where ids?.contains(vm.id) ?? true {
+            if nodes.node(withId: vm.id)?.isCloud == true {
+                vm.applyCloudAlerts(open.alerts(for: vm.id), now: now)
+            } else if vm.cloudAlerts != nil {
+                vm.applyCloudAlerts(nil)
+            }
+        }
+        scheduleExpiry(now: now)
+    }
+
+    /// A snooze that ends tints the card again.
+    private func scheduleExpiry(now: Date) {
+        expiry?.cancel()
+        guard let at = open.nextExpiry(after: now) else { return }
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow) + 0.5))
+            guard !Task.isCancelled else { return }
+            self?.publishCardAlerts(nodes: nil)
+        }
     }
 }
