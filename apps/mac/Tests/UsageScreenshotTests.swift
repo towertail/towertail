@@ -544,7 +544,8 @@ final class UsageScreenshotTests: XCTestCase {
         let w = Self.whatChangedResults(now: Date())
         let from = DiskScanRecord(nodeID: node.id, scope: "/", finishedAt: w.t0, durationMs: 0, result: w.a)
         let to = DiskScanRecord(nodeID: node.id, scope: "/", finishedAt: w.t1, durationMs: 0, result: w.b)
-        let d = try XCTUnwrap(DiskScanDelta.make(from: from, to: to, depth: DiskChangesModel.cloudDepth))
+        // All levels, so that each folder of the server can open.
+        let d = try XCTUnwrap(DiskScanDelta.make(from: from, to: to, depth: 12))
         let jobA = DiskScanJob(id: "a", nodeId: node.id.uuidString, state: .done, root: "/", finishedTs: w.t0)
         let jobB = DiskScanJob(id: "b", nodeId: node.id.uuidString, state: .done, root: "/", finishedTs: w.t1)
         let api = FakeDiskScanDiffAPI()
@@ -553,19 +554,37 @@ final class UsageScreenshotTests: XCTestCase {
             from: jobA, to: jobB, root: "/", change: d.change,
             fs: w.a.fs.flatMap { a in w.b.fs.map { b in DiskScanDiff.FS(mount: "/", fromUsed: a.used, toUsed: b.used, change: b.used - a.used) } },
             unscanned: d.unscanned.map { DiskScanDiff.Pair(from: $0.from, to: $0.to, change: $0.change) },
-            entries: DiskScanDeltaTests.flat(d.rows).map { r, depth in
-                DiskScanDiff.Entry(path: r.path, name: r.name, depth: depth, fromBytes: r.fromBytes, toBytes: r.toBytes, change: r.change,
-                      status: r.status.rawValue, file: r.isFile ? true : nil, estimate: r.estimate ? true : nil)
-            },
-            truncated: d.truncated)
+            entries: Self.entries(d.rows), truncated: d.truncated)
+        for (r, _) in DiskScanDeltaTests.flat(d.rows) {
+            api.children[r.path] = DiskScanDiff(from: jobA, to: jobB, root: "/", path: r.path, change: r.change,
+                                                entries: Self.entries(r.children))
+        }
         let m = DiskChangesModel(node: node, store: store, scope: "/", cloud: api)
         await m.refresh()
         XCTAssertNotNil(m.delta)
         XCTAssertTrue(store.records(nodeID: node.id).isEmpty)
         m.showShrunk = true
-        m.expanded = Self.whatChangedOpen
+        // The diff splits joined names, so Library is 3 levels down and
+        // DerivedData 3 levels below it. Each opens with a diff of its path.
+        let deep = ["/Users/dev/Library", "/Users/dev/Library/Developer/Xcode/DerivedData", "/Users/dev/Downloads"]
+        m.expanded = Self.whatChangedOpen.subtracting(deep)
+        for p in deep {
+            m.toggle(p)
+            try await waitFor { m.loaded[p] != nil }
+        }
         try write(DiskChangesView(model: m, scopeChoices: ["~", "/"]) {
             WBSegments(items: DiskSubTab.allCases, selection: .constant(DiskSubTab.changes), label: \.displayName)
         }, name: "cloud-host-what-changed")
+    }
+
+    /// The entries of a server diff: 3 levels of the rows.
+    private static func entries(_ rows: [DiskDeltaRow], level: Int = 1) -> [DiskScanDiff.Entry] {
+        guard level <= DiskChangesModel.cloudDepth else { return [] }
+        return rows.flatMap { r in
+            [DiskScanDiff.Entry(path: r.path, name: r.name, depth: level, fromBytes: r.fromBytes, toBytes: r.toBytes,
+                                change: r.change, status: r.status.rawValue, file: r.isFile ? true : nil,
+                                estimate: r.estimate ? true : nil)]
+                + entries(r.children, level: level + 1)
+        }
     }
 }

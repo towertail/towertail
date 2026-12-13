@@ -76,6 +76,23 @@ final class DiskChangesModelTests: XCTestCase {
         XCTAssertEqual(m.lines.map(\.id), ["/Users/dev/tmp", "/Users/dev/code"])
     }
 
+    /// The counts use all rows that the list can show, not only the top rows.
+    func testCountsUseAllLevels() {
+        let a = DiskScanDeltaTests.record("/Users/dev",
+                                          DiskNode(n: "code", b: 100, c: [DiskNode(n: "app", b: 60), DiskNode(n: "lib", b: 40)]),
+                                          DiskNode(n: "tmp", b: 500), os: "darwin").result
+        let b = DiskScanDeltaTests.record("/Users/dev",
+                                          DiskNode(n: "code", b: 150, c: [DiskNode(n: "app", b: 120), DiskNode(n: "lib", b: 30)]),
+                                          DiskNode(n: "tmp", b: 500), os: "darwin").result
+        store.save(nodeID: node.id, scope: "~", result: a, finishedAt: now.addingTimeInterval(-3600))
+        store.save(nodeID: node.id, scope: "~", result: b, finishedAt: now)
+        let m = DiskChangesModel(node: node, store: store, scope: "~", now: { self.now })
+        // code and app grew, lib shrank. The shrunk row counts also when it is hidden.
+        XCTAssertFalse(m.showShrunk)
+        XCTAssertEqual(m.grewCount, 2)
+        XCTAssertEqual(m.shrankCount, 1)
+    }
+
     // MARK: Cloud
 
     private func job(_ id: String, ago: TimeInterval, root: String = "/", refreshOf: String? = nil,
@@ -160,6 +177,57 @@ final class DiskChangesModelTests: XCTestCase {
         XCTAssertEqual(m.scanCount, 1)
     }
 
+    /// A folder where the server diff stopped gets its children from a diff of its path.
+    func testCloudOpensFoldersBelowTheDiffDepth() async throws {
+        let api = FakeDiskScanDiffAPI()
+        let from = job("j1", ago: 3600), to = job("j2", ago: 0)
+        api.jobs = [to, from]
+        func entry(_ path: String, _ depth: Int, _ change: Int64, file: Bool? = nil) -> DiskScanDiff.Entry {
+            .init(path: path, name: String(path.split(separator: "/").last ?? ""), depth: depth, fromBytes: 1000,
+                  toBytes: 1000 + change, change: change, status: change < 0 ? "shrank" : "grew", file: file)
+        }
+        api.diff = DiskScanDiff(from: from, to: to, root: "/", change: 250, entries: [
+            entry("/a", 1, 300), entry("/a/b", 2, 200), entry("/a/b/c", 3, 200),
+            entry("/a/d", 2, 100), entry("/a/d/x.log", 3, 60, file: true),
+            entry("/e", 1, -50),
+        ])
+        api.children["/a/b/c"] = DiskScanDiff(from: from, to: to, root: "/", path: "/a/b/c", change: 200, entries: [
+            entry("/a/b/c/f", 1, 200), entry("/a/b/c/f/g", 2, 120), entry("/a/b/c/f/h", 2, 80),
+        ])
+        let m = DiskChangesModel(node: node, store: store, scope: "/", cloud: api, now: { self.now })
+        await m.refresh()
+
+        // b/c is a joined chain: one row. It stops at depth 3, so it can open.
+        XCTAssertEqual(m.lines.map(\.id), ["/a", "/a/b/c", "/a/d"])
+        let bc = try XCTUnwrap(m.visibleRows.first?.children.first)
+        XCTAssertTrue(bc.more)
+        XCTAssertFalse(try XCTUnwrap(m.visibleRows.first?.children.last).more, "d is above the depth of the diff")
+        XCTAssertFalse(try XCTUnwrap(m.visibleRows.first?.children.last?.children.first).more, "a file has no children")
+        XCTAssertEqual(m.grewCount, 4)
+        XCTAssertEqual(m.shrankCount, 1)
+
+        m.toggle("/a/b/c")
+        try await waitFor { m.loaded["/a/b/c"] != nil }
+        let call = try XCTUnwrap(api.calls.last)
+        XCTAssertEqual(call.path, "/a/b/c")
+        XCTAssertEqual(call.from, "j1")
+        XCTAssertEqual(call.to, "j2")
+        XCTAssertEqual(call.depth, DiskChangesModel.cloudDepth)
+        // f joins the chain, and the joined row stays open.
+        XCTAssertEqual(m.lines.map(\.id), ["/a", "/a/b/c/f", "/a/b/c/f/g", "/a/b/c/f/h", "/a/d"])
+        XCTAssertEqual(m.visibleRows.first?.children.first?.name, "b/c/f")
+        XCTAssertEqual(m.grewCount, 6)
+
+        // A new pair of scans drops the loaded levels.
+        let newer = job("j3", ago: -60)
+        api.jobs = [newer, to, from]
+        api.diff?.from = to
+        api.diff?.to = newer
+        await m.refresh()
+        XCTAssertTrue(m.loaded.isEmpty)
+        XCTAssertEqual(api.calls.filter { $0.path != nil }.count, 1)
+    }
+
     func testCloudDiffDecodesWireShape() throws {
         let json = """
         {"from":{"id":"a","node_id":"n","state":"done","root":"/","finished_ts":"2026-12-12T03:00:00Z"},
@@ -176,7 +244,7 @@ final class DiskChangesModelTests: XCTestCase {
         XCTAssertEqual(d.fs?.toUsed, 5600)
         XCTAssertEqual(d.entries.last?.fromBytes, nil)
         XCTAssertEqual(d.entries.last?.estimate, true)
-        let delta = DiskScanDelta(diff: d)
+        let delta = DiskScanDelta(diff: d, depth: DiskChangesModel.cloudDepth)
         XCTAssertEqual(DiskScanDeltaTests.rows(delta.rows), "/home:shrank:-300 /var/cache:new:150+")
     }
 }
@@ -187,13 +255,16 @@ final class FakeDiskScanDiffAPI: DiskScanDiffAPI {
     var jobs: [DiskScanJob] = []
     var diff: DiskScanDiff?
     var diffError: Error?
-    private(set) var calls: [(from: String, to: String?, depth: Int)] = []
+    /// The diff of a `path` query, by path.
+    var children: [String: DiskScanDiff] = [:]
+    private(set) var calls: [(from: String, to: String?, path: String?, depth: Int)] = []
 
     func diskScans(nodeId: UUID) async throws -> [DiskScanJob] { jobs }
 
-    func diskScanDiff(nodeId: UUID, from: String, to: String?, depth: Int) async throws -> DiskScanDiff {
-        calls.append((from, to, depth))
+    func diskScanDiff(nodeId: UUID, from: String, to: String?, path: String?, depth: Int) async throws -> DiskScanDiff {
+        calls.append((from, to, path, depth))
         if let diffError { throw diffError }
+        if let path { return try XCTUnwrap(children[path]) }
         guard let diff else { throw DiskScanDiffError.server("no diff") }
         return diff
     }

@@ -472,6 +472,39 @@ final class RemoteDiskScanTests: XCTestCase {
         XCTAssertEqual(hints.map { $0["action"] }, ["later", "never"])
     }
 
+    /// The diff call sends `path` only for a folder, and maps the error codes.
+    func testDiskScanDiffQueryAndErrors() async throws {
+        let id = node.id.uuidString
+        let body = Data(#"{"from":{"id":"a","node_id":"n","state":"done","root":"/"},"to":{"id":"b","node_id":"n","state":"done","root":"/"},"root":"/","path":"/var","change":5,"entries":[],"truncated":false}"#.utf8)
+        server.on("GET", "/v1/nodes/\(id)/disk-scans/diff") { req in
+            if req.path.contains("from=none") { return .json(409, Data(#"{"error":{"code":"no_base","message":"no base"}}"#.utf8)) }
+            if req.path.contains("from=other") { return .json(422, Data(#"{"error":{"code":"root_mismatch","message":"roots differ"}}"#.utf8)) }
+            return .json(200, body)
+        }
+        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+
+        _ = try await client.diskScanDiff(nodeId: node.id, from: "previous", to: "b", path: nil, depth: 3)
+        let d = try await client.diskScanDiff(nodeId: node.id, from: "a", to: "b", path: "/var/my dir", depth: 3)
+        XCTAssertEqual(d.path, "/var")
+        let paths = server.captured.filter { $0.path.contains("/disk-scans/diff") }.map(\.path)
+        XCTAssertFalse(paths[0].contains("path="))
+        XCTAssertTrue(paths[1].contains("path=/var/my%20dir"), paths[1])
+        XCTAssertTrue(paths[1].contains("depth=3"))
+
+        do {
+            _ = try await client.diskScanDiff(nodeId: node.id, from: "none", to: nil, path: nil, depth: 3)
+            XCTFail("expected no_base")
+        } catch let e as DiskScanDiffError {
+            XCTAssertEqual(e, .noBase)
+        }
+        do {
+            _ = try await client.diskScanDiff(nodeId: node.id, from: "other", to: nil, path: nil, depth: 3)
+            XCTFail("expected root_mismatch")
+        } catch let e as DiskScanDiffError {
+            XCTAssertEqual(e, .rootMismatch)
+        }
+    }
+
     func testDailyScanUnavailable() async throws {
         server.on("GET", "/v1/nodes/\(node.id.uuidString)/daily-scan") { _ in
             .json(503, Data(#"{"error":{"code":"unavailable","message":"disk scans are off on this server"}}"#.utf8))

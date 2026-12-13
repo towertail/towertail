@@ -81,6 +81,14 @@ final class DiskChangesModel {
     private(set) var error: String?
     /// `cloud`: true until the first list of jobs comes.
     private(set) var loading: Bool
+    /// `cloud`: the children of a folder where the diff stopped, by the path of the folder.
+    private(set) var loaded: [String: [DiskDeltaRow]] = [:]
+
+    /// The job ids of the shown server diff.
+    private struct Pair: Equatable {
+        let from: String
+        let to: String
+    }
 
     private var storedRange: DiskDeltaRange = .lastScan
     @ObservationIgnored private let store: DiskScanStore
@@ -88,6 +96,8 @@ final class DiskChangesModel {
     @ObservationIgnored private let jobFeed: DiskScanJobFeed?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var fetch: Task<Void, Never>?
+    @ObservationIgnored private var pair: Pair?
+    @ObservationIgnored private var opening: Set<String> = []
 
     init(node: Node, store: DiskScanStore, scope: String, cloud: (any DiskScanDiffAPI)? = nil,
          jobs: DiskScanJobFeed? = nil, now: @escaping () -> Date = Date.init) {
@@ -179,8 +189,23 @@ final class DiskChangesModel {
         })
     }
 
+    /// Opens or closes a row. In `cloud`, a folder where the diff stopped gets its children from the server.
     func toggle(_ id: String) {
-        if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+        if expanded.contains(id) {
+            expanded.remove(id)
+            return
+        }
+        expanded.insert(id)
+        guard inCloud, loaded[id] == nil, let r = Self.find(id, in: visibleRows), r.more else { return }
+        Task { await loadChildren(of: r) }
+    }
+
+    private static func find(_ id: String, in rows: [DiskDeltaRow]) -> DiskDeltaRow? {
+        for r in rows {
+            if r.id == id { return r }
+            if let k = find(id, in: r.children) { return k }
+        }
+        return nil
     }
 
     /// "Since yesterday" when a base exists, else "Since last scan".
@@ -218,14 +243,37 @@ final class DiskChangesModel {
         }
         let scope = self.scope, range = storedRange
         do {
-            let d = try await cloud.diskScanDiff(nodeId: node.id, from: range.diffFrom, to: to.id, depth: Self.cloudDepth)
+            let d = try await cloud.diskScanDiff(nodeId: node.id, from: range.diffFrom, to: to.id, path: nil, depth: Self.cloudDepth)
             guard scope == self.scope, range == storedRange, !Task.isCancelled else { return }
             error = nil
-            set(DiskScanDelta(diff: d))
+            pair = Pair(from: d.from.id, to: d.to.id)
+            set(DiskScanDelta(diff: d, depth: Self.cloudDepth))
         } catch {
             guard scope == self.scope, range == storedRange, !Task.isCancelled else { return }
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             set(nil)
+        }
+    }
+
+    /// `cloud`: asks the server for the levels below a folder where the diff stopped.
+    /// A failed call closes the folder again, so that a click tries again.
+    func loadChildren(of r: DiskDeltaRow) async {
+        guard let cloud, let pair, !opening.contains(r.id) else { return }
+        opening.insert(r.id)
+        defer { opening.remove(r.id) }
+        do {
+            let d = try await cloud.diskScanDiff(nodeId: node.id, from: pair.from, to: pair.to, path: r.path, depth: Self.cloudDepth)
+            guard pair == self.pair else { return }
+            let kids = DiskScanDelta(diff: d, depth: Self.cloudDepth).rows
+            loaded[r.id] = kids
+            // A single child with the same change joins the row. The joined row stays open.
+            var open = r
+            open.children = kids
+            open.more = false
+            expanded.insert(open.collapsed(separator: separator).id)
+        } catch {
+            guard pair == self.pair else { return }
+            expanded.remove(r.id)
         }
     }
 
@@ -242,10 +290,11 @@ final class DiskChangesModel {
 
     /// A new pair of scans opens the first folder, as the design does.
     private func set(_ d: DiskScanDelta?) {
-        let pair = { (d: DiskScanDelta?) in d.map { [$0.from.finishedAt, $0.to.finishedAt] } ?? [] }
-        let old = pair(delta)
+        let ends = { (d: DiskScanDelta?) in d.map { [$0.from.finishedAt, $0.to.finishedAt] } ?? [] }
+        let old = ends(delta)
         delta = d
-        if old != pair(delta) {
+        if old != ends(delta) {
+            loaded = [:]
             expanded = Set(visibleRows.first { !$0.children.isEmpty }.map { [$0.id] } ?? [])
         }
     }
@@ -261,7 +310,23 @@ final class DiskChangesModel {
                 return r
             }
         }
-        return keep(delta?.rows ?? []).map { $0.collapsed(separator: separator) }
+        return keep(allRows).map { $0.collapsed(separator: separator) }
+    }
+
+    /// The rows of the delta with the children that `loadChildren` got.
+    private var allRows: [DiskDeltaRow] {
+        func graft(_ rows: [DiskDeltaRow]) -> [DiskDeltaRow] {
+            rows.map { r in
+                var r = r
+                if let k = loaded[r.path] {
+                    r.children = k
+                    r.more = false
+                }
+                r.children = graft(r.children)
+                return r
+            }
+        }
+        return graft(delta?.rows ?? [])
     }
 
     var visibleGap: DiskDeltaGap? {
@@ -294,8 +359,17 @@ final class DiskChangesModel {
         return Int64(top.max() ?? 0)
     }
 
-    var grewCount: Int { delta?.rows.filter { $0.change > 0 }.count ?? 0 }
-    var shrankCount: Int { delta?.rows.filter { $0.change < 0 }.count ?? 0 }
+    /// The counts use all rows that the list can show: each loaded level,
+    /// the shrunk rows too, and a joined chain as one row.
+    var grewCount: Int { count { $0 > 0 } }
+    var shrankCount: Int { count { $0 < 0 } }
+
+    private func count(_ test: (Int64) -> Bool) -> Int {
+        func walk(_ rows: [DiskDeltaRow]) -> Int {
+            rows.reduce(0) { $0 + (test($1.change) ? 1 : 0) + walk($1.children) }
+        }
+        return walk(allRows.map { $0.collapsed(separator: separator) })
+    }
 
     /// "today 21:00", "yesterday 21:00" or "Dec 4 21:00".
     func when(_ d: Date) -> String { UsageText.when(d, now: now()) }

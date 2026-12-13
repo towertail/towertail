@@ -204,40 +204,50 @@ final class FullViewModel {
         }
     }
 
+    /// A disk model and the identity of the cloud client that it uses. A
+    /// new client (a new sign-in) makes a new model.
+    private struct Bound<M> {
+        let client: ObjectIdentifier?
+        let model: M
+    }
+
     /// One Usage model per node, so that a scan continues when the
     /// window shows another host.
-    @ObservationIgnored private var usageModels: [UUID: DiskUsageModel] = [:]
+    @ObservationIgnored private var usageModels: [UUID: Bound<DiskUsageModel>] = [:]
 
-    /// A model made before the host got or lost its Cloud link is made again.
+    /// A model made before the host got or lost its Cloud link, or before a new sign-in, is made again.
     func usageModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskUsageModel {
-        let inCloud = backend.diskCloud(for: node) != nil
-        if let m = usageModels[node.id], m.inCloud == inCloud, m.node.isCloud == node.isCloud { return m }
+        let client = backend.diskCloud(for: node).map { ObjectIdentifier($0.client) }
+        let old = usageModels[node.id]
+        if let old, old.client == client, old.model.node.isCloud == node.isCloud { return old.model }
         let m = DiskUsageModel(
             node: node, store: backend.diskScans,
-            scanner: backend.diskScanner(for: node), scope: usageModels[node.id]?.scope ?? defaultScope,
-            inCloud: inCloud
+            scanner: backend.diskScanner(for: node), scope: old?.model.scope ?? defaultScope,
+            inCloud: client != nil
         )
-        usageModels[node.id] = m
+        usageModels[node.id] = Bound(client: client, model: m)
         return m
     }
 
-    @ObservationIgnored private var dailyModels: [UUID: DailyScanModel] = [:]
+    @ObservationIgnored private var dailyModels: [UUID: Bound<DailyScanModel>] = [:]
 
-    /// One daily scan model per node that the server keeps.
+    /// One daily scan model per node that the server keeps, for each client.
     func dailyScanModel(for node: Node, api: any DailyScanAPI) -> DailyScanModel {
-        if let m = dailyModels[node.id] { return m }
+        let client = ObjectIdentifier(api)
+        if let old = dailyModels[node.id], old.client == client { return old.model }
         let m = DailyScanModel(nodeID: node.id, api: api)
-        dailyModels[node.id] = m
+        dailyModels[node.id] = Bound(client: client, model: m)
         return m
     }
 
-    @ObservationIgnored private var planModels: [UUID: CleanupPlansModel] = [:]
+    @ObservationIgnored private var planModels: [UUID: Bound<CleanupPlansModel>] = [:]
 
-    /// One cleanup plan model per node that the server keeps.
+    /// One cleanup plan model per node that the server keeps, for each client.
     func cleanupPlansModel(for node: Node, api: any CleanupPlanAPI, feed: CleanupPlanFeed?, webURL: URL?) -> CleanupPlansModel {
-        if let m = planModels[node.id] { return m }
+        let client = ObjectIdentifier(api)
+        if let old = planModels[node.id], old.client == client { return old.model }
         let m = CleanupPlansModel(nodeID: node.id, api: api, feed: feed, webURL: webURL)
-        planModels[node.id] = m
+        planModels[node.id] = Bound(client: client, model: m)
         return m
     }
 
@@ -251,16 +261,17 @@ final class FullViewModel {
         return m
     }
 
-    @ObservationIgnored private var changesModels: [UUID: DiskChangesModel] = [:]
+    @ObservationIgnored private var changesModels: [UUID: Bound<DiskChangesModel>] = [:]
 
-    /// One "What changed" model per node. It starts on the scope of the Usage model.
+    /// One "What changed" model per node and client. It starts on the scope of the Usage model.
     func changesModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskChangesModel {
         let cloud = backend.diskCloud(for: node)
-        if let m = changesModels[node.id], m.inCloud == (cloud != nil) { return m }
+        let client = cloud.map { ObjectIdentifier($0.client) }
+        if let old = changesModels[node.id], old.client == client { return old.model }
         let scope = usageModel(for: node, backend: backend, defaultScope: defaultScope).scope
         let m = DiskChangesModel(node: node, store: backend.diskScans, scope: scope,
                                  cloud: cloud?.client, jobs: cloud?.scanJobs)
-        changesModels[node.id] = m
+        changesModels[node.id] = Bound(client: client, model: m)
         return m
     }
 

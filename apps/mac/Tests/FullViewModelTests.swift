@@ -174,4 +174,20 @@ final class FullViewModelTests: XCTestCase {
         XCTAssertTrue(m.isAvailable(.h6, oldest: now.addingTimeInterval(-3_600), now: now))
         XCTAssertFalse(m.isAvailable(.h24, oldest: now.addingTimeInterval(-3_600), now: now))
     }
+
+    /// A new sign-in gives a new client. The daily scan and plan models then use it.
+    func testDiskModelsFollowANewClient() {
+        let m = model()
+        let node = Node(displayName: "mbp", kind: .ssh, sshUser: "fritz", sshHost: "mbp", cloud: CloudLink(enrolledAt: Date()))
+        let dailyA = FakeDailyScanAPI(state: FakeDailyScanAPI.lowDisk())
+        let dailyB = FakeDailyScanAPI(state: FakeDailyScanAPI.lowDisk())
+        let daily = m.dailyScanModel(for: node, api: dailyA)
+        XCTAssertTrue(m.dailyScanModel(for: node, api: dailyA) === daily)
+        XCTAssertFalse(m.dailyScanModel(for: node, api: dailyB) === daily)
+
+        let plansA = FakeCleanupPlanAPI(), plansB = FakeCleanupPlanAPI()
+        let plans = m.cleanupPlansModel(for: node, api: plansA, feed: nil, webURL: nil)
+        XCTAssertTrue(m.cleanupPlansModel(for: node, api: plansA, feed: nil, webURL: nil) === plans)
+        XCTAssertFalse(m.cleanupPlansModel(for: node, api: plansB, feed: nil, webURL: nil) === plans)
+    }
 }

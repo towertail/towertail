@@ -55,18 +55,20 @@ struct DiskScanDelta: Sendable, Equatable {
 
 extension DiskScanDelta {
     /// The diff of the server. Its flat entries become the tree of rows.
-    init(diff d: DiskScanDiff) {
+    /// A folder at `depth` can have children that the diff left out.
+    init(diff d: DiskScanDiff, depth: Int) {
         let sep = d.root.contains("\\") ? "\\" : "/"
         var i = d.entries.startIndex
-        func level(_ depth: Int) -> [DiskDeltaRow] {
+        func level(_ at: Int) -> [DiskDeltaRow] {
             var out: [DiskDeltaRow] = []
-            while i < d.entries.endIndex, d.entries[i].depth == depth {
+            while i < d.entries.endIndex, d.entries[i].depth == at {
                 let e = d.entries[i]
                 i += 1
                 var row = DiskDeltaRow(path: e.path, name: e.name, fromBytes: e.fromBytes, toBytes: e.toBytes,
                                        change: e.change, status: DiskDeltaRow.Status(rawValue: e.status) ?? .grew,
-                                       isFile: e.file ?? false, estimate: e.estimate ?? false, children: [])
-                if i < d.entries.endIndex, d.entries[i].depth > depth { row.children = level(d.entries[i].depth) }
+                                       isFile: e.file ?? false, estimate: e.estimate ?? false, children: [],
+                                       more: e.depth >= depth && e.file != true)
+                if i < d.entries.endIndex, d.entries[i].depth > at { row.children = level(d.entries[i].depth) }
                 out.append(row)
             }
             return out
@@ -182,7 +184,7 @@ enum DiskScanDiffError: LocalizedError, Equatable {
 protocol DiskScanDiffAPI: AnyObject {
     /// Newest first.
     func diskScans(nodeId: UUID) async throws -> [DiskScanJob]
-    func diskScanDiff(nodeId: UUID, from: String, to: String?, depth: Int) async throws -> DiskScanDiff
+    func diskScanDiff(nodeId: UUID, from: String, to: String?, path: String?, depth: Int) async throws -> DiskScanDiff
 }
 
 /// One folder or file of a delta. A nil size means that the scan does not
@@ -202,6 +204,8 @@ struct DiskDeltaRow: Sendable, Equatable, Identifiable {
     /// One scan could have left out the path because it was small.
     var estimate: Bool
     var children: [DiskDeltaRow]
+    /// The server diff stopped at this folder. A diff of its path gives the children.
+    var more = false
 
     var id: String { path }
 
@@ -213,7 +217,7 @@ struct DiskDeltaRow: Sendable, Equatable, Identifiable {
               k.change == r.change, k.status == r.status, k.estimate == r.estimate {
             r = DiskDeltaRow(path: k.path, name: r.name + separator + k.name, fromBytes: k.fromBytes,
                              toBytes: k.toBytes, change: k.change, status: k.status, isFile: k.isFile,
-                             estimate: k.estimate, children: k.children)
+                             estimate: k.estimate, children: k.children, more: k.more)
         }
         r.children = r.children.map { $0.collapsed(separator: separator) }
         return r

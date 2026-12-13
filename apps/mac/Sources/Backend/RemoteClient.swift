@@ -332,10 +332,12 @@ final class RemoteClient {
 
     /// Compares two stored results of the node. `from` is a job id,
     /// `previous` or a span such as `24h`. A nil `to` is the newest job.
-    func diskScanDiff(nodeId: UUID, from: String, to: String?, depth: Int) async throws -> DiskScanDiff {
+    /// A nil `path` is the root of the scans.
+    func diskScanDiff(nodeId: UUID, from: String, to: String?, path: String?, depth: Int) async throws -> DiskScanDiff {
         var c = URLComponents()
         c.queryItems = [URLQueryItem(name: "from", value: from), URLQueryItem(name: "depth", value: String(depth))]
             + (to.map { [URLQueryItem(name: "to", value: $0)] } ?? [])
+            + (path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
         let (data, http) = try await response("GET", "/v1/nodes/\(nodeId.uuidString)/disk-scans/diff?" + (c.percentEncodedQuery ?? ""))
         let msg = Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)"
         switch (http.statusCode, Self.errorCode(data)) {

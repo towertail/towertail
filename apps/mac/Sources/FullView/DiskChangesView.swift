@@ -187,7 +187,7 @@ struct DiskChangesView<Leading: View>: View {
 
     private func row(_ r: DiskDeltaRow, depth: Int, scale: Int64) -> some View {
         let open = model.expanded.contains(r.id)
-        let kids = !r.children.isEmpty
+        let kids = !r.children.isEmpty || r.more
         return DeltaRowLayout(
             name: HStack(spacing: 6) {
                 Image(systemName: "chevron.right")
