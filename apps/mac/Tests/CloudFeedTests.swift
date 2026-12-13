@@ -523,4 +523,62 @@ final class CloudFeedTests: XCTestCase {
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertEqual(rulesFetches(), before)
     }
+
+    // MARK: Disk data of Cloud hosts
+
+    func testAllowDiskScanFollowsCloud() async throws {
+        let linked = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        let plain = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
+        nodes.add(linked)
+        nodes.add(plain)
+        var remoteLinked = linked
+        remoteLinked.allowDiskScan = true
+        var remotePlain = plain
+        remotePlain.allowDiskScan = true
+        let edge = Node(displayName: "edge", kind: .cloud, allowDiskScan: true)
+        serveNodes([remoteLinked, remotePlain, edge])
+        await feed.syncNodes()
+        XCTAssertEqual(nodes.node(withId: linked.id)?.allowDiskScan, true)
+        XCTAssertEqual(nodes.node(withId: plain.id)?.allowDiskScan, false)
+        XCTAssertEqual(nodes.node(withId: edge.id)?.allowDiskScan, true)
+
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        let off = try enc.encode(linked.toRemote(global: .defaults))
+        feed.handle(#"{"type":"node_updated","node":"# + String(decoding: off, as: UTF8.self) + "}")
+        XCTAssertEqual(nodes.node(withId: linked.id)?.allowDiskScan, false)
+    }
+
+    func testDiskFramesOfCloudHostsGoToTheFeeds() async throws {
+        // The node of CleanupPlanDecodingTests.pendingJSON.
+        let id = try XCTUnwrap(UUID(uuidString: "6f1c2a7e-4b8d-4c3e-9a51-0d2b7e9f13a4"))
+        let linked = Node(id: id, displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        let plain = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
+        nodes.add(linked)
+        nodes.add(plain)
+        let jobs = DiskScanJobFeed()
+        let plans = CleanupPlanFeed()
+        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+        let f = CloudFeed(client: client, servers: servers, nodes: nodes, released: released, scanJobs: jobs, cleanupPlans: plans)
+        func frame(_ node: Node, job: String) -> String {
+            #"{"type":"disk_scan_updated","nodeId":"\#(node.id.uuidString.lowercased())","job":{"id":"\#(job)","node_id":"\#(node.id.uuidString.lowercased())","state":"running","root":"/"}}"#
+        }
+        f.handle(frame(plain, job: "p1"))
+        f.handle(frame(linked, job: "c1"))
+        XCTAssertEqual(Array(jobs.active.keys), ["c1"])
+
+        @MainActor final class Box { var plan: CleanupPlan? }
+        let box = Box()
+        let updates = plans.subscribe(nodeID: linked.id)
+        let reader = Task { @MainActor in
+            for await p in updates {
+                box.plan = p
+                break
+            }
+        }
+        defer { reader.cancel() }
+        f.handle(#"{"type":"cleanup_plan_updated","nodeId":"\#(id.uuidString)","plan":\#(CleanupPlanDecodingTests.pendingJSON)}"#)
+        try await waitFor { box.plan != nil }
+        XCTAssertEqual(box.plan?.state, .pending)
+    }
 }

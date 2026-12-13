@@ -208,11 +208,14 @@ final class FullViewModel {
     /// window shows another host.
     @ObservationIgnored private var usageModels: [UUID: DiskUsageModel] = [:]
 
+    /// A model made before the host got or lost its Cloud link is made again.
     func usageModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskUsageModel {
-        if let m = usageModels[node.id] { return m }
+        let inCloud = backend.diskCloud(for: node) != nil
+        if let m = usageModels[node.id], m.inCloud == inCloud, m.node.isCloud == node.isCloud { return m }
         let m = DiskUsageModel(
             node: node, store: backend.diskScans,
-            scanner: backend.diskScanner(for: node), scope: defaultScope
+            scanner: backend.diskScanner(for: node), scope: usageModels[node.id]?.scope ?? defaultScope,
+            inCloud: inCloud
         )
         usageModels[node.id] = m
         return m
@@ -220,7 +223,7 @@ final class FullViewModel {
 
     @ObservationIgnored private var dailyModels: [UUID: DailyScanModel] = [:]
 
-    /// One daily scan model per remote node.
+    /// One daily scan model per node that the server keeps.
     func dailyScanModel(for node: Node, api: any DailyScanAPI) -> DailyScanModel {
         if let m = dailyModels[node.id] { return m }
         let m = DailyScanModel(nodeID: node.id, api: api)
@@ -230,7 +233,7 @@ final class FullViewModel {
 
     @ObservationIgnored private var planModels: [UUID: CleanupPlansModel] = [:]
 
-    /// One cleanup plan model per remote node.
+    /// One cleanup plan model per node that the server keeps.
     func cleanupPlansModel(for node: Node, api: any CleanupPlanAPI, feed: CleanupPlanFeed?, webURL: URL?) -> CleanupPlansModel {
         if let m = planModels[node.id] { return m }
         let m = CleanupPlansModel(nodeID: node.id, api: api, feed: feed, webURL: webURL)
@@ -252,9 +255,11 @@ final class FullViewModel {
 
     /// One "What changed" model per node. It starts on the scope of the Usage model.
     func changesModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskChangesModel {
-        if let m = changesModels[node.id] { return m }
+        let cloud = backend.diskCloud(for: node)
+        if let m = changesModels[node.id], m.inCloud == (cloud != nil) { return m }
         let scope = usageModel(for: node, backend: backend, defaultScope: defaultScope).scope
-        let m = DiskChangesModel(node: node, store: backend.diskScans, scope: scope)
+        let m = DiskChangesModel(node: node, store: backend.diskScans, scope: scope,
+                                 cloud: cloud?.client, jobs: cloud?.scanJobs)
         changesModels[node.id] = m
         return m
     }

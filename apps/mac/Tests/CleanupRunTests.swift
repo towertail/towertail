@@ -51,6 +51,11 @@ final class CleanupRunPlanTests: XCTestCase {
         }
         fails(.remoteMode) { try CleanupRunFixtures.plan(via: .server) }
         fails(.cloudHost) { try CleanupRunFixtures.plan(node: Node(displayName: "c", kind: .cloud)) }
+        // An SSH host with a Cloud link deletes only through a signed order.
+        var linked = CleanupRunFixtures.ssh
+        linked.cloud = CloudLink(enrolledAt: Date())
+        fails(.cloudHost) { try CleanupRunFixtures.plan(node: linked) }
+        fails(.cloudHost) { try CleanupRunFixtures.plan(via: .local, node: linked) }
         fails(.passwordAuth) {
             try CleanupRunFixtures.plan(node: Node(displayName: "p", kind: .ssh, sshUser: "ops", sshHost: "web-1", authMethod: .password))
         }

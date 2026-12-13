@@ -67,7 +67,8 @@ final class UsageScreenshotTests: XCTestCase {
         window.close()
     }
 
-    func testWhatChanged() throws {
+    /// Two scans of "/" on a Mac, one day apart.
+    private static func whatChangedResults(now: Date) -> (a: DiskScanResult, b: DiskScanResult, t0: Date, t1: Date) {
         func gb(_ v: Double) -> Int64 { Int64(v * 1e9) }
         func leaf(_ n: String, _ v: Double, file: Bool = false) -> DiskNode { DiskNode(n: n, b: gb(v), f: file ? true : nil) }
         func dir(_ n: String, _ kids: [DiskNode]) -> DiskNode { DiskNode(n: n, b: kids.reduce(0) { $0 + $1.b }, c: kids) }
@@ -101,15 +102,23 @@ final class UsageScreenshotTests: XCTestCase {
                      wt: [leaf("towertail-380", 7.4), leaf("towertail-392", 1.2), leaf("towertail-393", 1.2)],
                      downloads: [leaf("Archive", 7.4)],
                      caches: [leaf("pip", 0.4)], folders: 4.1)
-        let node = Node.localMac()
-        let now = Date()
         let t0 = now.addingTimeInterval(-86_400 - 600), t1 = now.addingTimeInterval(-300)
-        store.save(nodeID: node.id, scope: "/", result: result(a, used: 438, at: t0), finishedAt: t0)
-        store.save(nodeID: node.id, scope: "/", result: result(b, used: 459.4, at: t1), finishedAt: t1)
+        return (result(a, used: 438, at: t0), result(b, used: 459.4, at: t1), t0, t1)
+    }
+
+    private static let whatChangedOpen: Set<String> = [
+        "/Users/dev", "/Users/dev/Library", "/Users/dev/Library/Developer/Xcode/DerivedData",
+        "/Users/dev/Library/Caches", "/Users/dev/Downloads",
+    ]
+
+    func testWhatChanged() throws {
+        let node = Node.localMac()
+        let w = Self.whatChangedResults(now: Date())
+        store.save(nodeID: node.id, scope: "/", result: w.a, finishedAt: w.t0)
+        store.save(nodeID: node.id, scope: "/", result: w.b, finishedAt: w.t1)
         let m = DiskChangesModel(node: node, store: store, scope: "/")
         m.showShrunk = true
-        m.expanded = ["/Users/dev", "/Users/dev/Library", "/Users/dev/Library/Developer/Xcode/DerivedData",
-                      "/Users/dev/Library/Caches", "/Users/dev/Downloads"]
+        m.expanded = Self.whatChangedOpen
         try write(DiskChangesView(model: m, scopeChoices: ["~", "/"]) {
             WBSegments(items: DiskSubTab.allCases, selection: .constant(DiskSubTab.changes), label: \.displayName)
         }, name: "usage-what-changed")
@@ -395,11 +404,10 @@ final class UsageScreenshotTests: XCTestCase {
         return m
     }
 
-    /// A remote host: the plan list sits above the copy script.
+    /// A host that the server keeps: the plan list takes the place of the picks and the script.
     func testCleanupPlansInUsage() async throws {
         let node = Node(displayName: "mbp", kind: .ssh, sshUser: "fritz", sshHost: "mbp", allowDiskScan: true)
-        store.save(nodeID: node.id, scope: "~", result: try ScanFixtures.result("darwin"), finishedAt: Date().addingTimeInterval(-3_600))
-        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "~")
+        let m = try await cloudModel(node, scope: "~", result: try ScanFixtures.result("darwin"), ago: 3_600)
         var ai = FakeCleanupPlanAPI.samplePlan(state: .pending)
         ai.source = "ai"
         ai.items = Array(ai.items.prefix(3))
@@ -488,5 +496,76 @@ final class UsageScreenshotTests: XCTestCase {
         try renderFitting(view, name: "cleanup-off-list")
         off.show(pending)
         try renderFitting(CleanupPlanSheet(model: off, hostLabel: "mbp"), name: "cleanup-off-sheet")
+    }
+
+    // MARK: Cloud host in normal mode
+
+    /// A model that got its result from the server, as `attach` gets it. The store stays empty.
+    private func cloudModel(_ node: Node, scope: String, result: DiskScanResult, ago: TimeInterval) async throws -> DiskUsageModel {
+        let fake = FakeDiskScanner()
+        let m = DiskUsageModel(node: node, store: store, scanner: fake, scope: scope, inCloud: true)
+        m.start()
+        try await waitFor { fake.current != nil }
+        var j = serverJob(node, .done)
+        j.root = scope == "~" ? "" : scope
+        j.origin = "daily"
+        let end = Date().addingTimeInterval(-ago)
+        j.createdTs = end.addingTimeInterval(-15)
+        j.startedTs = end.addingTimeInterval(-12)
+        j.finishedTs = end
+        fake.send(.job(j))
+        fake.send(.result(result))
+        try await waitFor { m.phase == .done }
+        XCTAssertNil(store.latest(nodeID: node.id, scope: scope))
+        return m
+    }
+
+    private static let linked = Node(displayName: "mbp", kind: .ssh, sshUser: "fritz", sshHost: "mbp",
+                                     allowDiskScan: true, cloud: CloudLink(enrolledAt: Date()))
+
+    /// The Disks tab of an SSH host with a Cloud link: the server keeps the
+    /// scans, the daily scan card shows, and the plans replace the picks.
+    func testCloudHostUsage() async throws {
+        let node = Self.linked
+        let m = try await cloudModel(node, scope: "~", result: try ScanFixtures.result("darwin"), ago: 5 * 3_600)
+        let daily = await dailyModel(FakeDailyScanAPI.lowDisk())
+        var ai = FakeCleanupPlanAPI.samplePlan(state: .pending)
+        ai.source = "ai"
+        ai.items = Array(ai.items.prefix(3))
+        ai.totalBytes = ai.items.reduce(0) { $0 + $1.bytes }
+        let plans = await plansModel(FakeCleanupPlanAPI(plans: [ai, FakeCleanupPlanAPI.samplePlan(state: .expired)]))
+        let vm = ServerViewModel(id: node.id, hostname: "mbp", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "cloud-host-usage", daily: daily, plans: plans)
+    }
+
+    /// "What changed" of a Cloud host: the server diff with 3 levels.
+    func testCloudHostWhatChanged() async throws {
+        let node = Self.linked
+        let w = Self.whatChangedResults(now: Date())
+        let from = DiskScanRecord(nodeID: node.id, scope: "/", finishedAt: w.t0, durationMs: 0, result: w.a)
+        let to = DiskScanRecord(nodeID: node.id, scope: "/", finishedAt: w.t1, durationMs: 0, result: w.b)
+        let d = try XCTUnwrap(DiskScanDelta.make(from: from, to: to, depth: DiskChangesModel.cloudDepth))
+        let jobA = DiskScanJob(id: "a", nodeId: node.id.uuidString, state: .done, root: "/", finishedTs: w.t0)
+        let jobB = DiskScanJob(id: "b", nodeId: node.id.uuidString, state: .done, root: "/", finishedTs: w.t1)
+        let api = FakeDiskScanDiffAPI()
+        api.jobs = [jobB, jobA]
+        api.diff = DiskScanDiff(
+            from: jobA, to: jobB, root: "/", change: d.change,
+            fs: w.a.fs.flatMap { a in w.b.fs.map { b in DiskScanDiff.FS(mount: "/", fromUsed: a.used, toUsed: b.used, change: b.used - a.used) } },
+            unscanned: d.unscanned.map { DiskScanDiff.Pair(from: $0.from, to: $0.to, change: $0.change) },
+            entries: DiskScanDeltaTests.flat(d.rows).map { r, depth in
+                DiskScanDiff.Entry(path: r.path, name: r.name, depth: depth, fromBytes: r.fromBytes, toBytes: r.toBytes, change: r.change,
+                      status: r.status.rawValue, file: r.isFile ? true : nil, estimate: r.estimate ? true : nil)
+            },
+            truncated: d.truncated)
+        let m = DiskChangesModel(node: node, store: store, scope: "/", cloud: api)
+        await m.refresh()
+        XCTAssertNotNil(m.delta)
+        XCTAssertTrue(store.records(nodeID: node.id).isEmpty)
+        m.showShrunk = true
+        m.expanded = Self.whatChangedOpen
+        try write(DiskChangesView(model: m, scopeChoices: ["~", "/"]) {
+            WBSegments(items: DiskSubTab.allCases, selection: .constant(DiskSubTab.changes), label: \.displayName)
+        }, name: "cloud-host-what-changed")
     }
 }

@@ -58,9 +58,26 @@ protocol Backend: AnyObject {
     /// Scanner for the Usage sub-tab of DISK.
     func diskScanner(for node: Node) -> any DiskScanner
 
+    /// The server that keeps the disk data of the node: the server in
+    /// remote mode, Cloud for a Cloud host. Nil when the app keeps the data.
+    func diskCloud(for node: Node) -> DiskCloud?
+
     /// Loads Cloud history over REST. Nil when no Cloud account is signed in. The name is not
     /// `history`, because `LocalBackend` has a `HistoryStore` with that name.
     var cloudHistory: (any CloudHistoryLoader)? { get }
+}
+
+/// The disk routes of a server and the stream frames of its jobs, plans
+/// and orders. The server keeps the scans, the diff, the daily scan and the
+/// cleanup plans.
+@MainActor
+struct DiskCloud {
+    let client: RemoteClient
+    let scanJobs: DiskScanJobFeed
+    let planFeed: CleanupPlanFeed
+
+    /// The web app, where an admin signs cleanup orders.
+    var webURL: URL { CloudAccount.dashboardURL(for: client.config.endpoint) }
 }
 
 /// What the popover and the full view need to fill the series of a Cloud host.

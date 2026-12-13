@@ -16,6 +16,8 @@ final class CloudFeed {
     @ObservationIgnored private let viewLease: ViewLeaseController?
     @ObservationIgnored private let released: ReleasedHosts
     @ObservationIgnored private let notifier: CloudAlertPoster?
+    @ObservationIgnored private let scanJobs: DiskScanJobFeed?
+    @ObservationIgnored private let cleanupPlans: CleanupPlanFeed?
     @ObservationIgnored private var stream: RemoteStream?
     /// The rules of the cloud. A change on the server fetches them again.
     @ObservationIgnored weak var rules: CloudRules?
@@ -34,8 +36,11 @@ final class CloudFeed {
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var refetch: Task<Void, Never>?
 
-    init(client: RemoteClient, servers: ServerStore, nodes: NodeStore, viewLease: ViewLeaseController? = nil, released: ReleasedHosts = ReleasedHosts(), notifier: CloudAlertPoster? = nil) {
+    init(client: RemoteClient, servers: ServerStore, nodes: NodeStore, viewLease: ViewLeaseController? = nil, released: ReleasedHosts = ReleasedHosts(), notifier: CloudAlertPoster? = nil,
+         scanJobs: DiskScanJobFeed? = nil, cleanupPlans: CleanupPlanFeed? = nil) {
         self.notifier = notifier
+        self.scanJobs = scanJobs
+        self.cleanupPlans = cleanupPlans
         self.client = client
         self.released = released
         self.servers = servers
@@ -55,6 +60,8 @@ final class CloudFeed {
                     self.viewLease?.streamDidConnect()
                     await self.syncNodes()
                     await self.loadAlerts()
+                    // A job can change while the stream is down.
+                    await self.scanJobs?.refetch(using: self.client)
                 }
             },
             onDisconnect: { [weak self] in
@@ -95,7 +102,8 @@ final class CloudFeed {
         }
         let remoteIDs = Set(remote.map(\.id))
         for r in remote where nodes.node(withId: r.id) == nil {
-            nodes.add(Node(id: r.id, displayName: r.displayName, kind: .cloud, cloud: CloudLink(enrolledAt: Date())))
+            nodes.add(Node(id: r.id, displayName: r.displayName, kind: .cloud, allowDiskScan: r.allowDiskScan ?? false,
+                           cloud: CloudLink(enrolledAt: Date())))
         }
         let freed = released.ids
         var relinked: Set<UUID> = []
@@ -106,7 +114,7 @@ final class CloudFeed {
             relinked.insert(r.id)
         }
         released.retain(remoteIDs.subtracting(relinked))
-        for r in remote { take(r) }
+        for r in remote { take(r); syncDiskScan(r) }
         for node in nodes.nodes where node.isCloud && !remoteIDs.contains(node.id) {
             Logger.shared.info("cloud: host removed in Cloud", category: "cloud", hostID: node.id, host: node.displayName)
             if node.kind == .cloud {
@@ -146,6 +154,7 @@ final class CloudFeed {
             guard nodes.node(withId: remote.id)?.isCloud == true else { return }
             rules?.refreshSoon()
             take(remote)
+            syncDiskScan(remote)
         case .hello:
             rules?.refreshSoon()
             // The server runs in lease mode: no data comes while no view is open.
@@ -160,7 +169,16 @@ final class CloudFeed {
             if let node = open.apply(alert) { publishCardAlerts(nodes: [node]) }
         case .settingsUpdated:
             rules?.refreshSoon()
-        case .diskScan, .cleanupPlan, .cleanupOrder, .other:
+        case .diskScan(let job):
+            guard let id = UUID(uuidString: job.nodeId), nodes.node(withId: id)?.isCloud == true else { return }
+            scanJobs?.publish(job)
+        case .cleanupPlan(let plan):
+            guard nodes.node(withId: plan.nodeID)?.isCloud == true else { return }
+            cleanupPlans?.publish(plan)
+        case .cleanupOrder(let order):
+            guard nodes.node(withId: order.nodeID)?.isCloud == true else { return }
+            cleanupPlans?.publish(order)
+        case .other:
             break
         }
     }
@@ -197,6 +215,14 @@ final class CloudFeed {
         } catch {
             Logger.shared.warn("cloud: local tags not sent: \(error)", category: "cloud", hostID: id)
         }
+    }
+
+    /// Cloud decides if a Cloud host can scan. The Disks tab reads the copy on the node.
+    private func syncDiskScan(_ r: RemoteNode) {
+        guard let allow = r.allowDiskScan, var node = nodes.node(withId: r.id), node.isCloud,
+              node.allowDiskScan != allow else { return }
+        node.allowDiskScan = allow
+        nodes.update(node)
     }
 
     /// The apps run no rules for cloud hosts. They show what the server says to show.

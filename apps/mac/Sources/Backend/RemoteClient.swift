@@ -66,6 +66,15 @@ final class RemoteClient {
         try await get("/v1/nodes/\(id.uuidString)")
     }
 
+    /// Sets `allowDiskScan` on the server node. It reads the node first
+    /// because `PUT` replaces the other fields.
+    func setAllowDiskScan(nodeID: UUID, allow: Bool) async throws {
+        var node = try await getNode(id: nodeID)
+        node.allowDiskScan = allow
+        node.rulesOrigin = nil
+        _ = try await updateNode(node)
+    }
+
     /// Sets "Send working folders" on the server node. The sampler of a push
     /// host gets the value in the reply of its next push. It reads the node
     /// first because `PUT` replaces the other fields.
@@ -263,16 +272,21 @@ final class RemoteClient {
     // MARK: - Disk scans (docs/wire.md §3.1)
 
     /// Starts a scan job. 403 gives `scansOff`, 409 gives `alreadyRunning`
-    /// with the job that runs.
+    /// with the job that runs. 402 `plan_limit` and 409 `sampler_old` give
+    /// the text of the server.
     func startDiskScan(nodeId: UUID, request: DiskScanRequest) async throws -> DiskScanJob {
         let (data, http) = try await response("POST", "/v1/nodes/\(nodeId.uuidString)/disk-scans",
                                               body: try encoder.encode(request))
         switch http.statusCode {
         case 200..<300:
             return try decode(DiskScanJob.self, data)
+        case 402:
+            throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "this scan needs a paid plan"))
         case 403:
             let msg = Self.errorMessage(data) ?? "disk scans are off for this node"
             throw DiskScanError.scansOff(Self.sentence(msg))
+        case 409 where Self.errorCode(data) == "sampler_old":
+            throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "update the sampler of the host"))
         case 409:
             struct Conflict: Decodable { let job: DiskScanJob? }
             throw DiskScanError.alreadyRunning(try? decoder.decode(Conflict.self, from: data).job)
@@ -314,6 +328,23 @@ final class RemoteClient {
             throw RemoteError.decode("the result is not a scan result line")
         }
         return r
+    }
+
+    /// Compares two stored results of the node. `from` is a job id,
+    /// `previous` or a span such as `24h`. A nil `to` is the newest job.
+    func diskScanDiff(nodeId: UUID, from: String, to: String?, depth: Int) async throws -> DiskScanDiff {
+        var c = URLComponents()
+        c.queryItems = [URLQueryItem(name: "from", value: from), URLQueryItem(name: "depth", value: String(depth))]
+            + (to.map { [URLQueryItem(name: "to", value: $0)] } ?? [])
+        let (data, http) = try await response("GET", "/v1/nodes/\(nodeId.uuidString)/disk-scans/diff?" + (c.percentEncodedQuery ?? ""))
+        let msg = Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)"
+        switch (http.statusCode, Self.errorCode(data)) {
+        case (200..<300, _): return try decode(DiskScanDiff.self, data)
+        case (409, "no_base"): throw DiskScanDiffError.noBase
+        case (422, "root_mismatch"): throw DiskScanDiffError.rootMismatch
+        case (422, "path_not_in_scan"): throw DiskScanDiffError.pathNotInScan
+        default: throw DiskScanDiffError.server(msg)
+        }
     }
 
     // MARK: - Daily scan (docs/wire.md §3.1)
@@ -1024,6 +1055,8 @@ extension Node {
 }
 
 extension RemoteClient: DailyScanAPI {}
+
+extension RemoteClient: DiskScanDiffAPI {}
 
 extension RemoteClient: CleanupPlanAPI {}
 

@@ -10,8 +10,17 @@ struct DiskScanDelta: Sendable, Equatable {
     /// uses all the levels that the sampler keeps.
     static let defaultDepth = 6
 
-    var from: DiskScanRecord
-    var to: DiskScanRecord
+    /// One of the two scans.
+    struct End: Sendable, Equatable {
+        var finishedAt: Date
+        /// The used bytes of the file system. Nil when the scan has no file system data.
+        var used: Int64?
+    }
+
+    var from: End
+    var to: End
+    /// The path separator of the host.
+    var separator: String
     /// The change of the root folder.
     var change: Int64
     var rows: [DiskDeltaRow]
@@ -28,7 +37,9 @@ struct DiskScanDelta: Sendable, Equatable {
         let a = from.result, b = to.result
         let walk = DiskDeltaWalk(os: b.os)
         guard a.os == b.os, walk.key(a.tree.n) == walk.key(b.tree.n) else { return nil }
-        var out = DiskScanDelta(from: from, to: to, change: b.tree.b - a.tree.b, rows: [])
+        var out = DiskScanDelta(from: End(finishedAt: from.finishedAt, used: a.fs?.used),
+                                to: End(finishedAt: to.finishedAt, used: b.fs?.used),
+                                separator: b.separator, change: b.tree.b - a.tree.b, rows: [])
         if let fa = a.fs, let fb = b.fs, walk.key(fa.mount) == walk.key(fb.mount) {
             out.usedChange = fb.used - fa.used
             if walk.key(fb.mount) == walk.key(b.tree.n) {
@@ -40,6 +51,138 @@ struct DiskScanDelta: Sendable, Equatable {
         (out.rows, out.truncated) = walk.rows(start, dir: walk.dir(b.tree.n), depth: depth)
         return out
     }
+}
+
+extension DiskScanDelta {
+    /// The diff of the server. Its flat entries become the tree of rows.
+    init(diff d: DiskScanDiff) {
+        let sep = d.root.contains("\\") ? "\\" : "/"
+        var i = d.entries.startIndex
+        func level(_ depth: Int) -> [DiskDeltaRow] {
+            var out: [DiskDeltaRow] = []
+            while i < d.entries.endIndex, d.entries[i].depth == depth {
+                let e = d.entries[i]
+                i += 1
+                var row = DiskDeltaRow(path: e.path, name: e.name, fromBytes: e.fromBytes, toBytes: e.toBytes,
+                                       change: e.change, status: DiskDeltaRow.Status(rawValue: e.status) ?? .grew,
+                                       isFile: e.file ?? false, estimate: e.estimate ?? false, children: [])
+                if i < d.entries.endIndex, d.entries[i].depth > depth { row.children = level(d.entries[i].depth) }
+                out.append(row)
+            }
+            return out
+        }
+        var rows: [DiskDeltaRow] = []
+        while i < d.entries.endIndex { rows += level(d.entries[i].depth) }
+        self.init(
+            from: End(finishedAt: d.from.finishedTs ?? .distantPast, used: d.fs?.fromUsed),
+            to: End(finishedAt: d.to.finishedTs ?? .distantPast, used: d.fs?.toUsed),
+            separator: sep, change: d.change, rows: rows, usedChange: d.fs?.change,
+            unscanned: d.unscanned.map { DiskDeltaGap(from: $0.from, to: $0.to, change: $0.change) },
+            truncated: d.truncated
+        )
+    }
+}
+
+/// `GET /v1/nodes/{id}/disk-scans/diff` (docs/wire.md §3.1).
+struct DiskScanDiff: Decodable, Sendable, Equatable {
+    struct FS: Decodable, Sendable, Equatable {
+        var mount: String
+        var fromUsed: Int64
+        var toUsed: Int64
+        var change: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case mount, change
+            case fromUsed = "from_used"
+            case toUsed = "to_used"
+        }
+    }
+
+    struct Pair: Decodable, Sendable, Equatable {
+        var from: Int64
+        var to: Int64
+        var change: Int64
+    }
+
+    struct Entry: Decodable, Sendable, Equatable {
+        var path: String
+        var name: String
+        var depth: Int
+        var fromBytes: Int64?
+        var toBytes: Int64?
+        var change: Int64
+        var status: String
+        var file: Bool?
+        var estimate: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case path, name, depth, change, status, file, estimate
+            case fromBytes = "from_bytes"
+            case toBytes = "to_bytes"
+        }
+    }
+
+    var from: DiskScanJob
+    var to: DiskScanJob
+    var root: String
+    var path: String
+    var change: Int64
+    var fs: FS?
+    var unscanned: Pair?
+    var entries: [Entry]
+    var truncated: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case from, to, root, path, change, fs, unscanned, entries, truncated
+    }
+
+    init(from: DiskScanJob, to: DiskScanJob, root: String, path: String? = nil, change: Int64, fs: FS? = nil,
+         unscanned: Pair? = nil, entries: [Entry], truncated: Bool = false) {
+        self.from = from
+        self.to = to
+        self.root = root
+        self.path = path ?? root
+        self.change = change
+        self.fs = fs
+        self.unscanned = unscanned
+        self.entries = entries
+        self.truncated = truncated
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = try c.decode(DiskScanJob.self, forKey: .from)
+        to = try c.decode(DiskScanJob.self, forKey: .to)
+        root = try c.decodeIfPresent(String.self, forKey: .root) ?? ""
+        path = try c.decodeIfPresent(String.self, forKey: .path) ?? root
+        change = try c.decodeIfPresent(Int64.self, forKey: .change) ?? 0
+        fs = try c.decodeIfPresent(FS.self, forKey: .fs)
+        unscanned = try c.decodeIfPresent(Pair.self, forKey: .unscanned)
+        entries = try c.decodeIfPresent([Entry].self, forKey: .entries) ?? []
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+enum DiskScanDiffError: LocalizedError, Equatable {
+    case noBase, rootMismatch, pathNotInScan
+    case server(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noBase: return "The server has no older scan of this folder to compare with."
+        case .rootMismatch: return "The two scans have other roots or systems. Compare two scans of the same folder."
+        case .pathNotInScan: return "Neither scan holds this folder."
+        case .server(let msg): return msg
+        }
+    }
+}
+
+/// The scan routes that "What changed" needs. `RemoteClient` is the real one.
+@MainActor
+protocol DiskScanDiffAPI: AnyObject {
+    /// Newest first.
+    func diskScans(nodeId: UUID) async throws -> [DiskScanJob]
+    func diskScanDiff(nodeId: UUID, from: String, to: String?, depth: Int) async throws -> DiskScanDiff
 }
 
 /// One folder or file of a delta. A nil size means that the scan does not

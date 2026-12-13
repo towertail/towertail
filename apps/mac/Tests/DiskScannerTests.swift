@@ -188,3 +188,41 @@ final class DiskScannerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r.files, 1)
     }
 }
+
+/// The scanner that the local backend picks for each kind of host.
+@MainActor
+final class DiskScannerChoiceTests: XCTestCase {
+    private var cloud: DiskCloud {
+        DiskCloud(client: RemoteClient(config: .init(endpoint: URL(string: "https://api.example.invalid")!, token: "t")),
+                  scanJobs: DiskScanJobFeed(), planFeed: CleanupPlanFeed())
+    }
+    private let ssh = Node(displayName: "web-1", kind: .ssh, sshUser: "ops", sshHost: "web-1")
+
+    func testCloudHostsScanThroughCloud() {
+        var linked = ssh
+        linked.cloud = CloudLink(enrolledAt: Date())
+        let cloudOnly = Node(displayName: "edge", kind: .cloud, cloud: CloudLink(enrolledAt: Date()))
+        XCTAssertTrue(makeDiskScanner(for: linked, cloud: cloud) is RemoteDiskScanner)
+        XCTAssertTrue(makeDiskScanner(for: cloudOnly, cloud: cloud) is RemoteDiskScanner)
+    }
+
+    func testSSHOnlyHostKeepsSSH() {
+        XCTAssertTrue(makeDiskScanner(for: ssh, cloud: nil) is SSHDiskScanner)
+        XCTAssertTrue(makeDiskScanner(for: ssh, cloud: cloud) is SSHDiskScanner)
+        XCTAssertTrue(makeDiskScanner(for: .localMac(), cloud: nil) is LocalDiskScanner)
+    }
+
+    /// With no Cloud session, a linked host does not fall back to SSH.
+    func testLinkedHostWithoutSessionDoesNotUseSSH() async {
+        var linked = ssh
+        linked.cloud = CloudLink(enrolledAt: Date())
+        let s = makeDiskScanner(for: linked, cloud: nil)
+        XCTAssertFalse(s is SSHDiskScanner)
+        do {
+            for try await _ in s.scan(node: linked, request: DiskScanRequest()) {}
+            XCTFail("the scan must fail")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Sign in"), error.localizedDescription)
+        }
+    }
+}

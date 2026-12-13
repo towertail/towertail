@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// "What changed" sub-tab of DISK: the folders that changed between two
-/// stored scans of the scope.
+/// stored scans of the scope. For a Cloud host the server compares the scans.
 struct DiskChangesView<Leading: View>: View {
     @Bindable var model: DiskChangesModel
     /// "~" and the mounts of the host.
@@ -19,6 +19,7 @@ struct DiskChangesView<Leading: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
         .onChange(of: model.revision) { model.reload() }
+        .task(id: ObjectIdentifier(model)) { await model.watch() }
     }
 
     // MARK: Toolbar
@@ -29,8 +30,11 @@ struct DiskChangesView<Leading: View>: View {
             scopeMenu
             Spacer()
             Group {
-                if let rec = model.records.first {
-                    Text("Scanned \(UsageText.ago(rec.finishedAt)) · \(model.records.count) \(model.records.count == 1 ? "scan" : "scans") kept")
+                if let at = model.newestAt {
+                    let n = model.scanCount
+                    Text("Scanned \(UsageText.ago(at)) · \(n) \(n == 1 ? "scan" : "scans") kept\(model.inCloud ? " on the server" : "")")
+                } else if model.loading {
+                    Text("Loading scans…")
                 } else {
                     Text("Not scanned yet")
                 }
@@ -107,10 +111,10 @@ struct DiskChangesView<Leading: View>: View {
 
     private func totalSub(_ d: DiskScanDelta) -> String {
         let counts = "\(model.grewCount) grew · \(model.shrankCount) shrank"
-        guard d.usedChange != nil, let a = d.from.result.fs, let b = d.to.result.fs else {
+        guard d.usedChange != nil, let a = d.from.used, let b = d.to.used else {
             return "in \(model.scope) · \(counts)"
         }
-        return "used \(DiskSize.text(a.used)) → \(DiskSize.text(b.used)) · \(counts)"
+        return "used \(DiskSize.text(a)) → \(DiskSize.text(b)) · \(counts)"
     }
 
     private var chips: some View {
@@ -232,15 +236,29 @@ struct DiskChangesView<Leading: View>: View {
             .padding(.horizontal, 22).padding(.vertical, 10)
     }
 
+    @ViewBuilder
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(model.records.isEmpty ? "No scan yet" : "Only one scan").font(.system(size: 18, weight: .bold))
-            Text(model.records.isEmpty
-                 ? "Scan \(model.scope) on the Usage tab. Scan again later to see what changed."
-                 : "Scan again later to see what changed.")
+        if let error = model.error {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("No compare").font(.system(size: 18, weight: .bold))
+                Text(error).font(.system(size: 13)).foregroundStyle(UsagePalette.reviewChipFG)
+                    .textSelection(.enabled)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 18)
+        } else if model.loading {
+            Text("Loading the scans from the server…")
                 .font(.system(size: 13)).foregroundStyle(.secondary)
+                .padding(.horizontal, 22).padding(.vertical, 18)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(model.scanCount == 0 ? "No scan yet" : "Only one scan").font(.system(size: 18, weight: .bold))
+                Text(model.scanCount == 0
+                     ? "Scan \(model.scope) on the Usage tab. Scan again later to see what changed."
+                     : "Scan again later to see what changed.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 18)
         }
-        .padding(.horizontal, 22).padding(.vertical, 18)
     }
 }
 

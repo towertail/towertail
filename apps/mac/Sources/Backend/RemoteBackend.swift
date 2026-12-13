@@ -219,12 +219,10 @@ final class RemoteBackend: Backend {
         RemoteDiskScanner(service: client, feed: scanJobs)
     }
 
-    var dailyScans: any DailyScanAPI { client }
-
-    var cleanupPlans: any CleanupPlanAPI { client }
-
-    /// The web app of the server, where an admin signs cleanup orders.
-    var webURL: URL { CloudAccount.dashboardURL(for: client.config.endpoint) }
+    /// The server keeps the disk data of each node.
+    func diskCloud(for node: Node) -> DiskCloud? {
+        DiskCloud(client: client, scanJobs: scanJobs, planFeed: cleanupPlanFeed)
+    }
 
     func updateServerSettings(_ settings: ServerSettings) async throws {
         let rs = RemoteServerSettings(

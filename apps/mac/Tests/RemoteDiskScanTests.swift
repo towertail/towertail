@@ -75,6 +75,10 @@ final class RemoteDiskScanTests: XCTestCase {
             state.with { s in
                 s.startBody = req.body
                 switch s.startStatus {
+                case 402:
+                    return .json(402, Data(#"{"error":{"code":"plan_limit","message":"incremental scans need a paid plan"}}"#.utf8))
+                case 4091:
+                    return .json(409, Data(#"{"error":{"code":"sampler_old","message":"incremental scans need sampler 1.11.0 or newer: update the sampler of the host"}}"#.utf8))
                 case 403:
                     return .json(403, Data(#"{"error":{"code":"forbidden","message":"disk scans are off for this node"}}"#.utf8))
                 case 409:
@@ -302,6 +306,37 @@ final class RemoteDiskScanTests: XCTestCase {
         try await waitFor { m.phase == .done }
         XCTAssertEqual(m.result, r)
         XCTAssertEqual(store.latest(nodeID: node.id, scope: "/")?.result, r)
+    }
+
+    /// A Cloud host: the model reads the newest result from the server and the store stays empty.
+    func testCloudModelReadsNewestResultAndSavesNothing() async throws {
+        let (r, line) = try fixtureResult()
+        let done = job(.done, resultBytes: 100)
+        state.job = done
+        state.with { $0.jobs = [done]; $0.result = try! self.gzip(line) }
+        let store = DiskScanStore(url: dbURL)
+        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/", inCloud: true)
+        let attach = Task { await m.attach() }
+        defer { attach.cancel() }
+        try await waitFor { m.phase == .done }
+        XCTAssertEqual(m.result, r)
+        XCTAssertEqual(m.record?.finishedAt, done.finishedTs)
+        XCTAssertNil(store.latest(nodeID: node.id, scope: "/"))
+    }
+
+    func testPlanAndSamplerErrorsOfStart() async throws {
+        let store = DiskScanStore(url: dbURL)
+        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/", inCloud: true)
+        state.with { $0.startStatus = 402 }
+        m.start()
+        try await waitFor { !m.isRunning }
+        XCTAssertEqual(m.phase, .failed("Incremental scans need a paid plan."))
+
+        state.with { $0.startStatus = 4091 }
+        m.start()
+        try await waitFor { !m.isRunning }
+        XCTAssertEqual(m.phase, .failed("Incremental scans need sampler 1.11.0 or newer: update the sampler of the host."))
+        XCTAssertNil(m.scansOff)
     }
 
     func testModelSeesNewJobWhileOpen() async throws {

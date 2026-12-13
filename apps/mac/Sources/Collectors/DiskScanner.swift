@@ -6,20 +6,29 @@ protocol DiskScanner: Sendable {
     func scan(node: Node, request: DiskScanRequest) -> AsyncThrowingStream<DiskScanEvent, Error>
 }
 
-/// For a host that has no way to reach from the app.
+/// For a host that the app cannot scan.
 private struct UnavailableDiskScanner: DiskScanner {
+    var message = "Sign in to Towertail Cloud to scan this host."
+
     func scan(node: Node, request: DiskScanRequest) -> AsyncThrowingStream<DiskScanEvent, Error> {
-        AsyncThrowingStream { $0.finish(throwing: SamplerInvokeError.misconfigured("Disk scans are not available for hosts that only report to Cloud.")) }
+        let message = self.message
+        return AsyncThrowingStream { $0.finish(throwing: SamplerInvokeError.misconfigured(message)) }
     }
 }
 
-/// Scanner for a node of the local backend. Remote mode uses
+/// Scanner for a node of the local backend. A Cloud host scans through
+/// `cloud`, also when it has SSH fields. Remote mode uses
 /// `RemoteBackend.diskScanner(for:)`.
-@Sendable
+@MainActor
 func makeDiskScanner(
     for node: Node,
+    cloud: DiskCloud? = nil,
     prepareSSH: (@Sendable (Node, String) async throws -> Void)? = nil
 ) -> any DiskScanner {
+    if node.isCloud {
+        guard let cloud else { return UnavailableDiskScanner() }
+        return RemoteDiskScanner(service: cloud.client, feed: cloud.scanJobs)
+    }
     switch node.kind {
     case .cloud:
         return UnavailableDiskScanner()

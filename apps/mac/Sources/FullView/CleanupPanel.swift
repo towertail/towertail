@@ -4,13 +4,15 @@ import SwiftUI
 /// Right card of the Usage sub-tab: the cleanup list (recommendations and
 /// the items of the user) and the cleanup script. For a local or SSH host
 /// the app runs the script, but only after the user confirms it in the
-/// run sheet. Cloud hosts and remote mode keep the copy flow.
+/// run sheet. When the server keeps the scans (`model.inCloud`), the list
+/// shows only the recommendations, and a cleanup plan takes the place of
+/// the picks and the script.
 struct CleanupPanel: View {
     @Bindable var model: DiskUsageModel
     /// The hostname. The local node shows "this Mac" in the run texts.
     let hostLabel: String
     let via: ScanVia
-    /// Remote mode: the cleanup plans of the host. Nil for local and SSH hosts.
+    /// The cleanup plans of a host that the server keeps. Nil for local and SSH hosts.
     var plans: CleanupPlansModel?
 
     @State private var copied = false
@@ -18,14 +20,14 @@ struct CleanupPanel: View {
     /// Non-nil shows the run sheet.
     @State private var runPlan: CleanupRunPlan?
 
-    private var canRun: Bool { via != .server }
+    private var canRun: Bool { via != .server && !model.inCloud && !model.node.isCloud }
     private var runHost: String { via == .local ? "this Mac" : hostLabel }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Cleanup list").font(.system(size: 15, weight: .bold))
-                Text("Rules suggest items. Add your own from the map.")
+                Text(model.inCloud ? "Rules suggest items. Make a plan from them. An admin approves it." : "Rules suggest items. Add your own from the map.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,7 +84,7 @@ struct CleanupPanel: View {
             VStack(spacing: 0) {
                 group(.safe, title: "Safe to remove", bg: UsagePalette.safeChipBG, fg: UsagePalette.safeChipFG, result: result)
                 group(.review, title: "Review first", bg: UsagePalette.reviewChipBG, fg: UsagePalette.reviewChipFG, result: result)
-                mine
+                if !model.inCloud { mine }
                 let hidden = model.hiddenRecs.count
                 if hidden > 0 {
                     VStack(spacing: 0) {
@@ -157,9 +159,11 @@ struct CleanupPanel: View {
     private func row(_ rec: DiskRec, windows: Bool) -> some View {
         let hidden = model.isHidden(rec)
         return Self.row(label: rec.label, path: rec.path, bytes: rec.bytes,
-                        on: Binding(get: { model.selected.contains(rec.id) }, set: { _ in model.toggle(rec.id) }),
+                        on: model.inCloud ? nil : Binding(get: { model.selected.contains(rec.id) }, set: { _ in model.toggle(rec.id) }),
                         badge: rec.elevated ? (windows ? "admin" : "sudo") : nil, hidden: hidden) {
-            if hidden {
+            if model.inCloud {
+                EmptyView()
+            } else if hidden {
                 Button("Show") { model.unhide(rec) }.buttonStyle(.link).font(.system(size: 12))
             } else {
                 Button { model.hide(rec) } label: { Text("×") }
@@ -170,18 +174,21 @@ struct CleanupPanel: View {
         }
     }
 
+    /// A nil `on` shows no box.
     private static func row<Trailing: View>(
-        label: String, path: String, bytes: Int64, on: Binding<Bool>, badge: String? = nil, hidden: Bool = false,
+        label: String, path: String, bytes: Int64, on: Binding<Bool>?, badge: String? = nil, hidden: Bool = false,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         VStack(spacing: 0) {
             Rectangle().fill(UsagePalette.rowLine).frame(height: 1)
             HStack(spacing: 10) {
-                Toggle("", isOn: on)
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .tint(TreemapView.selectedGreen)
-                    .disabled(hidden)
+                if let on {
+                    Toggle("", isOn: on)
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                        .tint(TreemapView.selectedGreen)
+                        .disabled(hidden)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(label).font(.system(size: 13)).strikethrough(hidden)
@@ -200,7 +207,7 @@ struct CleanupPanel: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { if !hidden { on.wrappedValue.toggle() } }
+                .onTapGesture { if !hidden { on?.wrappedValue.toggle() } }
                 Text(DiskSize.text(bytes)).font(.system(size: 13, design: .monospaced))
                 trailing()
             }
@@ -209,7 +216,33 @@ struct CleanupPanel: View {
         }
     }
 
+    @ViewBuilder
     private func footer(_ result: DiskScanResult) -> some View {
+        if model.inCloud {
+            planFooter
+        } else {
+            scriptFooter(result)
+        }
+    }
+
+    /// A host that the server keeps: the plans, no script. The app never deletes on such a host.
+    private var planFooter: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let plans {
+                CleanupPlansList(model: plans, hostLabel: hostLabel)
+            }
+            if model.isStale {
+                staleText.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            Text("Towertail deletes on \(hostLabel) only after an admin signs the order with a passkey.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+        .background(UsagePalette.footer)
+    }
+
+    private func scriptFooter(_ result: DiskScanResult) -> some View {
         let script = model.script() ?? CleanupScript(result: result, selected: [])
         let text = script.text
         return VStack(alignment: .leading, spacing: 10) {

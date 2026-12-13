@@ -10,7 +10,7 @@ enum CleanupRunError: LocalizedError, Equatable {
         switch self {
         case .notSSH: return "Run needs an SSH host."
         case .remoteMode: return "Run is not available in remote mode. Copy the script."
-        case .cloudHost: return "Run is not available for a host that reports to Cloud. Copy the script."
+        case .cloudHost: return "Run is not available for a host that reports to Cloud. Make a cleanup plan. An admin signs the order."
         case .missingUserOrHost: return "Run needs the SSH user and host of this server."
         case .passwordAuth: return "Run needs SSH key access. This host uses a password."
         case .nothingToRun: return "Select an item that runs without sudo."
@@ -27,8 +27,9 @@ struct CleanupCommand: Equatable, Sendable {
     /// Set for a run over SSH.
     let ssh: SystemSSHCommand?
 
+    /// A Cloud host, also one with SSH fields, deletes only through a signed order.
     init(node: Node, via: ScanVia, script: CleanupScript) throws {
-        if node.kind == .cloud { throw CleanupRunError.cloudHost }
+        if node.isCloud { throw CleanupRunError.cloudHost }
         switch via {
         case .server:
             throw CleanupRunError.remoteMode

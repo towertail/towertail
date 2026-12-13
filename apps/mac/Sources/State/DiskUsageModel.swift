@@ -17,6 +17,10 @@ final class DiskUsageModel {
     static let staleAfter: TimeInterval = 24 * 3600
 
     let node: Node
+    /// The server keeps the results (a Cloud host, or remote mode). The
+    /// app saves no result and no cleanup pick. A cleanup plan takes the
+    /// place of the pick list.
+    let inCloud: Bool
     private(set) var phase: Phase = .idle
     /// "~" for the home folder, else an absolute path.
     private(set) var scope: String
@@ -43,15 +47,18 @@ final class DiskUsageModel {
 
     @ObservationIgnored private let store: DiskScanStore
     @ObservationIgnored private let scanner: any DiskScanner
+    /// `inCloud`: the shown result of each scope. It lives as long as the model.
+    @ObservationIgnored private var cloudRecords: [String: DiskScanRecord] = [:]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     /// The folders that wait for a refresh after a cleanup run.
     @ObservationIgnored private var refreshQueue: [[String]] = []
 
-    init(node: Node, store: DiskScanStore, scanner: any DiskScanner, scope: String,
+    init(node: Node, store: DiskScanStore, scanner: any DiskScanner, scope: String, inCloud: Bool = false,
          cleanup: CleanupRunner? = nil, now: @escaping () -> Date = Date.init) {
         self.node = node
+        self.inCloud = inCloud
         self.store = store
         self.scanner = scanner
         self.scope = scope
@@ -85,13 +92,20 @@ final class DiskUsageModel {
         scope = s
         if case .failed = phase { phase = .idle }
         load()
+        if inCloud { Task { await loadNewest() } }
     }
 
-    /// Reloads the last stored result of the scope.
+    /// Reloads the last result of the scope: from the store, or the one
+    /// that the model got from the server.
     func load() {
-        record = store.latest(nodeID: node.id, scope: scope)
-        picks = store.picks(nodeID: node.id, scope: scope)
-        prunePicks()
+        if inCloud {
+            record = cloudRecords[scope]
+            picks = []
+        } else {
+            record = store.latest(nodeID: node.id, scope: scope)
+            picks = store.picks(nodeID: node.id, scope: scope)
+            prunePicks()
+        }
         selected = defaultSelection
         focus = []
     }
@@ -146,8 +160,22 @@ final class DiskUsageModel {
     func attach() async {
         guard let follower = scanner as? RemoteDiskScanner else { return }
         let updates = follower.jobs(node: node)
-        if let j = await follower.lastJob(node: node) { follow(job: j) }
+        let jobs = await follower.recentJobs(node: node)
+        if let j = jobs.first { follow(job: j) }
+        if inCloud, let j = Self.newestResult(jobs, scope: scope) { follow(job: j) }
         for await j in updates { follow(job: j) }
+    }
+
+    /// `inCloud`: gets the newest full result of the scope from the server.
+    func loadNewest() async {
+        guard inCloud, let follower = scanner as? RemoteDiskScanner,
+              let j = Self.newestResult(await follower.recentJobs(node: node), scope: scope) else { return }
+        follow(job: j)
+    }
+
+    /// The newest done full scan of the scope. `jobs` is newest first.
+    static func newestResult(_ jobs: [DiskScanJob], scope: String) -> DiskScanJob? {
+        jobs.first { $0.state == .done && $0.refreshOf == nil && $0.scope == scope }
     }
 
     /// Shows a job that runs or ran on the server. Follows a job that is
@@ -288,11 +316,16 @@ final class DiskUsageModel {
         }
         let before = old.tree.node(at: names[...])?.bytes ?? 0
         let oldIDs = Set(old.recs.map(\.id))
-        store.replaceLatest(nodeID: node.id, scope: scope, result: merged)
-        record = store.latest(nodeID: node.id, scope: scope)
+        if inCloud {
+            cloudRecords[scope]?.result = merged
+            record = cloudRecords[scope]
+        } else {
+            store.replaceLatest(nodeID: node.id, scope: scope, result: merged)
+            record = store.latest(nodeID: node.id, scope: scope)
+        }
         let ids = Set(merged.recs.map(\.id))
-        selected = selected.intersection(ids)
-            .union(visibleRecs.filter { $0.group == .safe && !oldIDs.contains($0.id) }.map(\.id))
+        let added = visibleRecs.filter { $0.group == .safe && !oldIDs.contains($0.id) }.map(\.id)
+        selected = selected.intersection(ids).union(inCloud ? [] : added)
         while !focus.isEmpty, merged.tree.node(at: focus[...]) == nil { focus.removeLast() }
 
         let name = names.last.map { $0.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? $0 } ?? ""
@@ -318,7 +351,14 @@ final class DiskUsageModel {
             job = j
             if !j.state.isFinal, isRunning { phase = .running(j.progress ?? progress) }
         case .result(let r):
-            store.save(nodeID: node.id, scope: scope, result: r, finishedAt: now())
+            if inCloud {
+                // The finish time of the job, so that a follow of the same job does not get the result again.
+                let at = job.flatMap { $0.scope == scope ? $0.finishedTs : nil } ?? now()
+                cloudRecords[scope] = DiskScanRecord(nodeID: node.id, scope: scope, finishedAt: at,
+                                                     durationMs: r.durationMs, result: r)
+            } else {
+                store.save(nodeID: node.id, scope: scope, result: r, finishedAt: now())
+            }
             if scope == self.scope { load() }
             phase = .done
         case .error(let msg):
@@ -331,8 +371,9 @@ final class DiskUsageModel {
 
     // MARK: Selection
 
+    /// The safe recommendations. Empty for `inCloud`: the plan sheet picks the items.
     var defaultSelection: Set<String> {
-        Set(visibleRecs.filter { $0.group == .safe }.map(\.id))
+        inCloud ? [] : Set(visibleRecs.filter { $0.group == .safe }.map(\.id))
     }
 
     /// The recommendations that the user did not hide.
@@ -368,6 +409,7 @@ final class DiskUsageModel {
     var selectedNodeIDs: Set<String> { Set(selectedRecs.flatMap(\.nodeIDs)) }
 
     func toggle(_ id: String) {
+        guard !inCloud else { return }
         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
     }
 
@@ -486,7 +528,7 @@ final class DiskUsageModel {
     /// Puts the tile in the list, checked. A recommendation of the tile is
     /// shown again and selected. Items of the user below it leave the list.
     func add(_ names: [String]) {
-        guard let result, !names.isEmpty, coveredBy(names) == nil else { return }
+        guard !inCloud, let result, !names.isEmpty, coveredBy(names) == nil else { return }
         if let r = rec(at: names) {
             if isHidden(r) { unhide(r) }
             selected.insert(r.id)
@@ -542,6 +584,7 @@ final class DiskUsageModel {
     }
 
     private func savePick(_ p: CleanupPick) {
+        guard !inCloud else { return }
         store.savePick(p, nodeID: node.id, scope: scope)
         if let i = picks.firstIndex(where: { $0.kind == p.kind && $0.key == p.key }) {
             picks[i] = p

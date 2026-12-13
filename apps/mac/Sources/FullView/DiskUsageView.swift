@@ -15,13 +15,13 @@ struct DiskUsageView<Leading: View>: View {
     let via: ScanVia
     /// "~" and the mounts of the host.
     let scopeChoices: [String]
-    /// Remote mode: the `allowDiskScan` flag of the node.
+    /// Server scans: the `allowDiskScan` flag of the node.
     var allowScan = true
-    /// Remote mode: sets `allowDiskScan` on the node.
+    /// Server scans: sets `allowDiskScan` on the node.
     var onAllowScans: (() async throws -> Void)?
-    /// Remote mode: the daily scan of the node. Nil for local and SSH hosts.
+    /// The daily scan of a node that the server keeps (remote mode or a Cloud host).
     var daily: DailyScanModel?
-    /// Remote mode: the cleanup plans of the node. Nil for local and SSH hosts.
+    /// The cleanup plans of a node that the server keeps (remote mode or a Cloud host).
     var plans: CleanupPlansModel?
     /// The sub-tab picker, at the start of the toolbar row.
     @ViewBuilder var leading: () -> Leading
@@ -203,12 +203,13 @@ struct DiskUsageView<Leading: View>: View {
         let gray = Color(.sRGB, red: 142 / 255, green: 142 / 255, blue: 147 / 255)
         let orange = Color(.sRGB, red: 1, green: 159 / 255, blue: 10 / 255)
         let blue = DiskCategory.cache.color(1)
+        let pick = model.inCloud ? "Safe to remove" : "Selected"
         if model.isRunning && !model.showPrevious {
             let p = model.progress
             return [
                 Stat(label: "Scanned so far", dot: gray, value: p.map { DiskSize.text($0.bytes) } ?? "—",
                      sub: p.map { "\(DiskSize.count($0.files)) files" } ?? "starting"),
-                Stat(label: "Selected", dot: TreemapView.selectedGreen, value: "—", sub: "after scan"),
+                Stat(label: pick, dot: TreemapView.selectedGreen, value: "—", sub: "after scan"),
                 Stat(label: "No access", dot: orange, value: p.map { "\($0.noAccessDirs)" } ?? "—", sub: "folders so far"),
                 diskFree(blue),
             ]
@@ -216,7 +217,7 @@ struct DiskUsageView<Leading: View>: View {
         guard let r = model.result else {
             return [
                 Stat(label: "Scanned", dot: gray, value: "—", sub: ""),
-                Stat(label: "Selected", dot: TreemapView.selectedGreen, value: "—", sub: ""),
+                Stat(label: pick, dot: TreemapView.selectedGreen, value: "—", sub: ""),
                 Stat(label: "No access", dot: orange, value: "—", sub: ""),
                 diskFree(blue),
             ]
@@ -233,10 +234,12 @@ struct DiskUsageView<Leading: View>: View {
             let rest = max(0, fs.used - r.scannedBytes - (r.noAccess.bytesEst ?? 0))
             fourth = Stat(label: "Not scanned", dot: blue, value: DiskSize.text(rest), sub: "outside ~ · system & apps")
         }
-        let n = model.selectedCount
+        let safe = model.visibleRecs.filter { $0.group == .safe }
+        let n = model.inCloud ? safe.count : model.selectedCount
+        let bytes = model.inCloud ? safe.reduce(0) { $0 + $1.bytes } : model.selectedBytes
         return [
             Stat(label: "Scanned", dot: gray, value: DiskSize.text(r.scannedBytes), sub: "\(DiskSize.count(r.files)) files"),
-            Stat(label: "Selected", dot: TreemapView.selectedGreen, value: DiskSize.text(model.selectedBytes),
+            Stat(label: pick, dot: TreemapView.selectedGreen, value: DiskSize.text(bytes),
                  sub: "\(n) \(n == 1 ? "item" : "items")"),
             noAccess,
             fourth,
@@ -301,7 +304,7 @@ struct DiskUsageView<Leading: View>: View {
                 explorer
             } else {
                 message(title: "No scan yet",
-                        text: "Scan \(scopeLabel(model.scope)) to see what uses the space. The sampler reads only file sizes, with low priority. The result stays on this Mac.",
+                        text: "Scan \(scopeLabel(model.scope)) to see what uses the space. The sampler reads only file sizes, with low priority. \(model.inCloud ? "The server keeps the result." : "The result stays on this Mac.")",
                         danger: false)
             }
         }
@@ -355,6 +358,7 @@ struct DiskUsageView<Leading: View>: View {
                     if nodes.indices.contains(i) { model.open(nodes[i].name) }
                 },
                 onToggle: { model.toggleTile($0) },
+                canSelect: !model.inCloud,
                 menu: { names, node in AnyView(tileMenu(names, node)) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -363,6 +367,7 @@ struct DiskUsageView<Leading: View>: View {
     }
 
     private func tileState(_ names: [String]) -> TreemapTileState {
+        if model.inCloud { return .plain }
         switch model.mark(names) {
         case .covered: return .covered
         case .rule(_, let on), .mine(let on):
@@ -380,7 +385,7 @@ struct DiskUsageView<Leading: View>: View {
         if !node.children.isEmpty {
             Button("Open") { for n in names.dropFirst(model.focus.count) { model.open(n) } }
         }
-        if TreemapView.selectable(node) {
+        if TreemapView.selectable(node), !model.inCloud {
             switch model.mark(names) {
             case .covered(let by):
                 Button("In the list through \(by)") {}.disabled(true)
@@ -449,22 +454,26 @@ struct DiskUsageView<Leading: View>: View {
                 }
                 .fixedSize()
             }
-            HStack(spacing: 6) {
-                Canvas { ctx, size in
-                    let r = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
-                    let shape = Path(roundedRect: r, cornerRadius: 3)
-                    TreemapView.stripes(r, shape: shape, angle: 135, a: TreemapView.selectedGreen.opacity(0.6),
-                                        b: TreemapView.selectedGreen.opacity(0.15), band: 3, in: &ctx)
-                    ctx.stroke(shape, with: .color(TreemapView.selectedGreen), lineWidth: 1)
-                }
-                .frame(width: 10, height: 10)
-                Text("Selected for cleanup")
-            }
-            .fixedSize()
+            if !model.inCloud { selectedKey }
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .padding(.top, 4)
+    }
+
+    private var selectedKey: some View {
+        HStack(spacing: 6) {
+            Canvas { ctx, size in
+                let r = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+                let shape = Path(roundedRect: r, cornerRadius: 3)
+                TreemapView.stripes(r, shape: shape, angle: 135, a: TreemapView.selectedGreen.opacity(0.6),
+                                    b: TreemapView.selectedGreen.opacity(0.15), band: 3, in: &ctx)
+                ctx.stroke(shape, with: .color(TreemapView.selectedGreen), lineWidth: 1)
+            }
+            .frame(width: 10, height: 10)
+            Text("Selected for cleanup")
+        }
+        .fixedSize()
     }
 
     private func swatch(_ c: DiskCategory) -> some View {
@@ -539,7 +548,7 @@ private struct ScanningPanel: View {
         case .ssh:
             return "The sampler streams progress lines over the SSH channel. Cancel closes the channel and stops the walk. The app keeps the last result in its local database. The host keeps nothing."
         case .server:
-            return "The server sends the job to the sampler on the host. Cancel asks the server to stop the job. The app keeps the last result in its local database."
+            return "The server sends the job to the sampler on the host. Cancel asks the server to stop the job. The server keeps the results, so each device sees the same scans."
         }
     }
 

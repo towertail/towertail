@@ -14,18 +14,16 @@ struct DisksTab: View {
     var body: some View {
         if model.diskSubTab == .usage, let backend, let node {
             let m = model.usageModel(for: node, backend: backend, defaultScope: vm.hostOS == "linux" ? "/" : "~")
-            let remote = backend as? RemoteBackend
+            let server = backend.diskCloud(for: node)
             DiskUsageView(
-                model: m, vm: vm, via: scanVia(node: node, backend: backend),
+                model: m, vm: vm, via: scanVia(node: node, server: server),
                 scopeChoices: ["~"] + vm.disksPerMount.mounts.sorted(),
-                allowScan: !(backend is RemoteBackend) || node.allowDiskScan,
-                onAllowScans: backend is RemoteBackend ? {
-                    guard var n = nodeStore.node(withId: node.id) else { return }
-                    n.allowDiskScan = true
-                    try await backend.updateNode(n)
-                } : nil,
-                daily: remote.map { model.dailyScanModel(for: node, api: $0.dailyScans) },
-                plans: remote.map { model.cleanupPlansModel(for: node, api: $0.cleanupPlans, feed: $0.cleanupPlanFeed, webURL: $0.webURL) }
+                allowScan: server == nil || (nodeStore.node(withId: node.id) ?? node).allowDiskScan,
+                onAllowScans: server.map { s -> () async throws -> Void in
+                    { try await allowScans(node: node, server: s, backend: backend) }
+                },
+                daily: server.map { model.dailyScanModel(for: node, api: $0.client) },
+                plans: server.map { model.cleanupPlansModel(for: node, api: $0.client, feed: $0.planFeed, webURL: $0.webURL) }
             ) {
                 subTabPicker
             }
@@ -66,13 +64,25 @@ struct DisksTab: View {
         WBSegments(items: DiskSubTab.allCases, selection: $model.diskSubTab, label: \.displayName)
     }
 
-    private func scanVia(node: Node, backend: any Backend) -> ScanVia {
-        if backend is RemoteBackend { return .server }
+    /// A Cloud host scans through the server, also when it has SSH fields.
+    private func scanVia(node: Node, server: DiskCloud?) -> ScanVia {
+        if server != nil || node.isCloud { return .server }
         switch node.kind {
         case .local: return .local
         case .ssh: return .ssh(user: node.sshUser ?? "")
         case .cloud: return .server
         }
+    }
+
+    /// Sets `allowDiskScan` on the server node. In normal mode the app
+    /// sets it in Cloud first, then on its copy of the node.
+    private func allowScans(node: Node, server: DiskCloud, backend: any Backend) async throws {
+        guard var n = nodeStore.node(withId: node.id) else { return }
+        n.allowDiskScan = true
+        if !(backend is RemoteBackend) {
+            try await server.client.setAllowDiskScan(nodeID: n.id, allow: true)
+        }
+        try await backend.updateNode(n)
     }
 
     private var pinned: Date? {

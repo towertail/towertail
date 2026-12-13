@@ -122,6 +122,8 @@ struct TreemapView: View {
     var refreshing: [String]?
     var onOpen: (Int) -> Void = { _ in }
     var onToggle: ([String]) -> Void = { _ in }
+    /// False hides the boxes: the cleanup list of a Cloud host takes no tiles.
+    var canSelect = true
     var menu: ([String], DiskNode) -> AnyView = { _, _ in AnyView(EmptyView()) }
 
     @State private var hover: [String]?
@@ -234,7 +236,7 @@ struct TreemapView: View {
         let names = kid?.names ?? t.names
         let node = kid?.node ?? t.node
         let st = kid?.state ?? t.state
-        let canToggle = Self.selectable(node) && st != .covered
+        let canToggle = canSelect && Self.selectable(node) && st != .covered
         if canToggle, NSEvent.modifierFlags.contains(.command) { return onToggle(names) }
         if canToggle, let b = Self.box(kid?.rect ?? t.rect, kid: kid != nil), b.insetBy(dx: -3, dy: -3).contains(pt) {
             return onToggle(names)
@@ -262,7 +264,7 @@ struct TreemapView: View {
         let alpha = t.isParent ? 0.14 : 0.3
         fill(t.rect, radius: 7, cat: t.node.cat, alpha: alpha, state: t.state, in: &ctx)
         let r = t.rect
-        let box = Self.selectable(t.node) && t.state != .covered ? Self.box(r, kid: false) : nil
+        let box = canSelect && Self.selectable(t.node) && t.state != .covered ? Self.box(r, kid: false) : nil
         let showBox = box != nil && (hover == t.names || t.state == .on)
         let big = !t.isParent && r.height > 64 && r.width > 80
         if r.width > 46 && r.height > 22 {
@@ -288,7 +290,7 @@ struct TreemapView: View {
         for k in t.kids {
             fill(k.rect, radius: 5, cat: k.node.cat, alpha: 0.3, state: k.state, in: &ctx)
             let kr = k.rect
-            let kbox = Self.selectable(k.node) && k.state != .covered ? Self.box(kr, kid: true) : nil
+            let kbox = canSelect && Self.selectable(k.node) && k.state != .covered ? Self.box(kr, kid: true) : nil
             let showK = kbox != nil && (hover == k.names || k.state == .on)
             if kr.width > 44 && kr.height > 20 {
                 ctx.draw(Text(k.node.name).font(.system(size: 11)).foregroundColor(Color(white: 0.95)),

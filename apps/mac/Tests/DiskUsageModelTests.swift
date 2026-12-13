@@ -40,6 +40,41 @@ final class DiskUsageModelTests: XCTestCase {
         XCTAssertEqual(m.selectedBytes, r.recs.filter { $0.group == .safe }.reduce(0) { $0 + $1.bytes })
     }
 
+    /// A Cloud host: the result stays in the model, the store gets no result and no pick.
+    func testCloudHostKeepsNoLocalResultOrPicks() async throws {
+        let r = try ScanFixtures.result("darwin")
+        let linked = Node(displayName: "mbp", kind: .ssh, sshUser: "dev", sshHost: "mbp",
+                          cloud: CloudLink(enrolledAt: Date()))
+        let fake = FakeDiskScanner()
+        let m = DiskUsageModel(node: linked, store: store, scanner: fake, scope: "~", inCloud: true)
+        m.start()
+        try await waitFor { fake.current != nil }
+        let done = Date(timeIntervalSince1970: 1_790_000_000)
+        fake.send(.job(DiskScanJob(id: "j1", nodeId: linked.id.uuidString, state: .done, finishedTs: done)))
+        fake.send(.result(r))
+        try await waitFor { m.phase == .done }
+
+        XCTAssertEqual(m.result, r)
+        XCTAssertEqual(m.record?.finishedAt, done)
+        XCTAssertNil(store.latest(nodeID: linked.id, scope: "~"))
+        XCTAssertTrue(m.selected.isEmpty)
+
+        m.add(["Movies"])
+        if let rec = r.recs.first {
+            m.toggle(rec.id)
+            m.hide(rec)
+        }
+        XCTAssertTrue(m.picks.isEmpty)
+        XCTAssertTrue(m.selected.isEmpty)
+        XCTAssertTrue(store.picks(nodeID: linked.id, scope: "~").isEmpty)
+
+        // The shown result stays for the scope, also after a scope change.
+        m.setScope("/")
+        XCTAssertNil(m.record)
+        m.setScope("~")
+        XCTAssertEqual(m.result, r)
+    }
+
     func testRealLocalScanEndToEnd() async throws {
         let bin = try ScanFixtures.samplerWithScan()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-e2e-\(UUID().uuidString)")

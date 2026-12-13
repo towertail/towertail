@@ -73,9 +73,9 @@ struct RemoteDiskScanner: DiskScanner {
         stream { job }
     }
 
-    /// The newest job of the node, or nil.
-    func lastJob(node: Node) async -> DiskScanJob? {
-        try? await service.diskScans(nodeId: node.id).first
+    /// The jobs of the node, newest first. Empty when the call fails.
+    func recentJobs(node: Node) async -> [DiskScanJob] {
+        (try? await service.diskScans(nodeId: node.id)) ?? []
     }
 
     /// All job changes of the node.

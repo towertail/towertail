@@ -147,10 +147,16 @@ final class LocalBackend: Backend {
     func diskScanner(for node: Node) -> any DiskScanner {
         let updater = samplerUpdater
         let settings = serverSettings
-        return makeDiskScanner(for: node, prepareSSH: { node, versionOutput in
+        return makeDiskScanner(for: node, cloud: diskCloud(for: node), prepareSSH: { node, versionOutput in
             let enabled = await settings.autoUpdateSamplersEnabled
             try await updater.prepareForScan(node: node, versionOutput: versionOutput, enabled: enabled)
         })
+    }
+
+    /// A Cloud host keeps its disk data in Cloud while the user is signed in.
+    func diskCloud(for node: Node) -> DiskCloud? {
+        guard node.isCloud, let cloud, let client = cloud.client else { return nil }
+        return DiskCloud(client: client, scanJobs: cloud.scanJobs, planFeed: cloud.cleanupPlanFeed)
     }
 
     func updateServerSettings(_ settings: ServerSettings) async throws {

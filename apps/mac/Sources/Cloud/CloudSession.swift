@@ -17,6 +17,10 @@ final class CloudSession {
     @ObservationIgnored private(set) var hosts: CloudHosts?
     /// The alert frames of the stream, for the Alerts tab. It outlives the feed.
     let alertFeed = CloudAlertFeed()
+    /// Disk scan jobs of Cloud hosts, from the stream and from polls.
+    @ObservationIgnored let scanJobs = DiskScanJobFeed()
+    /// Cleanup plan and order frames of Cloud hosts.
+    @ObservationIgnored let cleanupPlanFeed = CleanupPlanFeed()
 
     /// Reports what the user looks at. It outlives the feed, so a
     /// sign-in while the popover is open sends the view.
@@ -87,7 +91,8 @@ final class CloudSession {
         if let client, client.config.token == token, feed != nil { return }
         stopFeed()
         let client = RemoteClient(config: .init(endpoint: account.endpoint, token: token))
-        let feed = CloudFeed(client: client, servers: servers, nodes: nodes, viewLease: viewLease, released: released, notifier: notifier)
+        let feed = CloudFeed(client: client, servers: servers, nodes: nodes, viewLease: viewLease, released: released, notifier: notifier,
+                             scanJobs: scanJobs, cleanupPlans: cleanupPlanFeed)
         self.client = client
         self.feed = feed
         history = RemoteHistoryLoader(cache: CloudHistoryCache(client: client), store: servers)
