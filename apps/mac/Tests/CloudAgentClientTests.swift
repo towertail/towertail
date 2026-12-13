@@ -224,4 +224,12 @@ final class CloudAgentClientTests: XCTestCase {
         XCTAssertTrue(makeAgentHostClient(for: node, cloud: FakeCloudLoader()) is CloudAgentClient)
         XCTAssertNil(makeAgentHostClient(for: node, cloud: nil))
     }
+
+    func testFactoryGivesCloudClientForLinkedSSHHost() {
+        let node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        XCTAssertTrue(makeAgentHostClient(for: node, cloud: FakeCloudLoader()) is CloudAgentClient)
+        XCTAssertNil(makeAgentHostClient(for: node, cloud: nil), "a linked host never falls back to SSH")
+        let plain = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
+        XCTAssertTrue(makeAgentHostClient(for: plain, cloud: FakeCloudLoader()) is SamplerAgentClient)
+    }
 }

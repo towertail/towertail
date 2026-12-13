@@ -33,7 +33,13 @@ struct ServerCardModel {
 
     func snooze(id: UUID, until: Date?) {
         let b = backend
-        Task { try? await b?.setNodeSnooze(id: id, until: until) }
+        Task {
+            do {
+                try await b?.setNodeSnooze(id: id, until: until)
+            } catch {
+                Logger.shared.warn("snooze failed: \(error.localizedDescription)", category: "servers", hostID: id)
+            }
+        }
     }
 
     func toggleFavorite(id: UUID, currentlyFavorite: Bool) {

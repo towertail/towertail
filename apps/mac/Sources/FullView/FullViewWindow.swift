@@ -31,6 +31,7 @@ struct FullViewWindow: View {
     @Environment(NodeStore.self) private var nodeStore
     @Environment(\.backend) private var backend
     @Environment(\.viewLease) private var viewLease
+    @Environment(CloudSession.self) private var session: CloudSession?
     /// `.background` means that the window is closed but retained. The body
     /// then reads no observable state, so the hidden window costs no CPU.
     @Environment(\.scenePhase) private var scenePhase
@@ -48,6 +49,7 @@ struct FullViewWindow: View {
     /// The REST series of a Cloud host, and its process snapshot at the cursor.
     @State private var cloudSeries = WorkbenchSeries()
     @State private var snapshots: ProcessSnapshotLoader?
+    @State private var ignoreError: String?
 
     private static let frameInterval: Duration = .seconds(1)
     private static let olderPoints = 300
@@ -149,6 +151,13 @@ struct FullViewWindow: View {
         .frame(minWidth: 980, minHeight: 600)
         .focusable()
         .focusEffectDisabled()
+        .alert("Could not ignore the process", isPresented: Binding(
+            get: { ignoreError != nil }, set: { if !$0 { ignoreError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(ignoreError ?? "")
+        }
         .onKeyPress(.space) {
             model.pinLatest(frame.latest)
             return .handled
@@ -319,7 +328,17 @@ struct FullViewWindow: View {
     }
 
     private func ignoreProc(_ name: String, scope: LongProcIgnore.Scope) {
-        let action = LongProcIgnore(settings: settings, nodes: nodeStore, servers: store, backend: backend)
-        Task { await action.ignore(name, on: scope) }
+        let action = LongProcIgnore(
+            settings: settings, nodes: nodeStore, servers: store, backend: backend, cloud: session?.rules
+        )
+        let source = activeHostId
+        Task {
+            do {
+                try await action.ignore(name, on: scope, from: source)
+            } catch {
+                Logger.shared.warn("longproc: ignore failed: \(error)", category: "settings", kv: ["name": name])
+                ignoreError = error.localizedDescription
+            }
+        }
     }
 }

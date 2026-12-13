@@ -396,6 +396,35 @@ final class CloudFeedTests: XCTestCase {
         XCTAssertEqual(rulesFetches() - before, 1, "four frames in a row share one fetch")
     }
 
+    /// The first frame starts the node sync, and the alert load starts when
+    /// the sync ends. A frame sent before that is undone by the stale node
+    /// list of the test server.
+    private func connectAndSync() async throws {
+        try await connect()
+        server.sendToAllWebSockets(text: #"{"type":"hello"}"#)
+        try await waitFor { self.server.captured.contains { $0.method == "GET" && $0.path.hasPrefix("/v1/alerts") } }
+    }
+
+    private func nodeUpdatedFrame(_ node: Node, _ fields: String) -> String {
+        """
+        {"type":"node_updated","node":{"id":"\(node.id.uuidString)","displayName":"\(node.displayName)","kind":"ssh",\
+        "tags":[],"enabled":true,"iconOnWarn":true,"iconOnCritical":true,"notifyOnWarn":true,"notifyOnCritical":true,\
+        "favorite":false,"mutedSignals":[],"createdAt":"2026-12-01T10:00:00.123456Z"\(fields)}}
+        """
+    }
+
+    func testNodeUpdatedTakesTheCloudSnooze() async throws {
+        let node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        serveNodes([node])
+        addHost(node)
+        try await connectAndSync()
+        server.sendToAllWebSockets(text: nodeUpdatedFrame(node, #","snoozedUntil":"2030-01-01T10:00:00.25Z""#))
+        try await waitFor { self.nodes.node(withId: node.id)?.snoozedUntil != nil }
+        XCTAssertEqual(nodes.node(withId: node.id)?.isSnoozed, true)
+        server.sendToAllWebSockets(text: nodeUpdatedFrame(node, ""))
+        try await waitFor { self.nodes.node(withId: node.id)?.snoozedUntil == nil }
+    }
+
     func testNodeUpdatedOfPlainHostSkipsRules() async throws {
         let rules = attachRules()
         defer { rules.stop() }

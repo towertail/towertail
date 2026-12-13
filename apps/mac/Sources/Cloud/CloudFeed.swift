@@ -92,6 +92,7 @@ final class CloudFeed {
             relinked.insert(r.id)
         }
         released.retain(remoteIDs.subtracting(relinked))
+        for r in remote { take(r) }
         for node in nodes.nodes where node.isCloud && !remoteIDs.contains(node.id) {
             Logger.shared.info("cloud: host removed in Cloud", category: "cloud", hostID: node.id, host: node.displayName)
             if node.kind == .cloud {
@@ -123,11 +124,9 @@ final class CloudFeed {
             eventAlerts[event.nodeId] = open
             if open { alerted.insert(event.nodeId) } else { alerted.remove(event.nodeId) }
         case .nodeUpdated(let remote):
-            guard var node = nodes.node(withId: remote.id), node.isCloud else { return }
+            guard nodes.node(withId: remote.id)?.isCloud == true else { return }
             rules?.refreshSoon()
-            guard node.displayName != remote.displayName else { return }
-            node.displayName = remote.displayName
-            nodes.update(node)
+            take(remote)
         case .hello:
             rules?.refreshSoon()
             // The server runs in lease mode: no data comes while no view is open.
@@ -143,6 +142,14 @@ final class CloudFeed {
         case .diskScan, .cleanupPlan, .cleanupOrder, .other:
             break
         }
+    }
+
+    /// The cloud holds the settings of a Cloud host. The local node follows it.
+    private func take(_ remote: RemoteNode) {
+        guard let node = nodes.node(withId: remote.id), node.isCloud else { return }
+        var next = node
+        next.takeCloud(remote)
+        if next != node { nodes.update(next) }
     }
 
     /// The apps run no rules for cloud hosts. They show what the server says to show.

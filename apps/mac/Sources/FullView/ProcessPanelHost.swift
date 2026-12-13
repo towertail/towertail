@@ -12,6 +12,7 @@ struct ProcessPanelHost: View {
     private let breakdown: WindowServerBreakdownModel?
 
     @Environment(ServerSettings.self) private var settings
+    @Environment(CloudSession.self) private var session: CloudSession?
     @State private var panel: ProcessPanelModel
     @State private var killTarget: KillTarget?
 
@@ -33,12 +34,12 @@ struct ProcessPanelHost: View {
         self.node = node
         self.onIgnore = onIgnore
         let source: any ProcessDetailSource
-        if vm.liveSource == .cloud, let cloud {
+        if let cloud {
             source = CloudProcessSource(host: vm.id, loader: cloud)
         } else {
             source = LocalProcessSource(vm: vm)
         }
-        isCloud = vm.liveSource == .cloud && cloud != nil
+        isCloud = cloud != nil
         breakdown = WindowServerBreakdownModel.applies(to: ref, hostKind: node?.kind, liveSource: vm.liveSource)
             ? model.windowServerBreakdown(procs: vm) : nil
         _panel = State(initialValue: ProcessPanelModel(ref: ref, source: source))
@@ -56,7 +57,7 @@ struct ProcessPanelHost: View {
             cursor: model.effectiveTimestamp(latest: latest),
             cursorState: CursorState(model: model),
             window: frame.window,
-            canKill: livePid != nil && node != nil && node?.kind != .cloud,
+            canKill: livePid != nil && node != nil,
             ignoredScope: ignoredScope,
             hostId: node?.id,
             canCompare: model.tab != .processes,
@@ -68,7 +69,7 @@ struct ProcessPanelHost: View {
             breakdown: breakdown,
             onIgnore: { name, scope in onIgnore?(name, scope) },
             onCompare: { model.compare(ref) },
-            onKill: { if let pid = livePid { killTarget = KillTarget(pid: pid, name: ref.name) } },
+            onKill: { if let p = liveProc { killTarget = KillTarget(pid: p.pid, name: ref.name, start: p.startTS) } },
             onClose: { model.openProcess = nil }
         )
         .processKillFlow(node: node, target: $killTarget)
@@ -87,14 +88,22 @@ struct ProcessPanelHost: View {
         }
     }
 
-    /// The PID that runs now. The row may hold a PID of an older run.
-    private var livePid: Int32? {
+    /// The process that runs now. The row may hold a PID of an older run.
+    private var liveProc: ProcSample? {
         let items = vm.procs.latest?.items.filter { ProcessRef.key(of: $0) == ref.key } ?? []
-        return items.first { $0.pid == ref.pid }?.pid ?? items.first?.pid
+        return items.first { $0.pid == ref.pid } ?? items.first
     }
+
+    private var livePid: Int32? { liveProc?.pid }
 
     private var ignoredScope: LongProcIgnore.Scope? {
         let name = ref.name.lowercased()
+        if let node, node.isCloud {
+            guard let rules = session?.rules else { return nil }
+            if rules.org?.longProc.ignoreSet().contains(name) == true { return .allHosts }
+            if rules.host(node.id)?.ignoredProcs.contains(where: { $0.lowercased() == name }) == true { return .host(node.id) }
+            return nil
+        }
         if settings.longProc.ignoreSet().contains(name) { return .allHosts }
         if let node, node.ignoredProcs.contains(where: { $0.lowercased() == name }) { return .host(node.id) }
         return nil

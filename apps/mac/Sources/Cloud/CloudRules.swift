@@ -94,6 +94,35 @@ final class CloudRules: CloudRulesSource {
         await refresh()
     }
 
+    /// Adds a process name to the ignore list of one host. It reads the
+    /// rules first, so the other rules of the host stay.
+    func ignore(_ name: String, host nodeID: UUID) async throws {
+        try await fetch()
+        var rules = host(nodeID) ?? RemoteHostRules()
+        guard !rules.ignoredProcs.contains(where: { $0.lowercased() == name.lowercased() }) else { return }
+        rules.ignoredProcs.append(name)
+        try await saveHost(nodeID, rules)
+    }
+
+    /// Adds a process name to the ignore list of the org rule. The org rule applies to all Cloud hosts.
+    func ignoreOnAllHosts(_ name: String) async throws {
+        try await fetch()
+        var rule = org?.longProc ?? .defaults
+        guard !rule.ignoreSet().contains(name.lowercased()) else { return }
+        rule.ignore.append(name)
+        try await client.putOrgLongProc(rule, origin: RemoteRulesOrigin(client: "mac", device: device))
+        await refresh()
+    }
+
+    /// A fetch that throws, for an edit that must start from the rules of the server.
+    private func fetch() async throws {
+        lastFetch = Date()
+        let fresh = try await client.rules()
+        apply(fresh)
+        cache?.save(fresh)
+        error = nil
+    }
+
     func setMute(_ metric: ThresholdMetric, nodeID: UUID?, muted: Bool) async throws {
         try await sendMute(metric.rawValue, nodeID: nodeID, muted: muted)
     }

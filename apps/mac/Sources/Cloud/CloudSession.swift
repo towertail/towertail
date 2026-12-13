@@ -13,6 +13,8 @@ final class CloudSession {
     @ObservationIgnored private(set) var history: RemoteHistoryLoader?
     /// The rules of the cloud, for the hosts of the org.
     private(set) var rules: CloudRules?
+    /// Changes Cloud hosts through the cloud.
+    @ObservationIgnored private(set) var hosts: CloudHosts?
 
     /// Reports what the user looks at. It outlives the feed, so a
     /// sign-in while the popover is open sends the view.
@@ -87,6 +89,7 @@ final class CloudSession {
         self.client = client
         self.feed = feed
         history = RemoteHistoryLoader(cache: CloudHistoryCache(client: client), store: servers)
+        hosts = CloudHosts(api: client, nodes: nodes)
         let rules = CloudRules(client: client, device: Self.deviceName, cache: rulesCache)
         self.rules = rules
         feed.rules = rules
@@ -122,6 +125,7 @@ final class CloudSession {
         if rules != nil { rulesCache?.clear() }
         rules = nil
         history = nil
+        hosts = nil
         client = nil
     }
 }

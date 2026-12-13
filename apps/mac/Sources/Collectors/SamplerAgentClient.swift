@@ -98,10 +98,11 @@ final class SamplerAgentClient: AgentHostClient {
 }
 
 /// The client of a host, or nil when the app cannot stop or inspect on it.
+/// A Cloud host (also an SSH host with a Cloud link) never uses SSH.
 @MainActor
 func makeAgentHostClient(for node: Node?, cloud: (any CloudHistoryLoader)?) -> (any AgentHostClient)? {
     guard let node else { return nil }
-    if node.kind == .cloud { return cloud.map { CloudAgentClient(host: node.id, loader: $0) } }
+    if node.isCloud { return cloud.map { CloudAgentClient(host: node.id, loader: $0) } }
     guard let runner = makeSamplerCommandRunner(for: node) else { return nil }
     return SamplerAgentClient(node: node, runner: runner)
 }

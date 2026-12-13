@@ -117,6 +117,28 @@ final class RemoteClient {
         return data
     }
 
+    /// Sets or clears (nil) the snooze of a host. The reply is the node.
+    func snoozeNode(id: UUID, until: Date?) async throws -> RemoteNode {
+        var path = "/v1/nodes/\(id.uuidString)/snooze"
+        if let until {
+            var c = URLComponents()
+            c.queryItems = [URLQueryItem(name: "until", value: SampleCodec.formatRFC3339UTC(until))]
+            path += "?" + (c.percentEncodedQuery ?? "")
+        }
+        let (data, http) = try await response(until == nil ? "DELETE" : "POST", path)
+        if http.statusCode == 403 { throw RemoteError.forbidden("Your role cannot snooze this host.") }
+        if http.statusCode >= 400 {
+            throw RemoteError.http(http.statusCode, Self.errorMessage(data) ?? String(decoding: data, as: UTF8.self))
+        }
+        return try decode(RemoteNode.self, data)
+    }
+
+    /// Sets the org long-running rule. The server keeps the other settings.
+    func putOrgLongProc(_ rule: LongProcRule, origin: RemoteRulesOrigin) async throws {
+        struct Body: Encodable { let longProc: LongProcRule; let rulesOrigin: RemoteRulesOrigin }
+        _ = try await rulesCall("PUT", "/v1/settings", body: try encoder.encode(Body(longProc: rule, rulesOrigin: origin)))
+    }
+
     func deleteNode(id: UUID) async throws {
         _ = try await raw("DELETE", "/v1/nodes/\(id.uuidString)")
     }
@@ -429,9 +451,10 @@ final class RemoteClient {
     }
 
     /// Asks the sampler to stop a process. With `tree`, it stops the children too.
-    /// The server gives no result (202).
-    func killProcess(nodeID: UUID, pid: Int32, start: Date, tree: Bool, graceS: Int) async throws {
-        var query = Self.agentQuery(pid, start)
+    /// The start time guards against a reused pid. The server gives no result (202).
+    func killProcess(nodeID: UUID, pid: Int32, start: Date?, tree: Bool, graceS: Int) async throws {
+        var query = [URLQueryItem(name: "pid", value: String(pid))]
+        if let start { query.append(URLQueryItem(name: "start_ts", value: SampleCodec.formatRFC3339UTC(start))) }
         if tree {
             query += [URLQueryItem(name: "tree", value: "1"), URLQueryItem(name: "grace_s", value: String(graceS))]
         }
@@ -817,6 +840,37 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     }
 }
 
+extension RemoteNode {
+    /// A bad or fractional `snoozedUntil` never fails the decode of a whole
+    /// node. The server writes fractional seconds, which `.iso8601` rejects.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        displayName = try c.decode(String.self, forKey: .displayName)
+        kind = try c.decode(String.self, forKey: .kind)
+        sshUser = try c.decodeIfPresent(String.self, forKey: .sshUser)
+        sshHost = try c.decodeIfPresent(String.self, forKey: .sshHost)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        iconOnWarn = try c.decode(Bool.self, forKey: .iconOnWarn)
+        iconOnCritical = try c.decode(Bool.self, forKey: .iconOnCritical)
+        notifyOnWarn = try c.decode(Bool.self, forKey: .notifyOnWarn)
+        notifyOnCritical = try c.decode(Bool.self, forKey: .notifyOnCritical)
+        customThresholds = try c.decodeIfPresent(MetricThresholds.self, forKey: .customThresholds)
+        snoozedUntil = (try? c.decodeIfPresent(Date.self, forKey: .snoozedUntil))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
+        favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
+        allowDiskScan = try c.decodeIfPresent(Bool.self, forKey: .allowDiskScan)
+        hideProcFolders = try c.decodeIfPresent(Bool.self, forKey: .hideProcFolders)
+        customLongProc = try c.decodeIfPresent(LongProcRule.self, forKey: .customLongProc)
+        ignoredProcs = try c.decodeIfPresent([String].self, forKey: .ignoredProcs)
+        thresholdOverrides = try c.decodeIfPresent(ThresholdOverrides.self, forKey: .thresholdOverrides)
+        alertOverrides = try c.decodeIfPresent(RemoteAlertOverrides.self, forKey: .alertOverrides)
+        mutedSignals = try c.decodeIfPresent(MutedSignals.self, forKey: .mutedSignals)
+        rulesOrigin = try c.decodeIfPresent(RemoteRulesOrigin.self, forKey: .rulesOrigin)
+    }
+}
+
 struct RemoteServerSettings: Codable, Sendable {
     var thresholds: MetricThresholds
     var localPollingIntervalSeconds: Int
@@ -854,6 +908,13 @@ extension Node {
             allowDiskScan: r.allowDiskScan ?? false,
             sendProcFolders: !(r.hideProcFolders ?? false)
         )
+    }
+
+    /// Copies what the cloud holds for a Cloud host onto the local node.
+    /// Favorite and the SSH fields stay on this Mac.
+    mutating func takeCloud(_ r: RemoteNode) {
+        displayName = r.displayName
+        snoozedUntil = r.snoozedUntil
     }
 
     /// Sends the host overrides and mutes as they are, so `global` has no

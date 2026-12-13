@@ -2,20 +2,44 @@ import SwiftUI
 
 enum KillAlert: Equatable {
     case success(pid: Int32, name: String)
+    /// Cloud took the request. The sampler stops the process later.
+    case sent(pid: Int32, name: String)
     case failure(message: String)
 }
 
-/// Dispatches SIGKILL against a PID either locally via /bin/kill or
-/// through the same SSH path the sampler uses. Shared module-level helper
-/// rather than a method on ProcessTable so the table stays focused on
-/// display and this logic can be tested / reused.
+/// The kill route of the cloud.
+@MainActor
+protocol CloudKillAPI: AnyObject {
+    func killProcess(nodeID: UUID, pid: Int32, start: Date?, tree: Bool, graceS: Int) async throws
+}
+
+extension RemoteClient: CloudKillAPI {}
+
+/// Dispatches SIGKILL against a PID locally via /bin/kill, through the
+/// same SSH path the sampler uses, or through the cloud for a Cloud host.
+/// Shared module-level helper rather than a method on ProcessTable so the
+/// table stays focused on display and this logic can be tested / reused.
 enum ProcessKiller {
     enum Outcome {
         case success
+        /// Cloud took the request.
+        case sent
         case failure(message: String)
     }
 
-    static func kill(pid: Int32, node: Node) async -> Outcome {
+    /// A Cloud host (also an SSH host with a Cloud link) goes through the cloud, never over SSH.
+    @MainActor
+    static func kill(pid: Int32, start: Date? = nil, node: Node, cloud: (any CloudKillAPI)? = nil) async -> Outcome {
+        if node.isCloud {
+            guard let cloud else { return .failure(message: "Sign in to Cloud to stop processes on this host.") }
+            Logger.shared.info("kill pid \(pid) through Cloud", category: "kill", hostID: node.id, host: node.displayName)
+            do {
+                try await cloud.killProcess(nodeID: node.id, pid: pid, start: start, tree: false, graceS: 0)
+                return .sent
+            } catch {
+                return .failure(message: CloudHistoryError.message(error))
+            }
+        }
         switch node.kind {
         case .local:
             return await run("/bin/kill", ["-9", String(pid)], label: "kill")
@@ -25,7 +49,7 @@ enum ProcessKiller {
             }
             return await run(SystemSSHCommand.executable.path, ssh.arguments(remote: "kill -9 \(pid)"), label: "ssh")
         case .cloud:
-            return .failure(message: "The app cannot stop processes on a host that reports to Cloud.")
+            return .failure(message: "Sign in to Cloud to stop processes on this host.")
         }
     }
 
@@ -39,6 +63,7 @@ enum ProcessKiller {
     /// Shell preview. It shows the exact command, with the remote prefix.
     static func preview(pid: Int32, node: Node?) -> String {
         guard let node else { return "kill -9 \(pid)" }
+        if node.isCloud { return "Cloud asks the sampler on \(node.displayName) to stop PID \(pid)." }
         switch node.kind {
         case .local:
             return "kill -9 \(pid)"
@@ -46,7 +71,7 @@ enum ProcessKiller {
             let port = node.sshPort.map { "-p \($0) " } ?? ""
             return "ssh \(port)\(node.sshUser ?? "?")@\(node.sshHost ?? "?") 'kill -9 \(pid)'"
         case .cloud:
-            return "Not available for a host that reports to Cloud."
+            return "Cloud asks the sampler on \(node.displayName) to stop PID \(pid)."
         }
     }
 
@@ -77,16 +102,19 @@ struct TreeStopTarget: Equatable, Sendable {
     let grace: TimeInterval = 5
 }
 
-/// The process that the kill flow asks about.
+/// The process that the kill flow asks about. The start time, when known,
+/// lets Cloud refuse a reused pid.
 struct KillTarget: Equatable, Sendable {
     let pid: Int32
     let name: String
+    var start: Date? = nil
 }
 
 /// Dialog and result alert of a kill. Shared by every view that kills a process.
 private struct ProcessKillFlow: ViewModifier {
     let node: Node?
     @Binding var target: KillTarget?
+    @Environment(CloudSession.self) private var cloud: CloudSession?
     /// The alert needs an OK, so the user sees stderr.
     @State private var result: KillAlert?
     @State private var inFlight = false
@@ -107,7 +135,11 @@ private struct ProcessKillFlow: ViewModifier {
                 .disabled(inFlight || node == nil)
                 Button("Cancel", role: .cancel) { }
             } message: { t in
-                Text("This will run:\n\n\(ProcessKiller.preview(pid: t.pid, node: node))\n\nThe process will be terminated immediately with SIGKILL.")
+                if node?.isCloud == true {
+                    Text("\(ProcessKiller.preview(pid: t.pid, node: node))\n\nThe sampler stops the process at its next check.")
+                } else {
+                    Text("This will run:\n\n\(ProcessKiller.preview(pid: t.pid, node: node))\n\nThe process will be terminated immediately with SIGKILL.")
+                }
             }
             .alert(
                 alertTitle,
@@ -119,6 +151,8 @@ private struct ProcessKillFlow: ViewModifier {
                 switch r {
                 case .success(let pid, let name):
                     Text(verbatim: "Sent SIGKILL to \(name) (PID \(pid)).")
+                case .sent(let pid, let name):
+                    Text(verbatim: "Cloud sent the stop request for \(name) (PID \(pid)) to the sampler.")
                 case .failure(let message):
                     Text(message)
                 }
@@ -128,6 +162,7 @@ private struct ProcessKillFlow: ViewModifier {
     private var alertTitle: String {
         switch result {
         case .success: return "Process killed"
+        case .sent: return "Stop request sent"
         case .failure: return "Kill failed"
         case nil: return ""
         }
@@ -136,15 +171,15 @@ private struct ProcessKillFlow: ViewModifier {
     private func run(_ t: KillTarget) {
         guard let node else { return }
         inFlight = true
-        Task {
-            let outcome = await ProcessKiller.kill(pid: t.pid, node: node)
-            await MainActor.run {
-                inFlight = false
-                target = nil
-                switch outcome {
-                case .success: result = .success(pid: t.pid, name: t.name)
-                case .failure(let message): result = .failure(message: message)
-                }
+        let client = cloud?.client
+        Task { @MainActor in
+            let outcome = await ProcessKiller.kill(pid: t.pid, start: t.start, node: node, cloud: client)
+            inFlight = false
+            target = nil
+            switch outcome {
+            case .success: result = .success(pid: t.pid, name: t.name)
+            case .sent: result = .sent(pid: t.pid, name: t.name)
+            case .failure(let message): result = .failure(message: message)
             }
         }
     }

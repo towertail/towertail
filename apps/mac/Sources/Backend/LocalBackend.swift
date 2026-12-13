@@ -118,8 +118,14 @@ final class LocalBackend: Backend {
         nodes.setEnabled(id: id, enabled: enabled)
     }
 
+    /// A Cloud host keeps its snooze in the cloud, so every Mac and the web see it.
     func setNodeSnooze(id: UUID, until: Date?) async throws {
-        nodes.setSnooze(id: id, until: until)
+        guard nodes.node(withId: id)?.isCloud == true else {
+            nodes.setSnooze(id: id, until: until)
+            return
+        }
+        guard let hosts = cloud?.hosts else { throw CloudHostError.signedOut }
+        try await hosts.snooze(id, until: until)
     }
 
     func setNodeFavorite(id: UUID, favorite: Bool) async throws {

@@ -250,8 +250,8 @@ struct TopProcessPanel: View {
     private var pidColumn: some TableColumnContent<ProcessSnapshotRow, Never> {
         TableColumn("PID") { r in
             if let pid = r.ref.pid {
-                PIDCell(pid: pid, name: r.ref.name, canKill: node != nil && node?.kind != .cloud) {
-                    killTarget = KillTarget(pid: pid, name: r.ref.name)
+                PIDCell(pid: pid, name: r.ref.name, canKill: node != nil) {
+                    killTarget = KillTarget(pid: pid, name: r.ref.name, start: r.started)
                 }
             }
         }
@@ -337,9 +337,9 @@ struct TopProcessPanel: View {
                 Button("Ignore \"\(row.ref.name)\" on this host") { onIgnore(row.ref.name, .host(node.id)) }
             }
         }
-        if let pid = row.ref.pid, node != nil, node?.kind != .cloud {
+        if let pid = row.ref.pid, node != nil {
             Divider()
-            Button("Kill process…") { killTarget = KillTarget(pid: pid, name: row.ref.name) }
+            Button("Kill process…") { killTarget = KillTarget(pid: pid, name: row.ref.name, start: row.started) }
         }
     }
 }
