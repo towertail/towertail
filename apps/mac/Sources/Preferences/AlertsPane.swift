@@ -65,7 +65,7 @@ struct AlertsPane: View {
                             healthRow(m, title: "Memory pressure · macOS", help: "Memory in use (100 − free %)",
                                       pair: macPressureBinding, note: nil)
                         } else {
-                            healthRow(m, note: m == .inodes ? "At once" : m.isScoreOnly ? "Score only, no alert" : nil)
+                            healthRow(m, note: Self.note(for: m))
                         }
                     }
                 }
@@ -216,6 +216,14 @@ struct AlertsPane: View {
                 .frame(width: ThresholdColumns.notify)
         } else {
             Color.clear.frame(width: ThresholdColumns.sustain + ThresholdColumns.spacing + ThresholdColumns.notify, height: 1)
+        }
+    }
+
+    private static func note(for m: ThresholdMetric) -> String? {
+        switch m {
+        case .inodes, .kernelPanics: return "At once"
+        case .nfsMounts, .nfsResets: return "After 10 min"
+        default: return m.isScoreOnly ? "Score only, no alert" : nil
         }
     }
 

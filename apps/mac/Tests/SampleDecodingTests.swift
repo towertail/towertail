@@ -303,4 +303,54 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertNil(without.health?.memPressurePct)
         XCTAssertEqual(without.health?.memPressure, 2)
     }
+
+    func testDecodesNFSCrashesRuntime() throws {
+        let health = #"""
+        ,"health":{"procs":1,
+         "docker":{"volumes":1,"volumes_unused":0,"images":1,"images_unused":0,"containers":0,"containers_stopped":0,"build_cache":0,
+                   "reclaimable":{"volumes":0,"images":0,"containers":0,"build_cache":0,"total":0},
+                   "runtime":{"name":"orbstack","state":"running","socket":"~/.orbstack/run/docker.sock","answers":true}},
+         "nfs":{"window_s":600,"log":true,"sources":[
+           {"source":"OrbStack","mounts_per_h":1408,"resets_per_h":1402},
+           {"source":"nas01","mounts_per_h":0,"resets_per_h":0,"not_responding_per_h":6}]},
+         "crashes":{"panics_7d":1,"panics":[
+           {"ts":"2026-12-14T06:28:38.000Z","message":"Some one has grabbed a ref 1 state flags = 0x80004700 @nfs_vfsops.c:4912",
+            "kext":"com.apple.filesystems.nfs","uptime_s":466590,"os_version":"macOS 15.7.3 (24G419)",
+            "incident":"3D5DFC5C-7423-4A6A-9CE6-8245A1FEE2C1","file":"panic-full-2026-12-14-060628.0002.panic"}]}}
+        """#
+        let base = #"{"v":1,"ts":"2026-04-20T12:00:00Z","host":{"name":"h","os":"darwin","arch":"arm64","kernel":"24","uptime_s":1,"sampler":"x"},"cpu":{"pct":10,"load_1":0,"load_5":0,"load_15":0,"cores":4},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0}HEALTH,"errors":[]}"#
+        let sample = try SampleCodec.decode(Data(base.replacingOccurrences(of: "HEALTH", with: health).utf8))
+        let h = try XCTUnwrap(sample.health)
+
+        let nfs = try XCTUnwrap(h.nfs)
+        XCTAssertEqual(nfs.windowS, 600)
+        XCTAssertTrue(nfs.log)
+        XCTAssertEqual(nfs.sources.map(\.source), ["OrbStack", "nas01"])
+        XCTAssertEqual(nfs.sources[0].mountsPerH, 1408)
+        XCTAssertEqual(nfs.sources[0].resetsPerH, 1402)
+        XCTAssertNil(nfs.sources[0].notRespondingPerH)
+        XCTAssertEqual(nfs.sources[1].notRespondingPerH, 6)
+        XCTAssertEqual(nfs.worstMounts, 1408)
+
+        let crashes = try XCTUnwrap(h.crashes)
+        XCTAssertEqual(crashes.panics7d, 1)
+        XCTAssertTrue(crashes.isRead)
+        let panic = try XCTUnwrap(crashes.panics.first)
+        XCTAssertEqual(panic.kext, "com.apple.filesystems.nfs")
+        XCTAssertEqual(panic.uptimeS, 466_590)
+        XCTAssertEqual(panic.incident, "3D5DFC5C-7423-4A6A-9CE6-8245A1FEE2C1")
+        XCTAssertEqual(panic.file, "panic-full-2026-12-14-060628.0002.panic")
+        XCTAssertTrue(panic.isNFS)
+        XCTAssertEqual(panic.date, SampleCodec.parseRFC3339UTC("2026-12-14T06:28:38.000Z"))
+
+        let runtime = try XCTUnwrap(h.docker?.runtime)
+        XCTAssertEqual(runtime.title, "OrbStack")
+        XCTAssertTrue(runtime.isRunning)
+        XCTAssertTrue(runtime.answers)
+        XCTAssertEqual(runtime.socket, "~/.orbstack/run/docker.sock")
+
+        let old = try SampleCodec.decode(Data(base.replacingOccurrences(of: "HEALTH", with: #","health":{"procs":1}"#).utf8))
+        XCTAssertNil(old.health?.nfs)
+        XCTAssertNil(old.health?.crashes)
+    }
 }

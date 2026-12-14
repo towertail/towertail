@@ -145,6 +145,18 @@ final class ServerViewModel: Identifiable {
     /// Worst-check score of the latest data, re-evaluated on every ingest.
     private(set) var healthScore = HealthScore(parts: [])
     var healthScoreSeries: MetricSeries
+    /// The highest NFS mounts and resets each hour of any source, per sample.
+    /// The reset series has points only while the kernel log is read.
+    var nfsMounts: MetricSeries
+    var nfsResets: MetricSeries
+    /// The open NFS alerts of a local or SSH host, worst first. A Cloud host
+    /// gets its NFS alerts from `cloudAlerts`.
+    private(set) var nfsAlerts: [NFSAlertTracker.Open] = []
+    @ObservationIgnored private var nfsTracker = NFSAlertTracker()
+    @ObservationIgnored private var nfsChanges: [NFSAlertTracker.Change] = []
+    /// The last Docker counts that the sampler read. The counts are 0 while
+    /// the engine is stopped, so the card shows these.
+    private(set) var lastReadDocker: DockerInfo?
     /// Load average over 1 min, per sample.
     var load: MetricSeries
     /// Kernel and uptime of the host, from the last sample or the facts.
@@ -243,6 +255,8 @@ final class ServerViewModel: Identifiable {
         self.agents = AgentSeries()
         self.procCount = MetricSeries()
         self.healthScoreSeries = MetricSeries()
+        self.nfsMounts = MetricSeries()
+        self.nfsResets = MetricSeries()
         self.load = MetricSeries()
     }
 
@@ -339,6 +353,9 @@ final class ServerViewModel: Identifiable {
             cpu: cpuV, mem: memV, disk: min(max(diskV, 0), 1)
         )
         let score = refreshScore(at: s.ts)
+        appendNFS(s.health?.nfs, at: s.ts)
+        recordNFSAlerts(s.health?.nfs, at: s.ts)
+        if let d = s.health?.docker, d.isRead { lastReadDocker = d }
         let procsV = (s.health?.procs ?? s.procs?.total).map(Double.init)
         if let procsV {
             procCount.append(MetricPoint(t: s.ts, v: procsV))
@@ -358,7 +375,9 @@ final class ServerViewModel: Identifiable {
             txMBps: txV,
             procs: procsV,
             score: score,
-            load: s.cpu.load1
+            load: s.cpu.load1,
+            nfsMounts: s.health?.nfs.map { Double($0.worstMounts) },
+            nfsResets: s.health?.nfs.flatMap { $0.log ? Double($0.worstResets) : nil }
         )
     }
 
@@ -395,6 +414,8 @@ final class ServerViewModel: Identifiable {
         if let h = s.health {
             healthInfo = h.info
             healthInodes = h.inodes
+            appendNFS(h.info.nfs, at: s.ts)
+            if let d = h.info.docker, d.isRead { lastReadDocker = d }
         }
         rebuildHealth(now: s.ts)
         refreshScore(at: s.ts)
@@ -428,6 +449,7 @@ final class ServerViewModel: Identifiable {
         }
         if let h = d.health {
             healthInfo = h
+            if let docker = h.docker, docker.isRead { lastReadDocker = docker }
             memPressured = healthPressure(h)
         }
         if d.procs != nil || d.health != nil {
@@ -509,6 +531,32 @@ final class ServerViewModel: Identifiable {
         guard !rule.enabled else { return }
         agentTracker.reset()
         publishOffenders([])
+    }
+
+    private func appendNFS(_ n: NFSInfo?, at t: Date) {
+        guard let n else { return }
+        nfsMounts.append(MetricPoint(t: t, v: Double(n.worstMounts)))
+        if n.log { nfsResets.append(MetricPoint(t: t, v: Double(n.worstResets))) }
+    }
+
+    /// Feeds the NFS block to the tracker. A Cloud host does not use it.
+    private func recordNFSAlerts(_ n: NFSInfo?, at t: Date) {
+        let changes = nfsTracker.record(n, limits: thresholds.health, muted: mutedSignals, tolerance: alertRules.tolerance, at: t)
+        nfsChanges = Array((nfsChanges + changes).suffix(20))
+        nfsAlerts = nfsTracker.open
+    }
+
+    /// The opens and escalations since the last call. The notifier reads them.
+    func takeNFSChanges() -> [NFSAlertTracker.Change] {
+        defer { nfsChanges = [] }
+        return nfsChanges
+    }
+
+    /// Stops the tint and the notice of one source until `until`.
+    func snoozeNFS(source: String, until: Date) {
+        nfsTracker.snooze(source: source, until: until)
+        nfsAlerts = nfsTracker.open
+        updateAlertLevel()
     }
 
     private func rebuildHealth(now: Date) {
@@ -615,6 +663,8 @@ final class ServerViewModel: Identifiable {
             if let v = p.procs { procCount.append(MetricPoint(t: p.t, v: v)) }
             if let v = p.score { healthScoreSeries.append(MetricPoint(t: p.t, v: v)) }
             if let v = p.load { load.append(MetricPoint(t: p.t, v: v)) }
+            if let v = p.nfsMounts { nfsMounts.append(MetricPoint(t: p.t, v: v)) }
+            if let v = p.nfsResets { nfsResets.append(MetricPoint(t: p.t, v: v)) }
         }
         if let last = points.last {
             lastSeen = last.t
@@ -637,6 +687,8 @@ final class ServerViewModel: Identifiable {
         procCount.merge(history: series(\.procs))
         healthScoreSeries.merge(history: series(\.score))
         load.merge(history: series(\.load))
+        nfsMounts.merge(history: series(\.nfsMounts))
+        nfsResets.merge(history: series(\.nfsResets))
     }
 
     func mergeDisk(capacity: [HistoryStore.DiskCapacityRow], io: [HistoryStore.DiskIORow]) {
@@ -860,8 +912,11 @@ final class ServerViewModel: Identifiable {
     /// The health window holds levels of the old set, so it starts again.
     func applyMuted(_ muted: MutedSignals) {
         guard muted != mutedSignals else { return }
+        let nfsChanged = muted.contains(.nfsMounts) != mutedSignals.contains(.nfsMounts)
+            || muted.contains(.nfsResets) != mutedSignals.contains(.nfsResets)
         mutedSignals = muted
         windows[.health] = nil
+        if nfsChanged { resetNFS() }
         refreshScore(at: Date(), append: false)
         updateAlertLevel()
     }
@@ -877,10 +932,19 @@ final class ServerViewModel: Identifiable {
         }
         let metrics = [Metric.cpu, .mem, .disk, .health].map(alertTint(for:))
         let long: ThresholdTint = !longProcs.isEmpty && longProcRule.notifies ? .warn : .nominal
-        alertLevel = (metrics + [long]).max { $0.rank < $1.rank } ?? .nominal
+        let nfs = nfsTracker.tint(at: Date())
+        let panics = health.alertTint(of: .kernelPanics, muted: mutedSignals)
+        alertLevel = (metrics + [long, nfs, panics]).max { $0.rank < $1.rank } ?? .nominal
+    }
+
+    private func resetNFS() {
+        nfsTracker.reset()
+        nfsAlerts = []
+        nfsChanges = []
     }
 
     private func resetAlerts() {
+        resetNFS()
         longProcTracker.reset()
         longProcs = []
         windows.removeAll()

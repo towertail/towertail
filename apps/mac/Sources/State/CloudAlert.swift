@@ -36,9 +36,11 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
     /// The state at the time of the request.
     var serverState: String?
     var nodeName: String?
+    /// The NFS source of an `nfs/<source>` alert.
+    var source: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, metric, tint, ts, value, proc, agent, start, end, peak, severity
+        case id, kind, metric, tint, ts, value, proc, agent, start, end, peak, severity, source
         case serverState = "state"
         case nodeId = "node_id"
         case ackedBy = "acked_by"
@@ -49,7 +51,8 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
 
     init(id: UUID, nodeId: UUID, kind: String, metric: String, tint: String, ts: Date? = nil, value: Double? = nil,
          ackedBy: UUID? = nil, ackedAt: Date? = nil, snoozedUntil: Date? = nil, proc: Proc? = nil, agent: Agent? = nil,
-         start: Date? = nil, end: Date? = nil, peak: Double? = nil, severity: String? = nil, serverState: String? = nil) {
+         start: Date? = nil, end: Date? = nil, peak: Double? = nil, severity: String? = nil, serverState: String? = nil,
+         source: String? = nil) {
         self.id = id
         self.nodeId = nodeId
         self.kind = kind
@@ -67,6 +70,7 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
         self.peak = peak
         self.severity = severity
         self.serverState = serverState
+        self.source = source
     }
 
     /// The state of the server: resolved, then acked, then snoozed.
@@ -83,6 +87,15 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
     }
 
     var startDate: Date? { start ?? ts }
+
+    /// An NFS alert of one source.
+    var isNFS: Bool { metric.hasPrefix("nfs/") }
+
+    /// The NFS source: the `source` field, else the part of the metric after `nfs/`.
+    var nfsSource: String? {
+        guard isNFS else { return nil }
+        return source ?? String(metric.dropFirst("nfs/".count))
+    }
 
     var group: CloudAlertKind {
         switch kind {
@@ -110,7 +123,10 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
         case .nodata:
             let since = startDate.map { now.timeIntervalSince($0) } ?? 0
             return end == nil ? "No data for \(ShortDuration.long(since))" : "No data"
-        case .health: return "\(healthName)\(peakText.map { " at \($0)" } ?? "")"
+        case .health:
+            if let src = nfsSource { return "NFS server drops connections (\(src))" }
+            if metric == "kernel_panics" { return "Kernel panics\(peakText.map { " at \($0)" } ?? "")" }
+            return "\(healthName)\(peakText.map { " at \($0)" } ?? "")"
         case .agent: return "\(agent?.title ?? agent?.kind ?? "AI session") over limit"
         case .cpu, .mem, .disk:
             var name = group.displayName

@@ -6,6 +6,7 @@ struct HealthStatus: Sendable, Equatable {
     enum Signal: Sendable, Hashable {
         case procs, zombies, pids, files, memPressure, ioPressure, inodes, longProc
         case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
+        case nfsMounts, nfsResets, kernelPanics, dockerRuntime
     }
 
     struct Reason: Sendable, Equatable {
@@ -31,10 +32,12 @@ struct HealthStatus: Sendable, Equatable {
     }
 
     /// Tint for the health sustain window. Inodes alert at once like disk
-    /// space, and long processes have their own sustain time. Muted and
-    /// score-only signals do not count.
+    /// space, and long processes have their own sustain time. NFS and panic
+    /// signals have their own alerts. Muted and score-only signals do not count.
     func alertTint(muted: MutedSignals) -> ThresholdTint {
-        let rest = reasons(unmuted: muted).filter { $0.signal != .inodes && $0.signal != .longProc }
+        let rest = reasons(unmuted: muted).filter {
+            $0.signal != .inodes && $0.signal != .longProc && !$0.signal.hasOwnAlert
+        }
         if rest.contains(where: { $0.tint == .critical }) { return .critical }
         if rest.contains(where: { $0.tint == .warn }) { return .warn }
         return .nominal
@@ -117,6 +120,20 @@ struct HealthStatus: Sendable, Equatable {
                 add(.networkMounts, Self.level(Double(m.network), t.health.networkMounts),
                     "\(Self.count(m.network)) network mounts")
             }
+            if let n = h.nfs {
+                if let worst = n.sources.max(by: { $0.mountsPerH < $1.mountsPerH }) {
+                    add(.nfsMounts, Self.level(Double(worst.mountsPerH), t.health.nfsMounts),
+                        "\(Self.count(worst.mountsPerH)) NFS mounts/h from \(worst.source)")
+                }
+                if n.log, let worst = n.sources.max(by: { $0.resetsPerH < $1.resetsPerH }) {
+                    add(.nfsResets, Self.level(Double(worst.resetsPerH), t.health.nfsResets),
+                        "\(Self.count(worst.resetsPerH)) NFS resets/h from \(worst.source)")
+                }
+            }
+            if let c = h.crashes, c.isRead {
+                add(.kernelPanics, Self.level(Double(c.panics7d), t.health.kernelPanics),
+                    c.panics7d == 1 ? "1 kernel panic in 7 days" : "\(Self.count(c.panics7d)) kernel panics in 7 days")
+            }
             if let s = h.sampler {
                 var text = "\(Self.count(s.timeouts10m)) collector timeouts in 10 min"
                 if let names = s.timeoutCollectors, !names.isEmpty { text += " (\(names.joined(separator: ", ")))" }
@@ -180,7 +197,7 @@ struct HealthStatus: Sendable, Equatable {
 }
 
 extension HealthStatus.Signal {
-    /// The threshold metric of the signal. `.longProc` has none.
+    /// The threshold metric of the signal. `.longProc` and `.dockerRuntime` have none.
     var metric: ThresholdMetric? {
         switch self {
         case .procs: return .procs
@@ -195,9 +212,15 @@ extension HealthStatus.Signal {
         case .networkMounts: return .networkMounts
         case .collectorTimeouts: return .collectorTimeouts
         case .sampleTime: return .sampleTime
-        case .longProc: return nil
+        case .nfsMounts: return .nfsMounts
+        case .nfsResets: return .nfsResets
+        case .kernelPanics: return .kernelPanics
+        case .longProc, .dockerRuntime: return nil
         }
     }
+
+    /// The signal has its own alert, not the combined health alert.
+    var hasOwnAlert: Bool { metric?.hasOwnAlert ?? false }
 
     /// The signal changes the score but never alerts.
     var isScoreOnly: Bool { metric?.isScoreOnly ?? false }

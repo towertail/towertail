@@ -107,6 +107,8 @@ final class ServerStore {
             notifier.evaluate(vm: vm, node: node)
             notifier.evaluateLongProcs(vm: vm, node: node)
             notifier.evaluateAgents(vm: vm, node: node)
+            notifier.evaluateNFS(vm: vm, node: node)
+            notifier.evaluatePanics(vm: vm, node: node)
             traceRecorder?.sync(host: id, vm: vm)
         }
         logAggregateIfChanged()

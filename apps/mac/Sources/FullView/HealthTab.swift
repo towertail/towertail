@@ -198,7 +198,9 @@ struct HealthTab: View {
                     case .networkMounts: return ("network_mounts", nil)
                     case .collectorTimeouts: return ("collector_timeouts", nil)
                     case .sampleTime: return ("sample_time", nil)
-                    case .longProc: return ("", nil)
+                    case .nfsMounts: return ("nfs_mounts", nil)
+                    case .nfsResets: return ("nfs_resets", nil)
+                    case .longProc, .kernelPanics, .dockerRuntime: return ("", nil)
                     }
                 }()
                 let pts = frame.named[name] ?? []
@@ -222,7 +224,9 @@ struct HealthTab: View {
             return m.format(frame.value(m, at: cursor) ?? p.value)
         case .signal(let s):
             switch s {
-            case .procs, .zombies, .longProc: return HealthStatus.count(Int(p.value))
+            case .procs, .zombies, .longProc, .kernelPanics: return HealthStatus.count(Int(p.value))
+            case .nfsMounts, .nfsResets: return "\(HealthStatus.count(Int(p.value))) / h"
+            case .dockerRuntime: return p.value == 1 ? "running" : "stopped"
             case .pids, .files, .inodes: return percent(p.value)
             case .memPressure:
                 if let h = vm.health.info, h.memPressurePct == nil, h.psi == nil, let lvl = h.memPressure {

@@ -75,6 +75,14 @@ struct HealthScore: Sendable, Equatable {
                 signal(.dockerSpace, Double(d.reclaimable.total), t.health.dockerSpace)
             }
             if let m = h.mounts { signal(.networkMounts, Double(m.network), t.health.networkMounts) }
+            if let d = h.docker?.runtime {
+                add(.signal(.dockerRuntime), d.isRunning ? 1 : 0, nil, score: 100)
+            }
+            if let n = h.nfs {
+                if !n.sources.isEmpty { signal(.nfsMounts, Double(n.worstMounts), t.health.nfsMounts) }
+                if n.log, !n.sources.isEmpty { signal(.nfsResets, Double(n.worstResets), t.health.nfsResets) }
+            }
+            if let c = h.crashes, c.isRead { signal(.kernelPanics, Double(c.panics7d), t.health.kernelPanics) }
             if let s = h.sampler {
                 signal(.collectorTimeouts, Double(s.timeouts10m), t.health.collectorTimeouts)
                 signal(.sampleTime, Double(s.sampleMs) / 1000, t.health.sampleTime)
@@ -113,6 +121,7 @@ extension HealthScore.Check {
         case .cpu: return "CPU"
         case .mem: return "Memory"
         case .disk: return "Disk"
+        case .signal(.dockerRuntime): return "Docker runtime"
         case .signal(let s):
             return s.metric?.title ?? "Long-running process"
         }

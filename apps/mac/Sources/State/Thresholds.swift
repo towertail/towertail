@@ -15,7 +15,8 @@ struct ThresholdPair: Codable, Sendable, Equatable {
 /// PID use, open files and inodes are fractions. Linux pressure is PSI avg10
 /// percent. macOS pressure is the percent of memory in use. Docker volumes
 /// and network mounts are counts. Docker space is in bytes. Collector
-/// timeouts are a count in 10 minutes. Sample time is in seconds.
+/// timeouts are a count in 10 minutes. Sample time is in seconds. NFS mounts
+/// and resets are a count in 1 hour. Kernel panics are a count in 7 days.
 struct HealthLimits: Codable, Sendable, Equatable {
     var pids: ThresholdPair
     var files: ThresholdPair
@@ -30,6 +31,9 @@ struct HealthLimits: Codable, Sendable, Equatable {
     var networkMounts: ThresholdPair
     var collectorTimeouts: ThresholdPair
     var sampleTime: ThresholdPair
+    var nfsMounts: ThresholdPair
+    var nfsResets: ThresholdPair
+    var kernelPanics: ThresholdPair
 
     static let macMemPressureDefault = ThresholdPair(warn: 80, critical: 90)
     static let dockerVolumesDefault = ThresholdPair(warn: 50, critical: 200)
@@ -37,6 +41,9 @@ struct HealthLimits: Codable, Sendable, Equatable {
     static let networkMountsDefault = ThresholdPair(warn: 100, critical: 250)
     static let collectorTimeoutsDefault = ThresholdPair(warn: 1, critical: 3)
     static let sampleTimeDefault = ThresholdPair(warn: 5, critical: 10)
+    static let nfsMountsDefault = ThresholdPair(warn: 100, critical: 500)
+    static let nfsResetsDefault = ThresholdPair(warn: 10, critical: 100)
+    static let kernelPanicsDefault = ThresholdPair(warn: 1, critical: 2)
 
     static let defaults = HealthLimits(
         pids: ThresholdPair(warn: 0.70, critical: 0.90),
@@ -53,7 +60,10 @@ struct HealthLimits: Codable, Sendable, Equatable {
          dockerSpace: ThresholdPair = HealthLimits.dockerSpaceDefault,
          networkMounts: ThresholdPair = HealthLimits.networkMountsDefault,
          collectorTimeouts: ThresholdPair = HealthLimits.collectorTimeoutsDefault,
-         sampleTime: ThresholdPair = HealthLimits.sampleTimeDefault) {
+         sampleTime: ThresholdPair = HealthLimits.sampleTimeDefault,
+         nfsMounts: ThresholdPair = HealthLimits.nfsMountsDefault,
+         nfsResets: ThresholdPair = HealthLimits.nfsResetsDefault,
+         kernelPanics: ThresholdPair = HealthLimits.kernelPanicsDefault) {
         self.pids = pids
         self.files = files
         self.inodes = inodes
@@ -65,11 +75,15 @@ struct HealthLimits: Codable, Sendable, Equatable {
         self.networkMounts = networkMounts
         self.collectorTimeouts = collectorTimeouts
         self.sampleTime = sampleTime
+        self.nfsMounts = nfsMounts
+        self.nfsResets = nfsResets
+        self.kernelPanics = kernelPanics
     }
 
     enum CodingKeys: String, CodingKey {
         case pids, files, inodes, memPressure, ioPressure, macMemPressure
         case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
+        case nfsMounts, nfsResets, kernelPanics
     }
 
     init(from decoder: Decoder) throws {
@@ -86,7 +100,10 @@ struct HealthLimits: Codable, Sendable, Equatable {
             dockerSpace: try c.decodeIfPresent(ThresholdPair.self, forKey: .dockerSpace) ?? d.dockerSpace,
             networkMounts: try c.decodeIfPresent(ThresholdPair.self, forKey: .networkMounts) ?? d.networkMounts,
             collectorTimeouts: try c.decodeIfPresent(ThresholdPair.self, forKey: .collectorTimeouts) ?? d.collectorTimeouts,
-            sampleTime: try c.decodeIfPresent(ThresholdPair.self, forKey: .sampleTime) ?? d.sampleTime
+            sampleTime: try c.decodeIfPresent(ThresholdPair.self, forKey: .sampleTime) ?? d.sampleTime,
+            nfsMounts: try c.decodeIfPresent(ThresholdPair.self, forKey: .nfsMounts) ?? Self.nfsMountsDefault,
+            nfsResets: try c.decodeIfPresent(ThresholdPair.self, forKey: .nfsResets) ?? Self.nfsResetsDefault,
+            kernelPanics: try c.decodeIfPresent(ThresholdPair.self, forKey: .kernelPanics) ?? Self.kernelPanicsDefault
         )
     }
 }
@@ -96,21 +113,28 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
     case cpu, mem, disk, procs, zombies
     case pids, files, inodes, memPressure, ioPressure
     case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
+    case nfsMounts, nfsResets, kernelPanics
 
     static let usage: [ThresholdMetric] = [.cpu, .mem, .disk]
     static let health: [ThresholdMetric] = [
         .procs, .zombies, .pids, .files, .inodes, .memPressure, .ioPressure,
         .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime,
+        .nfsMounts, .nfsResets, .kernelPanics,
     ]
     /// Health checks behind "More checks" in the Alerts tab.
     static let moreHealth: [ThresholdMetric] = [
         .pids, .files, .inodes, .memPressure, .ioPressure,
         .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime,
+        .nfsMounts, .nfsResets, .kernelPanics,
     ]
     /// Checks that change the health score but never alert (server `ScoreOnlyMetrics`).
     static let scoreOnly: Set<ThresholdMetric> = [.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime]
 
+    /// Checks that have their own alert, not the combined health alert.
+    static let ownAlert: Set<ThresholdMetric> = [.nfsMounts, .nfsResets, .kernelPanics]
+
     var isScoreOnly: Bool { Self.scoreOnly.contains(self) }
+    var hasOwnAlert: Bool { Self.ownAlert.contains(self) }
 
     var id: String { rawValue }
 
@@ -131,6 +155,9 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         case .networkMounts: return "Network mounts"
         case .collectorTimeouts: return "Collector timeouts"
         case .sampleTime: return "Sample time"
+        case .nfsMounts: return "NFS mount churn"
+        case .nfsResets: return "NFS resets"
+        case .kernelPanics: return "Kernel panics"
         }
     }
 
@@ -150,6 +177,9 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         case .networkMounts: return "OrbStack makes one NFS mount for each Docker volume and image."
         case .collectorTimeouts: return "Collector timeouts in the last 10 minutes."
         case .sampleTime: return "Time that one sample takes on the host."
+        case .nfsMounts: return "NFS mounts each hour, for each server. Alerts after 10 minutes."
+        case .nfsResets: return "NFS connections that the server resets each hour. Alerts after 10 minutes."
+        case .kernelPanics: return "Kernel panics in the last 7 days. Alerts at once."
         default: return nil
         }
     }
@@ -160,12 +190,14 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         case .cpu, .mem, .disk, .pids, .files, .inodes: return true
         case .procs, .zombies, .memPressure, .ioPressure: return false
         case .dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime: return false
+        case .nfsMounts, .nfsResets, .kernelPanics: return false
         }
     }
 
     var isCount: Bool {
         switch self {
         case .procs, .zombies, .dockerVolumes, .networkMounts, .collectorTimeouts: return true
+        case .nfsMounts, .nfsResets, .kernelPanics: return true
         default: return false
         }
     }
@@ -181,6 +213,7 @@ enum ThresholdMetric: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .dockerSpace: return "GB"
         case .sampleTime: return "s"
+        case .nfsMounts, .nfsResets: return "/ h"
         default: return isCount ? "" : "%"
         }
     }
@@ -326,6 +359,9 @@ struct MetricThresholds: Sendable, Equatable, Codable {
             case .networkMounts: return health.networkMounts
             case .collectorTimeouts: return health.collectorTimeouts
             case .sampleTime: return health.sampleTime
+            case .nfsMounts: return health.nfsMounts
+            case .nfsResets: return health.nfsResets
+            case .kernelPanics: return health.kernelPanics
             }
         }
         set {
@@ -349,6 +385,9 @@ struct MetricThresholds: Sendable, Equatable, Codable {
             case .networkMounts: health.networkMounts = newValue
             case .collectorTimeouts: health.collectorTimeouts = newValue
             case .sampleTime: health.sampleTime = newValue
+            case .nfsMounts: health.nfsMounts = newValue
+            case .nfsResets: health.nfsResets = newValue
+            case .kernelPanics: health.kernelPanics = newValue
             }
         }
     }
@@ -384,6 +423,9 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
     var networkMounts: ThresholdPair?
     var collectorTimeouts: ThresholdPair?
     var sampleTime: ThresholdPair?
+    var nfsMounts: ThresholdPair?
+    var nfsResets: ThresholdPair?
+    var kernelPanics: ThresholdPair?
 
     init(cpu: ThresholdPair? = nil, mem: ThresholdPair? = nil, disk: ThresholdPair? = nil,
          procs: ThresholdPair? = nil, zombies: ThresholdPair? = nil,
@@ -391,7 +433,8 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
          memPressure: ThresholdPair? = nil, ioPressure: ThresholdPair? = nil,
          dockerVolumes: ThresholdPair? = nil, dockerSpace: ThresholdPair? = nil,
          networkMounts: ThresholdPair? = nil, collectorTimeouts: ThresholdPair? = nil,
-         sampleTime: ThresholdPair? = nil) {
+         sampleTime: ThresholdPair? = nil,
+         nfsMounts: ThresholdPair? = nil, nfsResets: ThresholdPair? = nil, kernelPanics: ThresholdPair? = nil) {
         self.cpu = cpu
         self.mem = mem
         self.disk = disk
@@ -407,6 +450,9 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
         self.networkMounts = networkMounts
         self.collectorTimeouts = collectorTimeouts
         self.sampleTime = sampleTime
+        self.nfsMounts = nfsMounts
+        self.nfsResets = nfsResets
+        self.kernelPanics = kernelPanics
     }
 
     /// The old all-or-nothing override set CPU, memory and disk only.
@@ -436,6 +482,9 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
             case .networkMounts: return networkMounts
             case .collectorTimeouts: return collectorTimeouts
             case .sampleTime: return sampleTime
+            case .nfsMounts: return nfsMounts
+            case .nfsResets: return nfsResets
+            case .kernelPanics: return kernelPanics
             }
         }
         set {
@@ -455,6 +504,9 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
             case .networkMounts: networkMounts = newValue
             case .collectorTimeouts: collectorTimeouts = newValue
             case .sampleTime: sampleTime = newValue
+            case .nfsMounts: nfsMounts = newValue
+            case .nfsResets: nfsResets = newValue
+            case .kernelPanics: kernelPanics = newValue
             }
         }
     }

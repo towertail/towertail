@@ -276,7 +276,7 @@ final class HealthStatusTests: XCTestCase {
         let m = try JSONDecoder().decode(MutedSignals.self, from: Data(#"["collectorTimeouts","dockerSpace"]"#.utf8))
         XCTAssertTrue(m.mutes(HealthStatus.Signal.collectorTimeouts))
         XCTAssertTrue(m.mutes(HealthStatus.Signal.dockerSpace))
-        XCTAssertEqual(ThresholdMetric.moreHealth.suffix(5), [.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime])
+        XCTAssertEqual(ThresholdMetric.moreHealth.dropLast(3).suffix(5), [.dockerVolumes, .dockerSpace, .networkMounts, .collectorTimeouts, .sampleTime])
     }
 
     // MARK: new checks
@@ -460,5 +460,66 @@ final class HealthStatusTests: XCTestCase {
         XCTAssertFalse(h.reasons(unmuted: muted).contains { $0.signal == .memPressure })
         XCTAssertEqual(h.tint, .critical)
         XCTAssertEqual(h.alertTint(of: .memPressure, muted: muted), .nominal)
+    }
+
+    // MARK: NFS, panics, runtime
+
+    private func nfsInfo(log: Bool = true, _ sources: [NFSSource]) -> NFSInfo {
+        NFSInfo(windowS: 600, log: log, sources: sources)
+    }
+
+    func testNFSReasonsUseWorstSource() {
+        let nfs = nfsInfo([
+            NFSSource(source: "nas01", mountsPerH: 120, resetsPerH: 400),
+            NFSSource(source: "OrbStack", mountsPerH: 1408, resetsPerH: 12),
+        ])
+        let s = HealthStatus(info: HealthInfo(procs: 1, nfs: nfs), disks: nil, thresholds: defaults)
+        XCTAssertEqual(s.tint(of: .nfsMounts), .critical)
+        XCTAssertEqual(s.tint(of: .nfsResets), .critical)
+        XCTAssertTrue(s.reasons.contains { $0.text == "1,408 NFS mounts/h from OrbStack" })
+        XCTAssertTrue(s.reasons.contains { $0.text == "400 NFS resets/h from nas01" })
+
+        let noLog = HealthStatus(info: HealthInfo(procs: 1, nfs: nfsInfo(log: false, nfs.sources)), disks: nil, thresholds: defaults)
+        XCTAssertEqual(noLog.tint(of: .nfsResets), .nominal)
+        XCTAssertEqual(noLog.tint(of: .nfsMounts), .critical)
+    }
+
+    func testNFSNotInHealthAlertTint() {
+        let nfs = nfsInfo([NFSSource(source: "OrbStack", mountsPerH: 1408, resetsPerH: 1402)])
+        let s = HealthStatus(info: HealthInfo(procs: 1, nfs: nfs, crashes: CrashInfo(panics7d: 2)), disks: nil, thresholds: defaults)
+        XCTAssertEqual(s.tint, .critical, "the card shows the NFS and panic reasons")
+        XCTAssertEqual(s.alertTint(muted: .empty), .nominal, "they have their own alerts")
+        XCTAssertEqual(s.alertTint(of: .kernelPanics, muted: .empty), .critical)
+        XCTAssertEqual(s.alertTint(of: .kernelPanics, muted: MutedSignals([.kernelPanics])), .nominal)
+        XCTAssertTrue(HealthStatus.Signal.nfsMounts.hasOwnAlert)
+        XCTAssertFalse(HealthStatus.Signal.dockerSpace.hasOwnAlert)
+    }
+
+    func testPanicReason() {
+        func status(_ n: Int, error: String? = nil) -> HealthStatus {
+            HealthStatus(info: HealthInfo(procs: 1, crashes: CrashInfo(panics7d: n, error: error)), disks: nil, thresholds: defaults)
+        }
+        XCTAssertEqual(status(0).tint(of: .kernelPanics), .nominal)
+        XCTAssertEqual(status(1).tint(of: .kernelPanics), .warn)
+        XCTAssertEqual(status(1).reasons.first?.text, "1 kernel panic in 7 days")
+        XCTAssertEqual(status(2).tint(of: .kernelPanics), .critical)
+        XCTAssertEqual(status(2).reasons.first?.text, "2 kernel panics in 7 days")
+        XCTAssertTrue(status(0, error: "no access").reasons.isEmpty)
+    }
+
+    func testHealthLimitsDecodeNFSDefaults() throws {
+        let h = try JSONDecoder().decode(HealthLimits.self, from: Data(#"{"pids":{"warn":0.5,"critical":0.6}}"#.utf8))
+        XCTAssertEqual(h.nfsMounts, ThresholdPair(warn: 100, critical: 500))
+        XCTAssertEqual(h.nfsResets, ThresholdPair(warn: 10, critical: 100))
+        XCTAssertEqual(h.kernelPanics, ThresholdPair(warn: 1, critical: 2))
+        let set = try JSONDecoder().decode(HealthLimits.self, from: Data(#"{"nfsResets":{"warn":5,"critical":50}}"#.utf8))
+        XCTAssertEqual(set.nfsResets, ThresholdPair(warn: 5, critical: 50))
+        let o = try JSONDecoder().decode(ThresholdOverrides.self, from: Data(#"{"kernelPanics":{"warn":2,"critical":5}}"#.utf8))
+        XCTAssertEqual(o.overridden, [.kernelPanics])
+        XCTAssertEqual(MetricThresholds.effective(global: defaults, override: o).health.kernelPanics, ThresholdPair(warn: 2, critical: 5))
+        let m = try JSONDecoder().decode(MutedSignals.self, from: Data(#"["nfsMounts"]"#.utf8))
+        XCTAssertTrue(m.mutes(HealthStatus.Signal.nfsMounts))
+        XCTAssertEqual(ThresholdMetric.moreHealth.suffix(3), [.nfsMounts, .nfsResets, .kernelPanics])
+        XCTAssertEqual(ThresholdMetric.nfsMounts.unit, "/ h")
     }
 }

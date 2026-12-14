@@ -18,6 +18,7 @@ final class HistoryStore: @unchecked Sendable {
     static let diskRetention: TimeInterval = 2 * 60 * 60
     /// Same 2h window as `AgentSeries`.
     static let agentRetention: TimeInterval = 2 * 60 * 60
+    private static let nfsSpanGap: TimeInterval = 120
 
     private let url: URL
     private let queue = DispatchQueue(label: "com.towertail.history", qos: .utility)
@@ -130,10 +131,13 @@ final class HistoryStore: @unchecked Sendable {
         sqlite3_exec(db, "ALTER TABLE samples ADD COLUMN procs REAL;", nil, nil, nil)
         sqlite3_exec(db, "ALTER TABLE samples ADD COLUMN health_score REAL;", nil, nil, nil)
         sqlite3_exec(db, "ALTER TABLE samples ADD COLUMN load_1 REAL;", nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE samples ADD COLUMN nfs_mounts_h REAL;", nil, nil, nil)
+        sqlite3_exec(db, "ALTER TABLE samples ADD COLUMN nfs_resets_h REAL;", nil, nil, nil)
 
         let insertSQL = """
-        INSERT INTO samples (node_id, ts, cpu, mem, disk, net, rx_mbps, tx_mbps, procs, health_score, load_1)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        INSERT INTO samples (node_id, ts, cpu, mem, disk, net, rx_mbps, tx_mbps, procs, health_score, load_1,
+                             nfs_mounts_h, nfs_resets_h)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         sqlite3_prepare_v2(db, insertSQL, -1, &insertStmt, nil)
 
@@ -195,6 +199,8 @@ final class HistoryStore: @unchecked Sendable {
             Self.bindOptional(stmt, 9, point.procs)
             Self.bindOptional(stmt, 10, point.score)
             Self.bindOptional(stmt, 11, point.load)
+            Self.bindOptional(stmt, 12, point.nfsMounts)
+            Self.bindOptional(stmt, 13, point.nfsResets)
             sqlite3_step(stmt)
         }
     }
@@ -204,7 +210,8 @@ final class HistoryStore: @unchecked Sendable {
         queue.sync {
             guard let db else { return [] }
             let sql = """
-            SELECT ts, cpu, mem, disk, net, rx_mbps, tx_mbps, procs, health_score, load_1
+            SELECT ts, cpu, mem, disk, net, rx_mbps, tx_mbps, procs, health_score, load_1,
+                   nfs_mounts_h, nfs_resets_h
             FROM samples WHERE node_id = ?
             ORDER BY ts DESC LIMIT ?;
             """
@@ -229,7 +236,9 @@ final class HistoryStore: @unchecked Sendable {
                     txMBps: Self.readOptional(stmt, 6),
                     procs: Self.readOptional(stmt, 7),
                     score: Self.readOptional(stmt, 8),
-                    load: Self.readOptional(stmt, 9)
+                    load: Self.readOptional(stmt, 9),
+                    nfsMounts: Self.readOptional(stmt, 10),
+                    nfsResets: Self.readOptional(stmt, 11)
                 )
                 out.append(point)
             }
@@ -248,7 +257,7 @@ final class HistoryStore: @unchecked Sendable {
             let sql = """
             SELECT MIN(CAST((ts - ?1) / ?2 AS INTEGER), ?3) AS b, AVG(ts),
                    AVG(cpu), AVG(mem), AVG(disk), AVG(net), AVG(rx_mbps), AVG(tx_mbps),
-                   AVG(procs), AVG(health_score), AVG(load_1)
+                   AVG(procs), AVG(health_score), AVG(load_1), AVG(nfs_mounts_h), AVG(nfs_resets_h)
             FROM samples WHERE node_id = ?4 AND ts >= ?1 AND ts <= ?5
             GROUP BY b ORDER BY b;
             """
@@ -274,10 +283,49 @@ final class HistoryStore: @unchecked Sendable {
                     txMBps: Self.readOptional(stmt, 7),
                     procs: Self.readOptional(stmt, 8),
                     score: Self.readOptional(stmt, 9),
-                    load: Self.readOptional(stmt, 10)
+                    load: Self.readOptional(stmt, 10),
+                    nfsMounts: Self.readOptional(stmt, 11),
+                    nfsResets: Self.readOptional(stmt, 12)
                 ))
             }
             return out
+        }
+    }
+
+    /// The span of the last NFS mount churn at or over `warn` that ended at
+    /// most `lookback` seconds before `before`. A gap of more than 2 minutes
+    /// ends the span. Nil when there is none. The panic link uses it.
+    func nfsSpan(nodeID: UUID, before: Date, warn: Double, lookback: TimeInterval = 600) -> DateInterval? {
+        queue.sync {
+            guard let db else { return nil }
+            let sql = """
+            SELECT ts, nfs_mounts_h FROM samples
+            WHERE node_id = ? AND ts <= ? AND nfs_mounts_h IS NOT NULL
+            ORDER BY ts DESC LIMIT ?;
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+            _ = nodeID.uuidString.withCString { sqlite3_bind_text(stmt, 1, $0, -1, Self.sqliteTransient) }
+            sqlite3_bind_double(stmt, 2, before.timeIntervalSince1970)
+            sqlite3_bind_int(stmt, 3, Int32(Self.maxRowsPerNode))
+            var end: Double?
+            var start: Double?
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let ts = sqlite3_column_double(stmt, 0)
+                if let start, start - ts > Self.nfsSpanGap { break }
+                guard sqlite3_column_double(stmt, 1) >= warn else {
+                    if start != nil { break }
+                    continue
+                }
+                if end == nil {
+                    guard before.timeIntervalSince1970 - ts <= lookback else { return nil }
+                    end = ts
+                }
+                start = ts
+            }
+            guard let start, let end else { return nil }
+            return DateInterval(start: Date(timeIntervalSince1970: start), end: Date(timeIntervalSince1970: end))
         }
     }
 
@@ -703,4 +751,7 @@ struct HistoryPoint: Sendable, Equatable {
     var score: Double? = nil
     /// Load average over 1 min.
     var load: Double? = nil
+    /// The highest NFS mounts and resets each hour of any source.
+    var nfsMounts: Double? = nil
+    var nfsResets: Double? = nil
 }

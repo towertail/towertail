@@ -199,6 +199,10 @@ struct HealthInfo: Codable, Sendable, Equatable {
     /// Nil when the host has no Docker socket.
     var docker: DockerInfo? = nil
     var sampler: SamplerInfo? = nil
+    /// Nil when the host has no NFS mount, no event and no log reader.
+    var nfs: NFSInfo? = nil
+    /// Nil on hosts other than macOS.
+    var crashes: CrashInfo? = nil
 
     enum CodingKeys: String, CodingKey {
         case procs, zombies
@@ -210,8 +214,133 @@ struct HealthInfo: Codable, Sendable, Equatable {
         case psi
         case memPressure = "mem_pressure"
         case memPressurePct = "mem_pressure_pct"
-        case mounts, docker, sampler
+        case mounts, docker, sampler, nfs, crashes
     }
+}
+
+/// The NFS mount activity for each source (`health.nfs`).
+struct NFSInfo: Codable, Sendable, Equatable {
+    /// The time that the rates cover, 0 to 600.
+    let windowS: Int
+    /// False when no kernel log reader ran. The resets are then not counted.
+    let log: Bool
+    var sources: [NFSSource] = []
+
+    enum CodingKeys: String, CodingKey {
+        case windowS = "window_s"
+        case log, sources
+    }
+
+    init(windowS: Int, log: Bool, sources: [NFSSource] = []) {
+        self.windowS = windowS
+        self.log = log
+        self.sources = sources
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        windowS = try c.decode(Int.self, forKey: .windowS)
+        log = try c.decode(Bool.self, forKey: .log)
+        sources = try c.decodeIfPresent([NFSSource].self, forKey: .sources) ?? []
+    }
+
+    /// The highest rate of any source.
+    var worstMounts: Int { sources.map(\.mountsPerH).max() ?? 0 }
+    var worstResets: Int { sources.map(\.resetsPerH).max() ?? 0 }
+}
+
+/// The hourly rates of one NFS server. `source` is `OrbStack` or a host name.
+struct NFSSource: Codable, Sendable, Equatable {
+    let source: String
+    let mountsPerH: Int
+    let resetsPerH: Int
+    var notRespondingPerH: Int? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case mountsPerH = "mounts_per_h"
+        case resetsPerH = "resets_per_h"
+        case notRespondingPerH = "not_responding_per_h"
+    }
+}
+
+/// The kernel panic reports of the last 7 days (`health.crashes`).
+struct CrashInfo: Codable, Sendable, Equatable {
+    let panics7d: Int
+    /// Newest first, 5 at most.
+    var panics: [PanicReport] = []
+    /// Why the sampler could not read the reports.
+    var error: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case panics7d = "panics_7d"
+        case panics, error
+    }
+
+    init(panics7d: Int, panics: [PanicReport] = [], error: String? = nil) {
+        self.panics7d = panics7d
+        self.panics = panics
+        self.error = error
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        panics7d = try c.decode(Int.self, forKey: .panics7d)
+        panics = try c.decodeIfPresent([PanicReport].self, forKey: .panics) ?? []
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    /// True when the count is a real value.
+    var isRead: Bool { error?.isEmpty ?? true }
+}
+
+/// One kernel panic.
+struct PanicReport: Codable, Sendable, Equatable {
+    /// RFC 3339 text.
+    let ts: String
+    let message: String
+    var kext: String? = nil
+    var uptimeS: Int64? = nil
+    var osVersion: String? = nil
+    var incident: String? = nil
+    var file: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case ts, message, kext
+        case uptimeS = "uptime_s"
+        case osVersion = "os_version"
+        case incident, file
+    }
+
+    var date: Date? { SampleCodec.parseRFC3339UTC(ts) }
+
+    /// True when the NFS kernel extension caused the panic.
+    var isNFS: Bool { (kext?.contains("nfs") ?? false) || message.contains("nfs_") }
+
+    /// The id of the panic for the notification dedupe.
+    var id: String { incident ?? ts }
+}
+
+/// The program that runs the Docker engine and its state.
+struct DockerRuntime: Codable, Sendable, Equatable {
+    /// `orbstack`, `docker_desktop`, `colima` or `other`.
+    let name: String
+    /// `running`, `stopped` or `unknown`.
+    let state: String
+    var socket: String? = nil
+    /// True when the engine answers the ping.
+    let answers: Bool
+
+    var title: String {
+        switch name {
+        case "orbstack": return "OrbStack"
+        case "docker_desktop": return "Docker Desktop"
+        case "colima": return "Colima"
+        default: return "Docker"
+        }
+    }
+
+    var isRunning: Bool { state == "running" }
 }
 
 /// Mount counts by class. Network mounts are counted by file system type.
@@ -241,6 +370,8 @@ struct DockerInfo: Codable, Sendable, Equatable {
     let reclaimable: DockerBytes
     /// Why the sampler could not read Docker. The counts are then 0.
     var error: String? = nil
+    /// The program that runs the engine. Also there when `error` is set.
+    var runtime: DockerRuntime? = nil
 
     enum CodingKeys: String, CodingKey {
         case collectedTS = "collected_ts"
@@ -251,7 +382,7 @@ struct DockerInfo: Codable, Sendable, Equatable {
         case containers
         case containersStopped = "containers_stopped"
         case buildCache = "build_cache"
-        case reclaimable, error
+        case reclaimable, error, runtime
     }
 
     /// True when the counts are real values.

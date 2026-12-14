@@ -18,6 +18,12 @@ final class ThresholdNotifier: CloudAlertPoster {
     static let cloudAlertCategory = "towertail.cloudAlert"
     private let settings: ServerSettings
     private let reachability: SystemReachabilityMonitor?
+    private let defaults: UserDefaults
+    static let panicsSeenKey = "notifiedPanicIncidents"
+    /// A panic that is older than this at the first sight does not notify.
+    static let panicFreshness: TimeInterval = 24 * 3600
+    /// Delivers a local notification. Tests replace it.
+    var deliver: (@MainActor (UNNotificationRequest) -> Void)?
     private(set) var lastTint: [Key: ThresholdTint] = [:]
     /// Timestamp of the most recent notification for a (host, metric) pair.
     /// Used to suppress repeats while the metric stays above threshold.
@@ -48,9 +54,10 @@ final class ThresholdNotifier: CloudAlertPoster {
         let metric: Metric
     }
 
-    init(settings: ServerSettings, reachability: SystemReachabilityMonitor? = nil) {
+    init(settings: ServerSettings, reachability: SystemReachabilityMonitor? = nil, defaults: UserDefaults = .standard) {
         self.settings = settings
         self.reachability = reachability
+        self.defaults = defaults
     }
 
     func start() {
@@ -201,6 +208,61 @@ final class ThresholdNotifier: CloudAlertPoster {
         )
     }
 
+    /// One notification each time an NFS alert opens or escalates. The title
+    /// has the source. A snoozed source stays silent.
+    func evaluateNFS(vm: ServerViewModel, node: Node, now: Date = Date()) {
+        let changes = vm.takeNFSChanges()
+        for c in changes where c.kind != .closed {
+            guard !c.alert.isSnoozed(at: now), canNotify(vm: vm, node: node, critical: c.alert.tint == .critical) else { continue }
+            post(
+                host: vm, kind: "nfs", metric: .health, critical: c.alert.tint == .critical,
+                title: "\(vm.hostname): NFS server drops connections (\(c.alert.source))",
+                body: Self.nfsBody(c.alert)
+            )
+        }
+    }
+
+    /// One notification for each new kernel panic. The report id is the
+    /// incident, so a report that the sampler lists again stays silent.
+    func evaluatePanics(vm: ServerViewModel, node: Node, now: Date = Date()) {
+        guard let crashes = vm.health.info?.crashes, crashes.isRead else { return }
+        var seen = Set(defaults.stringArray(forKey: Self.panicsSeenKey) ?? [])
+        let fresh = crashes.panics.filter { !seen.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        seen.formUnion(fresh.map(\.id))
+        defaults.set(Array(seen.sorted().suffix(200)), forKey: Self.panicsSeenKey)
+        let critical = vm.health.tint(of: .kernelPanics) == .critical
+        guard !vm.mutedSignals.contains(.kernelPanics), canNotify(vm: vm, node: node, critical: critical) else { return }
+        for p in fresh.reversed() {
+            if let date = p.date, now.timeIntervalSince(date) > Self.panicFreshness { continue }
+            post(
+                host: vm, kind: "panic", metric: .health, critical: critical,
+                title: "\(vm.hostname): kernel panic",
+                body: Self.panicBody(p)
+            )
+        }
+    }
+
+    /// The global switch, the node switch, the reachability and the node snooze.
+    private func canNotify(vm: ServerViewModel, node: Node, critical: Bool) -> Bool {
+        guard settings.notificationsEnabled else { return false }
+        guard critical ? settings.notifyCritical && node.notifyOnCritical : settings.notifyWarn && node.notifyOnWarn else { return false }
+        if let r = reachability, !r.availability.notificationsAllowed { return false }
+        return !node.isSnoozed
+    }
+
+    /// "1,402 resets/h and 1,408 mounts/h. Restart OrbStack. This resets its NFS server."
+    static func nfsBody(_ a: NFSAlertTracker.Open) -> String {
+        var s = "\(HealthStatus.count(a.resetsPerH)) resets/h and \(HealthStatus.count(a.mountsPerH)) mounts/h."
+        if let step = NFSSteps.steps(for: a.source).first { s += " \(step.text)" }
+        return s
+    }
+
+    /// "Some one has grabbed a ref ... (com.apple.filesystems.nfs)"
+    static func panicBody(_ p: PanicReport) -> String {
+        p.kext.map { "\(p.message) (\($0))" } ?? p.message
+    }
+
     /// One warn notification for each newly flagged long-running process.
     func evaluateLongProcs(vm: ServerViewModel, node: Node, now: Date = Date()) {
         let current = Set(vm.longProcs.map(\.key))
@@ -308,9 +370,6 @@ final class ThresholdNotifier: CloudAlertPoster {
         host: ServerViewModel, kind: String, metric: Metric, critical: Bool,
         title: String, body: String, extra: [String: String] = [:]
     ) {
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -325,7 +384,13 @@ final class ThresholdNotifier: CloudAlertPoster {
             content: content,
             trigger: nil
         )
-        center.add(req, withCompletionHandler: nil)
+        if let deliver {
+            deliver(req)
+        } else {
+            let center = UNUserNotificationCenter.current()
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            center.add(req, withCompletionHandler: nil)
+        }
         Logger.shared.info(
             "notification: fired",
             category: "notifications",
@@ -355,7 +420,7 @@ final class ThresholdNotifier: CloudAlertPoster {
         case .disk:
             if let v = vm.disk.latest?.v { return "Disk at \(Int(round(v * 100)))%" }
         case .health:
-            let text = vm.health.reasons(unmuted: vm.mutedSignals).map(\.text).joined(separator: " · ")
+            let text = vm.health.reasons(unmuted: vm.mutedSignals).filter { !$0.signal.hasOwnAlert }.map(\.text).joined(separator: " · ")
             if !text.isEmpty { return text }
         case .net:
             break

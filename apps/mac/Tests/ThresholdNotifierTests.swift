@@ -173,4 +173,101 @@ final class ThresholdNotifierTests: XCTestCase {
         notifier.postCloud(event: event, hostName: "web")
         XCTAssertEqual(delivered.ids, [ThresholdNotifier.cloudIdentifier(alertId: alert)])
     }
+
+    // MARK: NFS and panics
+
+    private final class Delivered {
+        var titles: [String] = []
+        var bodies: [String] = []
+    }
+
+    private func notifier(defaults: UserDefaults) -> (ThresholdNotifier, Delivered) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tt-notify-\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let settings = ServerSettings(url: url)
+        settings.notificationsEnabled = true
+        let n = ThresholdNotifier(settings: settings, defaults: defaults)
+        let box = Delivered()
+        n.deliver = { box.titles.append($0.content.title); box.bodies.append($0.content.body) }
+        return (n, box)
+    }
+
+    private func suite() -> UserDefaults {
+        let name = "tt-notify-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        return UserDefaults(suiteName: name)!
+    }
+
+    private func ingest(_ vm: ServerViewModel, _ health: HealthInfo, at t: Date) {
+        vm.ingest(Sample(
+            v: 1, ts: t,
+            host: HostInfo(name: "mbp", os: "darwin", arch: "arm64", kernel: "24", uptimeS: 1, sampler: "x", machineID: nil),
+            cpu: CPUInfo(pct: 10, load1: 0, load5: 0, load15: 0, cores: 4),
+            mem: MemInfo(used: 1, total: 10),
+            swap: MemInfo(used: 0, total: 0),
+            health: health, errors: []
+        ), now: t)
+    }
+
+    func testNFSAlertNotifiesOnce() {
+        let (notifier, box) = notifier(defaults: suite())
+        let vm = ServerViewModel(hostname: "mbp", dnsName: "mbp", osArch: "x")
+        let node = Node(displayName: "mbp", kind: .local)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let nfs = NFSInfo(windowS: 600, log: true, sources: [NFSSource(source: "OrbStack", mountsPerH: 1408, resetsPerH: 1402)])
+        for i in 0...30 {
+            ingest(vm, HealthInfo(procs: 1, nfs: nfs), at: t0.addingTimeInterval(Double(i) * 30))
+            notifier.evaluateNFS(vm: vm, node: node, now: t0.addingTimeInterval(Double(i) * 30))
+        }
+        XCTAssertEqual(vm.nfsAlerts.count, 1)
+        XCTAssertEqual(box.titles, ["mbp: NFS server drops connections (OrbStack)"])
+        XCTAssertTrue(box.bodies[0].contains("Restart OrbStack"), box.bodies[0])
+
+        let calm = NFSInfo(windowS: 600, log: true, sources: [NFSSource(source: "OrbStack", mountsPerH: 0, resetsPerH: 0)])
+        for i in 31...90 {
+            ingest(vm, HealthInfo(procs: 1, nfs: calm), at: t0.addingTimeInterval(Double(i) * 30))
+            notifier.evaluateNFS(vm: vm, node: node, now: t0.addingTimeInterval(Double(i) * 30))
+        }
+        XCTAssertTrue(vm.nfsAlerts.isEmpty)
+        XCTAssertEqual(box.titles.count, 1, "a close does not notify")
+    }
+
+    func testPanicNotifiesOncePerIncident() {
+        let defaults = suite()
+        let (notifier, box) = notifier(defaults: defaults)
+        let vm = ServerViewModel(hostname: "mbp", dnsName: "mbp", osArch: "x")
+        let node = Node(displayName: "mbp", kind: .local)
+        let now = Date()
+        let panic = PanicReport(
+            ts: SampleCodec.formatRFC3339UTC(now.addingTimeInterval(-3600)),
+            message: "Some one has grabbed a ref", kext: "com.apple.filesystems.nfs", incident: "INC-1"
+        )
+        let health = HealthInfo(procs: 1, crashes: CrashInfo(panics7d: 1, panics: [panic]))
+        ingest(vm, health, at: now)
+        notifier.evaluatePanics(vm: vm, node: node, now: now)
+        notifier.evaluatePanics(vm: vm, node: node, now: now)
+        XCTAssertEqual(box.titles, ["mbp: kernel panic"])
+        XCTAssertEqual(box.bodies.first, "Some one has grabbed a ref (com.apple.filesystems.nfs)")
+
+        // A new notifier with the same defaults stays silent: the app restarted.
+        let (again, box2) = self.notifier(defaults: defaults)
+        again.evaluatePanics(vm: vm, node: node, now: now)
+        XCTAssertTrue(box2.titles.isEmpty)
+
+        let next = PanicReport(ts: SampleCodec.formatRFC3339UTC(now), message: "again", incident: "INC-2")
+        ingest(vm, HealthInfo(procs: 1, crashes: CrashInfo(panics7d: 2, panics: [next, panic])), at: now)
+        notifier.evaluatePanics(vm: vm, node: node, now: now)
+        XCTAssertEqual(box.bodies.last, "again")
+        XCTAssertEqual(box.titles.count, 2)
+    }
+
+    func testOldPanicAtFirstSightStaysSilent() {
+        let (notifier, box) = notifier(defaults: suite())
+        let vm = ServerViewModel(hostname: "mbp", dnsName: "mbp", osArch: "x")
+        let now = Date()
+        let old = PanicReport(ts: SampleCodec.formatRFC3339UTC(now.addingTimeInterval(-5 * 86_400)), message: "old", incident: "OLD")
+        ingest(vm, HealthInfo(procs: 1, crashes: CrashInfo(panics7d: 1, panics: [old])), at: now)
+        notifier.evaluatePanics(vm: vm, node: Node(displayName: "mbp", kind: .local), now: now)
+        XCTAssertTrue(box.titles.isEmpty)
+    }
 }

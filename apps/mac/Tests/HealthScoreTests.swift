@@ -99,4 +99,43 @@ final class HealthScoreTests: XCTestCase {
         XCTAssertEqual(s.tint, .nominal)
         XCTAssertNil(s.worst)
     }
+
+    func testDockerRuntimeIsInfoOnly() {
+        let docker = DockerInfo(
+            volumes: 0, volumesUnused: 0, images: 0, imagesUnused: 0, containers: 0, containersStopped: 0, buildCache: 0,
+            reclaimable: DockerBytes(volumes: 0, images: 0, containers: 0, buildCache: 0, total: 0),
+            error: "cannot connect", runtime: DockerRuntime(name: "orbstack", state: "stopped", answers: false)
+        )
+        let s = score(info: HealthInfo(procs: 1, docker: docker))
+        let part = s.parts.first { $0.check == .signal(.dockerRuntime) }
+        XCTAssertEqual(part?.score, 100)
+        XCTAssertEqual(part?.label, "Docker runtime")
+        XCTAssertNil(part?.limit)
+        XCTAssertEqual(part?.tint, .nominal)
+        XCTAssertNil(HealthStatus.Signal.dockerRuntime.metric)
+    }
+
+    func testNFSResetsSkippedWithoutLog() {
+        let sources = [NFSSource(source: "OrbStack", mountsPerH: 1408, resetsPerH: 1402)]
+        func part(_ sig: HealthStatus.Signal, log: Bool) -> HealthScore.Part? {
+            score(info: HealthInfo(procs: 1, nfs: NFSInfo(windowS: 600, log: log, sources: sources)))
+                .parts.first { $0.check == .signal(sig) }
+        }
+        XCTAssertEqual(part(.nfsMounts, log: false)?.tint, .critical)
+        XCTAssertNil(part(.nfsResets, log: false))
+        XCTAssertEqual(part(.nfsResets, log: true)?.score, 0)
+        XCTAssertEqual(part(.nfsResets, log: true)?.label, "NFS resets")
+        XCTAssertEqual(part(.nfsResets, log: true)?.limit, ThresholdPair(warn: 10, critical: 100))
+    }
+
+    func testKernelPanicsScore() {
+        func part(_ n: Int, muted: MutedSignals = .empty) -> HealthScore.Part? {
+            score(info: HealthInfo(procs: 1, crashes: CrashInfo(panics7d: n)), muted: muted)
+                .parts.first { $0.check == .signal(.kernelPanics) }
+        }
+        XCTAssertEqual(part(0)?.tint, .nominal)
+        XCTAssertEqual(part(1)?.score, 80)
+        XCTAssertEqual(part(2)?.score, 40)
+        XCTAssertNil(part(2, muted: MutedSignals([.kernelPanics])))
+    }
 }

@@ -130,6 +130,70 @@ final class HistoryStoreTests: XCTestCase {
         XCTAssertEqual(p.score, 60)
         XCTAssertEqual(p.load, 3)
     }
+
+    // MARK: NFS
+
+    func testNFSColumns() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = HistoryStore(url: url)
+        let id = UUID()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        store.append(nodeID: id, point: HistoryPoint(
+            t: t0, cpu: 0.1, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil, nfsMounts: 1408, nfsResets: 1402))
+        store.append(nodeID: id, point: HistoryPoint(
+            t: t0.addingTimeInterval(1), cpu: 0.1, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil, nfsMounts: 6))
+
+        let rows = store.loadRecent(nodeID: id)
+        XCTAssertEqual(rows.first?.nfsMounts, 1408)
+        XCTAssertEqual(rows.first?.nfsResets, 1402)
+        XCTAssertEqual(rows.last?.nfsMounts, 6)
+        XCTAssertNil(rows.last?.nfsResets, "no log gives no reset value")
+
+        let range = store.loadRange(nodeID: id, from: t0, to: t0.addingTimeInterval(10), maxPoints: 1)
+        XCTAssertEqual(range.first?.nfsMounts ?? 0, 707, accuracy: 0.01)
+        XCTAssertEqual(range.first?.nfsResets, 1402)
+    }
+
+    func testNFSColumnsAddedToOldDatabase() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var db: OpaquePointer?
+        sqlite3_open(url.path, &db)
+        sqlite3_exec(db, """
+            CREATE TABLE samples (node_id TEXT NOT NULL, ts REAL NOT NULL, cpu REAL, mem REAL,
+                                  disk REAL, net REAL, rx_mbps REAL, tx_mbps REAL);
+            """, nil, nil, nil)
+        sqlite3_close(db)
+        let store = HistoryStore(url: url)
+        let id = UUID()
+        store.append(nodeID: id, point: HistoryPoint(
+            t: Date(), cpu: 0.1, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil, nfsMounts: 5))
+        XCTAssertEqual(store.loadRecent(nodeID: id).first?.nfsMounts, 5)
+    }
+
+    func testNFSSpanBeforePanic() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = HistoryStore(url: url)
+        let id = UUID()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        func add(_ sec: Double, _ mounts: Double?) {
+            store.append(nodeID: id, point: HistoryPoint(
+                t: t0.addingTimeInterval(sec), cpu: 0.1, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil, nfsMounts: mounts))
+        }
+        add(0, 0)
+        for s in stride(from: 30.0, through: 300, by: 30) { add(s, 1400) }
+        add(330, 20)
+        let panic = t0.addingTimeInterval(400)
+
+        let span = try XCTUnwrap(store.nfsSpan(nodeID: id, before: panic, warn: 100))
+        XCTAssertEqual(span.start, t0.addingTimeInterval(30))
+        XCTAssertEqual(span.end, t0.addingTimeInterval(300))
+        XCTAssertNil(store.nfsSpan(nodeID: id, before: t0.addingTimeInterval(1200), warn: 100), "ended more than 10 min before")
+        XCTAssertNil(store.nfsSpan(nodeID: id, before: panic, warn: 2000))
+        XCTAssertNil(store.nfsSpan(nodeID: UUID(), before: panic, warn: 100))
+    }
 }
 
 final class SettingsMigrationTests: XCTestCase {
