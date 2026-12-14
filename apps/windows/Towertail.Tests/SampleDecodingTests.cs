@@ -40,6 +40,13 @@ public sealed class SampleDecodingTests
         sample.Ports!.Items.Should().HaveCount(2);
         sample.Health!.Zombies.Should().Be(219);
         sample.Health.MemPressurePct.Should().Be(58);
+        sample.Health.Nfs!.SourceList[0].Source.Should().Be("OrbStack");
+        sample.Health.Nfs.SourceList[0].MountsPerH.Should().Be(1408);
+        sample.Health.Nfs.SourceList[0].ResetsPerH.Should().Be(1402);
+        sample.Health.Crashes!.Panics7d.Should().Be(1);
+        sample.Health.Crashes.Panics![0].Kext.Should().Be("com.apple.filesystems.nfs");
+        sample.Health.Docker!.Runtime!.Name.Should().Be("orbstack");
+        sample.Health.Docker.Runtime.Answers.Should().BeTrue();
     }
 
     [Fact]

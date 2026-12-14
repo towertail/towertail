@@ -199,10 +199,17 @@ final class SampleDecodingTests: XCTestCase {
         XCTAssertEqual(sample.health?.mounts?.networkByType?["nfs"], 2)
         XCTAssertEqual(sample.health?.sampler?.sampleMs, 904)
         XCTAssertEqual(sample.health?.sampler?.timeoutCollectors, ["ports"])
-        XCTAssertEqual(sample.health?.sampler?.collectors?.map(\.name), ["cpu", "ports", "docker"])
+        XCTAssertEqual(sample.health?.sampler?.collectors?.map(\.name), ["cpu", "ports", "docker", "nfs_mounts", "nfs_log", "panics"])
         XCTAssertEqual(sample.health?.sampler?.collectors?[1].result, "timeout")
         XCTAssertEqual(sample.skipped?.first?.collector, "ports")
         XCTAssertEqual(sample.skipped?.first?.reason, "timeout")
+        XCTAssertEqual(sample.health?.nfs?.sources.first?.source, "OrbStack")
+        XCTAssertEqual(sample.health?.nfs?.sources.first?.mountsPerH, 1408)
+        XCTAssertEqual(sample.health?.nfs?.sources.first?.resetsPerH, 1402)
+        XCTAssertEqual(sample.health?.crashes?.panics7d, 1)
+        XCTAssertEqual(sample.health?.crashes?.panics.first?.kext, "com.apple.filesystems.nfs")
+        XCTAssertEqual(sample.health?.docker?.runtime?.name, "orbstack")
+        XCTAssertEqual(sample.health?.docker?.runtime?.answers, true)
     }
 
     /// The Cloud brief has an empty `collected_ts` and no collector list. An old sample has no new block.
