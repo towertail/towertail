@@ -47,7 +47,8 @@ final class WorkbenchScreenshotTests: XCTestCase {
 
     /// A host with 100 minutes of varied samples and a few busy processes.
     /// `checks` adds the Docker, mount and sampler blocks.
-    private func filledVM(node: Node, checks: Bool = false) -> ServerViewModel {
+    /// `incident` adds 11 h of history with the OrbStack NFS churn of the evidence.
+    private func filledVM(node: Node, checks: Bool = false, incident: Bool = false) -> ServerViewModel {
         let vm = ServerViewModel(id: node.id, hostname: "mbp", dnsName: "fritz@mbp", osArch: "macOS arm64")
         vm.everConnected = true
         var rule = LongProcRule.defaults
@@ -56,7 +57,7 @@ final class WorkbenchScreenshotTests: XCTestCase {
         let now = Date()
         let start = now.addingTimeInterval(-3 * 86_400)
         let mb: Int64 = 1_048_576
-        for m in stride(from: -100, through: 0, by: 1) {
+        for m in stride(from: incident ? -660 : -100, through: 0, by: 1) {
             let t = now.addingTimeInterval(Double(m * 60))
             let wave = sin(Double(m) / 9)
             let cpu = 45 + 30 * wave + (m > -25 ? 12 : 0)
@@ -87,7 +88,8 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 ),
                 net: NetInfo(rxBps: Int64(3 + 2 * wave) * mb, txBps: Int64(1 + wave) * mb, rxCum: 0, txCum: 0),
                 procs: ProcList(root: false, topN: 20, total: items.count, visible: items.count, items: items),
-                health: checks ? Self.checksHealth(now: t) : HealthInfo(procs: 640, zombies: 0, memPressure: 1),
+                health: checks ? Self.checksHealth(now: t, incident: incident ? m : nil)
+                    : HealthInfo(procs: 640, zombies: 0, memPressure: 1),
                 errors: []
             ), now: t)
         }
@@ -95,10 +97,31 @@ final class WorkbenchScreenshotTests: XCTestCase {
     }
 
     /// The "before the prune" state of the approved preview.
-    private static func checksHealth(now: Date) -> HealthInfo {
+    /// `incident` is the minute of the sample before now. The churn starts 350 min before now.
+    private static func checksHealth(now: Date, incident: Int? = nil) -> HealthInfo {
         let ts = { (age: TimeInterval) in SampleCodec.formatRFC3339UTC(now.addingTimeInterval(-age)) }
         func run(_ name: String, _ tier: Int, _ ms: Int64, _ result: String = "ok", age: TimeInterval = 1) -> CollectorRun {
             CollectorRun(name: name, tier: tier, tookMs: ms, result: result, lastTS: ts(age))
+        }
+        var nfs: NFSInfo?
+        var crashes: CrashInfo?
+        var runtime: DockerRuntime?
+        if let minute = incident {
+            let wobble = Double((abs(minute) * 37) % 11) / 100
+            let hot = minute > -350
+            nfs = NFSInfo(windowS: 600, log: true, sources: [
+                NFSSource(source: "OrbStack", mountsPerH: hot ? Int(1408 * (0.9 + wobble)) : 0,
+                          resetsPerH: hot ? Int(1402 * (0.9 + wobble)) : 0),
+                NFSSource(source: "nas", mountsPerH: 2, resetsPerH: 0),
+            ])
+            crashes = CrashInfo(panics7d: 1, panics: [
+                PanicReport(
+                    ts: ts(8 * 3600),
+                    message: "Some one has grabbed a ref 1 state flags = 0x80004700 @nfs_vfsops.c:4912",
+                    kext: "com.apple.filesystems.nfs", uptimeS: 466_800, osVersion: "macOS 15.7.3 (24G419)",
+                    incident: "2F6C1D52", file: "panic-full-2026-12-14-060628.0002.panic"),
+            ])
+            runtime = DockerRuntime(name: "orbstack", state: "running", socket: "~/.orbstack/run/docker.sock", answers: true)
         }
         return HealthInfo(
             procs: 817, zombies: 0, memPressure: 1, memPressurePct: 45,
@@ -107,13 +130,15 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 collectedTS: ts(5), volumes: 253, volumesUnused: 234, images: 34, imagesUnused: 24,
                 containers: 17, containersStopped: 17, buildCache: 126,
                 reclaimable: DockerBytes(volumes: 43_600_000_000, images: 12_300_000_000, containers: 700_000_000,
-                                         buildCache: 6_900_000_000, total: 63_500_000_000)
+                                         buildCache: 6_900_000_000, total: 63_500_000_000),
+                runtime: runtime
             ),
             sampler: SamplerInfo(sampleMs: 904, timeouts10m: 1, timeoutCollectors: ["ports"], collectors: [
                 run("cpu", 1, 4), run("mem", 1, 2), run("disks", 1, 3), run("net", 1, 5),
                 run("procs", 2, 380), run("ports", 2, 3000, "timeout", age: 40), run("health", 2, 120),
                 run("docker", 2, 90), run("mounts", 2, 6),
-            ])
+            ]),
+            nfs: nfs, crashes: crashes
         )
     }
 
@@ -127,6 +152,43 @@ final class WorkbenchScreenshotTests: XCTestCase {
         try render(cloudWindow(node, vm: vm, tab: .health, loader: cloudLoader()), size: size, name: "mac-health-cards", dark: false)
         try render(cloudWindow(node, vm: vm, tab: .health, loader: cloudLoader()), size: size, name: "mac-health-cards-dark")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-health-cards.png").path))
+    }
+
+    /// The NFS alert card, the NFS table and chart in Mounts, the Docker Runtime row and the Crashes card.
+    func testHealthTabNFSCardsRender() throws {
+        let size = CGSize(width: 1280, height: 2900)
+        let node = Node.localMac()
+        let local = filledVM(node: node, checks: true, incident: true)
+        XCTAssertEqual(local.nfsAlerts.map(\.source), ["OrbStack"])
+        let tab: (FullViewModel) -> Void = { $0.range = .h24 }
+        try render(window(node, vm: local, tab: .health, prepare: tab), size: size, name: "mac-health-nfs-local", dark: false)
+        try render(window(node, vm: local, tab: .health, prepare: tab), size: size, name: "mac-health-nfs-local-dark")
+
+        let cloudNode = Node(displayName: "mbp", kind: .cloud)
+        let remote = filledVM(node: cloudNode, checks: true, incident: true)
+        remote.liveSource = .cloud
+        remote.applyCloudAlerts([CloudAlert(
+            id: UUID(), nodeId: cloudNode.id, kind: "threshold_crossed", metric: "nfs/OrbStack", tint: "critical",
+            ts: Date().addingTimeInterval(-340 * 60), source: "OrbStack")])
+        try render(cloudWindow(cloudNode, vm: remote, tab: .health, loader: cloudLoader(), prepare: tab),
+                   size: size, name: "mac-health-nfs-cloud", dark: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-health-nfs-cloud.png").path))
+    }
+
+    /// The Crashes card with the link to the alert that was open before the panic.
+    func testCrashesCardLinkRenders() throws {
+        let panic = PanicReport(
+            ts: SampleCodec.formatRFC3339UTC(Date().addingTimeInterval(-3600)),
+            message: "Some one has grabbed a ref 1 state flags = 0x80004700 @nfs_vfsops.c:4912",
+            kext: "com.apple.filesystems.nfs", uptimeS: 466_800, osVersion: "macOS 15.7.3 (24G419)", incident: "2F6C1D52",
+            file: "panic-full-2026-12-14-060628.0002.panic")
+        let card = CrashesCard(
+            info: CrashInfo(panics7d: 1, panics: [panic]),
+            link: NFSPanicLink(source: "OrbStack", lead: 5 * 3600 + 39 * 60), canOpenReport: true
+        )
+        .frame(width: 640).padding(14).background(WB.bg)
+        try render(card, size: CGSize(width: 668, height: 400), name: "mac-crashes-card", dark: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-crashes-card.png").path))
     }
 
     func testEachTabRenders() throws {
@@ -293,6 +355,8 @@ final class WorkbenchScreenshotTests: XCTestCase {
                 case "network_mounts": v = 250 + 30 * w
                 case "collector_timeouts": v = max(0, (2 * w).rounded())
                 case "sample_time": v = 0.9 + 0.3 * w
+                case "nfs_mounts": v = i > n / 2 ? 1408 + 90 * w : 0
+                case "nfs_resets": v = i > n / 2 ? 1402 + 90 * w : 0
                 default: v = 0
                 }
                 return (t, v)

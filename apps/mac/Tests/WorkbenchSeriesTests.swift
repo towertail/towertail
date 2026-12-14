@@ -33,6 +33,54 @@ final class WorkbenchSeriesTests: XCTestCase {
         XCTAssertFalse(WorkbenchSeries.metrics(for: .overview, linux: true).contains("sample_time"))
     }
 
+    func testHealthTabAsksForNFSNamesOnlyWithNFSBlock() async {
+        for linux in [true, false] {
+            let plain = WorkbenchSeries.metrics(for: .health, linux: linux)
+            let nfs = WorkbenchSeries.metrics(for: .health, linux: linux, nfs: true)
+            XCTAssertFalse(plain.contains("nfs_mounts"))
+            XCTAssertTrue(nfs.contains("nfs_mounts") && nfs.contains("nfs_resets"))
+            XCTAssertLessThanOrEqual(nfs.count, 24)
+            XCTAssertEqual(Set(nfs).count, nfs.count)
+        }
+        XCTAssertFalse(WorkbenchSeries.metrics(for: .overview, linux: false, nfs: true).contains("nfs_mounts"))
+
+        let fake = FakeCloudLoader()
+        let sut = WorkbenchSeries()
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), loader: fake)
+        XCTAssertFalse(fake.windowCalls[0].metrics.contains("nfs_mounts"))
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), nfs: true, loader: fake)
+        XCTAssertEqual(fake.windowCalls.count, 2)
+        XCTAssertTrue(fake.windowCalls[1].metrics.contains("nfs_mounts"))
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), nfs: true, loader: fake)
+        XCTAssertEqual(fake.windowCalls.count, 2)
+    }
+
+    func testOlderServerLoadsHealthWithoutNFSNames() async {
+        let fake = FakeCloudLoader()
+        fake.rejectedMetrics = Set(WorkbenchSeries.nfsMetrics)
+        fake.windowSeries["procs"] = [(to, 300)]
+        let sut = WorkbenchSeries()
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), nfs: true, loader: fake)
+        XCTAssertNil(sut.error)
+        XCTAssertEqual(fake.windowCalls.count, 2)
+        XCTAssertFalse(fake.windowCalls[1].metrics.contains("nfs_mounts"))
+        XCTAssertEqual(sut.series["procs"]?.first?.v, 300)
+    }
+
+    func testScorePointsUseNFSSeries() async {
+        let fake = FakeCloudLoader()
+        fake.windowSeries["nfs_mounts"] = [(to, 1400)]
+        fake.windowSeries["nfs_resets"] = [(to, 1400)]
+        let sut = WorkbenchSeries()
+        await sut.load(host: FakeCloudLoader.node, tab: .health, window: window, step: .seconds(60), nfs: true, loader: fake)
+        let t = MetricThresholds.defaults
+        let loud = sut.scorePoints(thresholds: t, muted: .empty, linux: false)
+        XCTAssertEqual(loud.last?.v ?? 100, HealthScore.score(value: 1400, warn: 100, critical: 500), accuracy: 0.01)
+        XCTAssertLessThan(loud.last?.v ?? 100, 40)
+        let quiet = sut.scorePoints(thresholds: t, muted: MutedSignals([.nfsMounts, .nfsResets]), linux: false)
+        XCTAssertTrue(quiet.isEmpty || (quiet.last?.v ?? 0) > 80)
+    }
+
     func testOlderServerLoadsHealthWithoutCheckMetrics() async {
         let fake = FakeCloudLoader()
         fake.rejectedMetrics = Set(WorkbenchSeries.checkMetrics)

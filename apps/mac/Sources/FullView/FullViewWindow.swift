@@ -14,6 +14,8 @@ private struct CloudKey: Hashable {
     let to: Date
     let step: Duration
     let cloud: Bool
+    /// The host sends an NFS block, so the load asks for the NFS series.
+    let nfs: Bool
 }
 
 /// The data of a window that the live series do not hold.
@@ -128,7 +130,8 @@ struct FullViewWindow: View {
         let grid = min(max(TimeInterval(step.components.seconds), 60), 600)
         func r(_ d: Date) -> Date { Date(timeIntervalSince1970: (d.timeIntervalSince1970 / grid).rounded(.down) * grid) }
         return CloudKey(
-            host: activeHostId, tab: model.tab, from: r(w.lowerBound), to: r(w.upperBound), step: step, cloud: isCloud
+            host: activeHostId, tab: model.tab, from: r(w.lowerBound), to: r(w.upperBound), step: step, cloud: isCloud,
+            nfs: vm?.health.info?.nfs != nil
         )
     }
 
@@ -301,7 +304,8 @@ struct FullViewWindow: View {
         guard isCloud, let loader else { return }
         let w = key.from...max(key.to, key.from)
         await cloudSeries.load(
-            host: key.host, tab: key.tab, window: w, step: key.step, hostOS: vm?.hostOS ?? "", loader: loader
+            host: key.host, tab: key.tab, window: w, step: key.step, hostOS: vm?.hostOS ?? "",
+            nfs: key.nfs, loader: loader
         )
         guard !Task.isCancelled else { return }
         rebuild(force: true)
@@ -345,7 +349,11 @@ struct FullViewWindow: View {
         case .agents:
             AgentsTab(vm: vm, model: model, node: node, cloud: isCloud ? loader : nil)
         case .health:
-            HealthTab(vm: vm, model: model, frame: frame, score: vm.healthScore, node: node, onIgnore: ignoreProc)
+            HealthTab(
+                vm: vm, model: model, frame: frame, score: vm.healthScore, node: node, onIgnore: ignoreProc,
+                cloud: cloudAlerts, canAct: canActOnAlerts,
+                nfsSpan: { [id = vm.id] before, warn in store.nfsSpan(for: id, before: before, warn: warn) }
+            )
         case .disks:
             DisksTab(vm: vm, model: model, frame: frame, node: node, cloud: isCloud ? cloudSeries : nil)
         case .alerts:

@@ -8,10 +8,23 @@ struct HealthTab: View {
     let score: HealthScore
     var node: Node? = nil
     var onIgnore: ((String, LongProcIgnore.Scope) -> Void)? = nil
+    /// The alert list of a Cloud host. Nil for a local or SSH host.
+    var cloud: CloudAlertsModel? = nil
+    /// False for a viewer role: no snooze of a cloud alert.
+    var canAct = true
+    /// The span of NFS mount churn before a time, for the panic link of a local or SSH host.
+    var nfsSpan: ((_ before: Date, _ warn: Double) -> DateInterval?)? = nil
+    var orb = OrbStackControl()
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
+                ForEach(nfsRows) { row in
+                    NFSAlertCard(
+                        alert: row, canRestart: node?.kind == .local, canSnooze: !isCloudHost || (cloud != nil && canAct),
+                        control: orb, onSnooze: { snooze(row) }
+                    )
+                }
                 HStack(alignment: .top, spacing: 12) {
                     ring.frame(width: 300)
                     scoreChart.frame(minHeight: 200)
@@ -21,13 +34,24 @@ struct HealthTab: View {
                 if let sampler = info?.sampler {
                     SamplerCard(info: sampler, limit: vm.thresholds.health.sampleTime)
                 }
-                if info?.docker != nil || info?.mounts != nil {
+                if info?.mounts != nil || info?.nfs != nil {
+                    MountsCard(
+                        info: info?.mounts, disks: vm.latestDisks, limits: vm.thresholds.health, nfs: info?.nfs,
+                        buckets: NFSBucket.buckets(
+                            mounts: frame.named["nfs_mounts"] ?? [], resets: frame.named["nfs_resets"] ?? [],
+                            window: frame.window),
+                        alertAt: nfsRows.compactMap(\.since).min(), panicAt: panic?.date
+                    )
+                }
+                if info?.docker != nil || info?.crashes != nil {
                     HStack(alignment: .top, spacing: 12) {
                         if let docker = info?.docker {
-                            DockerCard(info: docker, limits: vm.thresholds.health)
+                            DockerCard(info: docker, limits: vm.thresholds.health, lastRead: vm.lastReadDocker)
                         }
-                        if let mounts = info?.mounts {
-                            MountsCard(info: mounts, disks: vm.latestDisks, limit: vm.thresholds.health.networkMounts)
+                        if let crashes = info?.crashes {
+                            CrashesCard(
+                                info: crashes, link: panic.flatMap(panicLink), canOpenReport: node?.kind == .local
+                            )
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,6 +63,49 @@ struct HealthTab: View {
     }
 
     private var info: HealthInfo? { vm.health.info }
+
+    private var isCloudHost: Bool { node?.isCloud == true || vm.liveSource == .cloud }
+
+    // MARK: NFS alerts and panics
+
+    /// The open NFS alerts. A Cloud host reads them from the cloud list.
+    private var nfsRows: [NFSAlertRow] {
+        if isCloudHost {
+            return vm.activeCloudAlerts().compactMap { a in
+                guard let source = a.nfsSource else { return nil }
+                let rates = info?.nfs?.sources.first { $0.source == source }
+                return NFSAlertRow(
+                    source: source, tint: a.worst, since: a.startDate, mountsPerH: rates?.mountsPerH,
+                    resetsPerH: info?.nfs?.log == true ? rates?.resetsPerH : nil, cloudID: a.id
+                )
+            }
+        }
+        let now = Date()
+        return vm.nfsAlerts.map {
+            NFSAlertRow(
+                source: $0.source, tint: $0.tint, since: $0.since, mountsPerH: $0.mountsPerH,
+                resetsPerH: info?.nfs?.log == true ? $0.resetsPerH : nil, snoozed: $0.isSnoozed(at: now)
+            )
+        }
+    }
+
+    private func snooze(_ row: NFSAlertRow) {
+        if let id = row.cloudID {
+            guard let cloud else { return }
+            Task { await cloud.snooze([id], for: 3600) }
+        } else {
+            vm.snoozeNFS(source: row.source, until: Date().addingTimeInterval(3600))
+        }
+    }
+
+    private var panic: PanicReport? { info?.crashes?.panics.first }
+
+    /// The NFS alert or churn that came before the panic.
+    private func panicLink(_ p: PanicReport) -> NFSPanicLink? {
+        guard let at = p.date else { return nil }
+        if isCloudHost { return NFSPanicLink.cloud(alerts: cloud?.alerts ?? [], panic: at) }
+        return NFSPanicLink.local(span: nfsSpan?(at, vm.thresholds.health.nfsMounts.warn), panic: at)
+    }
 
     private var pinned: Date? {
         if case .pinned(let t) = model.mode { return t }
@@ -226,7 +293,7 @@ struct HealthTab: View {
             switch s {
             case .procs, .zombies, .longProc, .kernelPanics: return HealthStatus.count(Int(p.value))
             case .nfsMounts, .nfsResets: return "\(HealthStatus.count(Int(p.value))) / h"
-            case .dockerRuntime: return p.value == 1 ? "running" : "stopped"
+            case .dockerRuntime: return (info?.docker?.runtime?.state ?? (p.value == 1 ? "running" : "stopped")).capitalized
             case .pids, .files, .inodes: return percent(p.value)
             case .memPressure:
                 if let h = vm.health.info, h.memPressurePct == nil, h.psi == nil, let lvl = h.memPressure {
@@ -247,6 +314,7 @@ struct HealthTab: View {
     private func limitText(_ p: HealthScore.Part) -> String {
         guard let l = p.limit else {
             if case .signal(.longProc) = p.check { return "over the CPU rule" }
+            if case .signal(.dockerRuntime) = p.check { return "info only" }
             return ""
         }
         func f(_ v: Double) -> String {
@@ -255,6 +323,7 @@ struct HealthTab: View {
             case .signal(.memPressure), .signal(.ioPressure): return String(format: "%.0f%%", v)
             case .signal(.dockerSpace): return ThresholdMetric.dockerSpace.format(v)
             case .signal(.sampleTime): return ThresholdMetric.sampleTime.format(v)
+            case .signal(.nfsMounts), .signal(.nfsResets): return HealthStatus.count(Int(v)) + " / h"
             case .signal: return HealthStatus.count(Int(v))
             }
         }
@@ -262,8 +331,11 @@ struct HealthTab: View {
             return ""
         }
         let text = "warn \(f(l.warn)) · critical \(f(l.critical))"
-        if case .signal(.collectorTimeouts) = p.check { return text + ", in 10 min" }
-        return text
+        switch p.check {
+        case .signal(.collectorTimeouts): return text + ", in 10 min"
+        case .signal(.nfsMounts), .signal(.nfsResets): return text + ", for 10 min"
+        default: return text
+        }
     }
 
     private func percent(_ ratio: Double) -> String { "\(Int((ratio * 100).rounded()))%" }

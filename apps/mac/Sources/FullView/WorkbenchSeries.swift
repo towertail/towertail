@@ -22,20 +22,28 @@ final class WorkbenchSeries {
     }
 
     @ObservationIgnored private var key: WindowKey?
-    @ObservationIgnored private var loadedTabs: Set<HostTab> = []
+    private struct Loaded: Hashable {
+        let tab: HostTab
+        let nfs: Bool
+    }
+
+    @ObservationIgnored private var loadedTabs: Set<Loaded> = []
 
     private static let railMetrics = ["cpu", "mem", "load", "disk", "net_rx", "net_tx", "disk_read", "disk_write"]
     private static let healthMetrics = ["procs", "zombies", "pids", "files", "inodes"]
     /// Docker volumes and mounts are counts, Docker space is in bytes, sample time is in seconds.
     static let checkMetrics = ["docker_volumes", "docker_reclaim", "network_mounts", "collector_timeouts", "sample_time"]
+    /// NFS mounts and resets each hour. Only a host with an `nfs` block asks for them.
+    static let nfsMetrics = ["nfs_mounts", "nfs_resets"]
 
     /// The names for one tab. The server takes 24 at most; older servers take
     /// 16. Mac hosts have the pressure `mem_pressure`; Linux hosts have PSI.
-    static func metrics(for tab: HostTab, linux: Bool) -> [String] {
+    /// `nfs` adds the NFS names to the Health tab.
+    static func metrics(for tab: HostTab, linux: Bool, nfs: Bool = false) -> [String] {
         let pressure = linux ? ["psi_mem", "psi_mem_full", "psi_io_full"] : ["mem_pressure"]
         switch tab {
         case .overview: return railMetrics + healthMetrics + pressure
-        case .health: return ["cpu", "mem", "disk"] + healthMetrics + pressure + checkMetrics
+        case .health: return ["cpu", "mem", "disk"] + healthMetrics + pressure + checkMetrics + (nfs ? nfsMetrics : [])
         case .processes, .agents: return ["cpu"]
         case .disks: return ["disk", "inodes", "disk_read", "disk_write"]
         case .alerts, .settings: return []
@@ -45,7 +53,7 @@ final class WorkbenchSeries {
     /// Loads the series of the tab. A tab loads once for each host and window.
     func load(
         host: UUID, tab: HostTab, window: ClosedRange<Date>, step: Duration,
-        hostOS: String = "", loader: any CloudHistoryLoader
+        hostOS: String = "", nfs: Bool = false, loader: any CloudHistoryLoader
     ) async {
         let next = WindowKey(host: host, from: window.lowerBound, to: window.upperBound, step: step)
         if next != key {
@@ -58,10 +66,11 @@ final class WorkbenchSeries {
             loadedTabs = []
             clamped = false
         }
-        guard !loadedTabs.contains(tab) else { return }
-        let metrics = Self.metrics(for: tab, linux: hostOS == "linux")
+        let done = Loaded(tab: tab, nfs: nfs)
+        guard !loadedTabs.contains(done) else { return }
+        let metrics = Self.metrics(for: tab, linux: hostOS == "linux", nfs: nfs)
         guard !metrics.isEmpty else {
-            loadedTabs.insert(tab)
+            loadedTabs.insert(done)
             return
         }
         loading = true
@@ -76,7 +85,7 @@ final class WorkbenchSeries {
             }
             if let d { disks = d }
             clamped = clamped || h.clamped == true
-            loadedTabs.insert(tab)
+            loadedTabs.insert(done)
         } catch {
             guard !Task.isCancelled, key == next else { return }
             self.error = CloudHistoryError.message(error)
@@ -84,15 +93,17 @@ final class WorkbenchSeries {
         loading = false
     }
 
-    /// A server older than the check metrics rejects their names with 400.
-    /// Then load again without them.
+    /// A server older than the check and NFS metrics rejects their names with
+    /// 400. Then load again without them.
+    private static let newer = checkMetrics + nfsMetrics
+
     private static func history(
         _ loader: any CloudHistoryLoader, host: UUID, metrics: [String], window: ClosedRange<Date>, step: Duration
     ) async throws -> RemoteHistoryResponse {
         do {
             return try await loader.window(host: host, metrics: metrics, window: window, step: step)
-        } catch RemoteClient.RemoteError.http(400, _) where metrics.contains(where: checkMetrics.contains) {
-            let older = metrics.filter { !checkMetrics.contains($0) }
+        } catch RemoteClient.RemoteError.http(400, _) where metrics.contains(where: newer.contains) {
+            let older = metrics.filter { !newer.contains($0) }
             return try await loader.window(host: host, metrics: older, window: window, step: step)
         }
     }
@@ -130,7 +141,7 @@ final class WorkbenchSeries {
     func scorePoints(thresholds t: MetricThresholds, muted: MutedSignals, linux: Bool) -> [MetricPoint] {
         var rows: [Date: [String: Double]] = [:]
         for name in ["cpu", "mem", "disk", "procs", "zombies", "pids", "files", "inodes",
-                     "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full"] + Self.checkMetrics {
+                     "mem_pressure", "psi_mem", "psi_mem_full", "psi_io_full"] + Self.checkMetrics + Self.nfsMetrics {
             for p in series[name] ?? [] { rows[p.t, default: [:]][name] = p.v }
         }
         return rows.keys.sorted().compactMap { time in
@@ -153,6 +164,8 @@ final class WorkbenchSeries {
             add("network_mounts", t[.networkMounts], muted: muted.mutes(HealthStatus.Signal.networkMounts))
             add("collector_timeouts", t[.collectorTimeouts], muted: muted.mutes(HealthStatus.Signal.collectorTimeouts))
             add("sample_time", t[.sampleTime], muted: muted.mutes(HealthStatus.Signal.sampleTime))
+            add("nfs_mounts", t[.nfsMounts], muted: muted.mutes(HealthStatus.Signal.nfsMounts))
+            add("nfs_resets", t[.nfsResets], muted: muted.mutes(HealthStatus.Signal.nfsResets))
             if linux {
                 if let some = r["psi_mem"], !muted.mutes(HealthStatus.Signal.memPressure) {
                     scores.append(HealthScore.psiScore(some: some, full: r["psi_mem_full"] ?? 0, pair: t.health.memPressure))

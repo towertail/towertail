@@ -115,6 +115,8 @@ struct WorkbenchFrame: Equatable {
             + WorkbenchSeries.checkMetrics {
             extra[name] = pts(name, name == "procs" ? vm.procCount : nil)
         }
+        extra["nfs_mounts"] = pts("nfs_mounts", vm.nfsMounts)
+        extra["nfs_resets"] = pts("nfs_resets", vm.nfsResets)
         named = extra
         latest = vm.cpu.latest?.t
         oldest = out[.cpu]?.first?.points.first?.t
@@ -150,7 +152,11 @@ struct WorkbenchFrame: Equatable {
         ]
         out[.health] = one("Score", WB.health, join(vm.healthScoreSeries, \.score))
         series = out
-        named = ["procs": clip(vm.procCount)]
+        named = [
+            "procs": clip(vm.procCount),
+            "nfs_mounts": join(vm.nfsMounts, \.nfsMounts),
+            "nfs_resets": join(vm.nfsResets, \.nfsResets),
+        ]
         latest = vm.cpu.latest?.t
         oldest = ([vm.cpu.snapshot().first?.t, older.first?.t].compactMap { $0 }).min()
     }

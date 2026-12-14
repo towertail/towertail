@@ -128,6 +128,12 @@ final class ServerStore {
         return history?.loadRange(nodeID: id, from: from, to: to, maxPoints: maxPoints) ?? []
     }
 
+    /// The span of NFS mount churn before a time. Nil for a Cloud host.
+    func nfsSpan(for id: UUID, before: Date, warn: Double) -> DateInterval? {
+        guard !isCloud(id) else { return nil }
+        return history?.nfsSpan(nodeID: id, before: before, warn: warn)
+    }
+
     /// Deletes the local rows of each Cloud host one time in each run. A
     /// host that moves to Cloud loses its SSH-era rows at the next sync.
     func clearLocalHistory(of cloudHosts: Set<UUID>) {

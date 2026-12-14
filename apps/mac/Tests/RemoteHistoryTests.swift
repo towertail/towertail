@@ -30,6 +30,18 @@ final class RemoteHistoryTests: XCTestCase {
         XCTAssertEqual(points[0].procs, 321)
     }
 
+    func testHistoryPointsMapNFSNames() throws {
+        let r = try response("""
+        "nfs_mounts":[{"ts":"2026-04-20T12:00:00Z","value":1408}],
+        "nfs_resets":[{"ts":"2026-04-20T12:00:00Z","value":1402}]
+        """)
+        let points = r.historyPoints()
+        XCTAssertEqual(points.count, 1)
+        XCTAssertEqual(points[0].nfsMounts, 1408)
+        XCTAssertEqual(points[0].nfsResets, 1402)
+        XCTAssertNil(points[0].cpu)
+    }
+
     func testHistoryPointsMissingMetricIsNil() throws {
         let r = try response(#""cpu":[{"ts":"2026-04-20T12:00:00Z","value":10},{"ts":"2026-04-20T12:00:10Z","value":20}]"#)
         let points = r.historyPoints()

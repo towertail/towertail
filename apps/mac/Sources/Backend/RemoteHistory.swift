@@ -36,6 +36,7 @@ struct RemoteHistorySeries: Decodable, Sendable {
     func historyPoints() -> [HistoryPoint] {
         struct Row {
             var cpu: Double?, mem: Double?, rx: Double?, tx: Double?, procs: Double?
+            var nfsMounts: Double?, nfsResets: Double?
         }
         var rows: [Date: Row] = [:]
         for (metric, points) in series {
@@ -47,6 +48,8 @@ struct RemoteHistorySeries: Decodable, Sendable {
                 case "net_rx": row.rx = p.value
                 case "net_tx": row.tx = p.value
                 case "procs": row.procs = p.value
+                case "nfs_mounts": row.nfsMounts = p.value
+                case "nfs_resets": row.nfsResets = p.value
                 default: continue
                 }
                 rows[p.ts] = row
@@ -66,7 +69,9 @@ struct RemoteHistorySeries: Decodable, Sendable {
                 net: net,
                 rxMBps: rxMBps,
                 txMBps: txMBps,
-                procs: r.procs
+                procs: r.procs,
+                nfsMounts: r.nfsMounts,
+                nfsResets: r.nfsResets
             )
         }
     }
