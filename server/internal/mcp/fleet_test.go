@@ -78,8 +78,8 @@ func TestGetHostTool(t *testing.T) {
 	if p := out.EffectiveLimits["procs"]; p.Unit != "count" || p.Warn != 5000 {
 		t.Errorf("procs limit = %+v", p)
 	}
-	if len(out.EffectiveLimits) != 15 {
-		t.Errorf("limits = %d metrics, want 15", len(out.EffectiveLimits))
+	if len(out.EffectiveLimits) != 18 {
+		t.Errorf("limits = %d metrics, want 18", len(out.EffectiveLimits))
 	}
 }
 

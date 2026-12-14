@@ -631,3 +631,116 @@ func TestMetricAgentsValid(t *testing.T) {
 		t.Error("agents is not a valid metric")
 	}
 }
+
+func nfsBrief(log bool, sources ...schema.NFSSource) wire.HealthBrief {
+	return wire.HealthBrief{NFS: &schema.NFSInfo{WindowS: 600, Log: log, Sources: sources}}
+}
+
+func TestHealthLimitsDefaultsNFS(t *testing.T) {
+	var th MetricThresholds
+	if err := json.Unmarshal([]byte(`{"health":{"pids":{"warn":0.5,"critical":0.6}}}`), &th); err != nil {
+		t.Fatal(err)
+	}
+	if h := th.Health; h.NFSMounts != (ThresholdPair{100, 500}) || h.NFSResets != (ThresholdPair{10, 100}) || h.KernelPanics != (ThresholdPair{1, 2}) {
+		t.Errorf("health = %+v, want the NFS defaults", h)
+	}
+}
+
+func TestHealthChecksNFS(t *testing.T) {
+	th := DefaultServerSettings().Thresholds
+	orb := schema.NFSSource{Source: "OrbStack", MountsPerH: 1408, ResetsPerH: 1402}
+	other := schema.NFSSource{Source: "nas", MountsPerH: 120, ResetsPerH: 12}
+	got := th.HealthChecks(nfsBrief(true, other, orb), nil, false)
+	want := []HealthCheck{
+		{MetricNFSMounts, wire.TintCritical, "1,408 NFS mounts/h from OrbStack"},
+		{MetricNFSResets, wire.TintCritical, "1,402 NFS resets/h from OrbStack"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("worst source: got %+v, want %+v", got, want)
+	}
+	for _, c := range got {
+		if !c.OwnAlert() || c.ScoreOnly() {
+			t.Errorf("%s: OwnAlert = %v, ScoreOnly = %v", c.Metric, c.OwnAlert(), c.ScoreOnly())
+		}
+	}
+	got = th.HealthChecks(nfsBrief(false, orb), nil, false)
+	if len(got) != 1 || got[0].Metric != MetricNFSMounts {
+		t.Errorf("no log: got %+v, want the mount check only", got)
+	}
+	got = th.HealthChecks(wire.HealthBrief{Crashes: &schema.CrashInfo{Panics7d: 1}}, nil, false)
+	want = []HealthCheck{{MetricKernelPanics, wire.TintWarn, "1 kernel panic in 7 days"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("panic: got %+v, want %+v", got, want)
+	}
+	got = th.HealthChecks(wire.HealthBrief{Crashes: &schema.CrashInfo{Panics7d: 2}}, nil, false)
+	if len(got) != 1 || got[0].Tint != wire.TintCritical || got[0].Text != "2 kernel panics in 7 days" {
+		t.Errorf("panics: got %+v", got)
+	}
+	if got := th.HealthChecks(wire.HealthBrief{Crashes: &schema.CrashInfo{}}, nil, false); got != nil {
+		t.Errorf("no panic: got %+v", got)
+	}
+	muted := MutedSignals{MetricNFSMounts, MetricNFSResets, MetricKernelPanics}
+	b := nfsBrief(true, orb)
+	b.Crashes = &schema.CrashInfo{Panics7d: 3}
+	if got := th.HealthChecks(b, muted, false); got != nil {
+		t.Errorf("muted: got %+v", got)
+	}
+}
+
+func TestNFSSourceChecks(t *testing.T) {
+	th := DefaultServerSettings().Thresholds
+	orb := schema.NFSSource{Source: "OrbStack", MountsPerH: 1408, ResetsPerH: 1402}
+	quiet := schema.NFSSource{Source: "nas", MountsPerH: 3}
+	n := &schema.NFSInfo{Log: true, Sources: []schema.NFSSource{orb, quiet}}
+	got := th.NFSSourceChecks(n, nil)
+	want := []NFSSourceCheck{
+		{"OrbStack", wire.TintCritical, 1408, 1402, "1,402 resets/h, 1,408 mounts/h from OrbStack"},
+		{"nas", wire.TintOK, 3, 0, "0 resets/h, 3 mounts/h from nas"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	got = th.NFSSourceChecks(n, MutedSignals{MetricNFSResets})
+	if got[0].Tint != wire.TintCritical || got[0].Text != "1,408 mounts/h from OrbStack" {
+		t.Errorf("muted resets: got %+v, want mounts only", got[0])
+	}
+	resetsOnly := &schema.NFSInfo{Log: true, Sources: []schema.NFSSource{{Source: "OrbStack", MountsPerH: 50, ResetsPerH: 20}}}
+	if got := th.NFSSourceChecks(resetsOnly, nil); got[0].Tint != wire.TintWarn {
+		t.Errorf("resets warn: got %+v", got[0])
+	}
+	if got := th.NFSSourceChecks(resetsOnly, MutedSignals{MetricNFSResets}); got[0].Tint != wire.TintOK {
+		t.Errorf("muted resets: got %+v, want ok", got[0])
+	}
+	n.Log = false
+	if got := th.NFSSourceChecks(n, nil); got[0].Text != "1,408 mounts/h from OrbStack" {
+		t.Errorf("no log: got %+v", got[0])
+	}
+	if got := th.NFSSourceChecks(n, MutedSignals{MetricNFSMounts}); len(got) != 0 {
+		t.Errorf("both off: got %+v", got)
+	}
+	if got := th.NFSSourceChecks(nil, nil); got != nil {
+		t.Errorf("nil: got %+v", got)
+	}
+}
+
+func TestThresholdOverridesNFS(t *testing.T) {
+	g := DefaultServerSettings().Thresholds
+	for m, p := range map[ThresholdMetric]ThresholdPair{
+		MetricNFSMounts: {20, 40}, MetricNFSResets: {2, 4}, MetricKernelPanics: {2, 3},
+	} {
+		if !m.Valid() {
+			t.Errorf("%s: not valid", m)
+		}
+		var o ThresholdOverrides
+		o.SetPair(m, &p)
+		if err := o.Validate(); err != nil {
+			t.Errorf("%s: %v", m, err)
+		}
+		if got := o.Applied(g).Pair(m); got != p {
+			t.Errorf("%s: applied = %+v, want %+v", m, got, p)
+		}
+		if o.IsEmpty() || o.Pair(m) == nil {
+			t.Errorf("%s: not set", m)
+		}
+	}
+}

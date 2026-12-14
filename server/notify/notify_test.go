@@ -81,6 +81,34 @@ func TestTitleAgentSession(t *testing.T) {
 	}
 }
 
+func TestAlertTitleNFS(t *testing.T) {
+	for _, tc := range []struct {
+		a     Alert
+		title string
+	}{
+		{Alert{NodeName: "mbp", Metric: "nfs", Instance: "OrbStack", To: wire.TintCritical}, "mbp: NFS server drops connections (OrbStack)"},
+		{Alert{NodeName: "mbp", Metric: "nfs", Instance: "OrbStack", From: wire.TintCritical, To: wire.TintOK}, "mbp: NFS server OrbStack is stable again"},
+		{Alert{NodeName: "mbp", Metric: "kernel_panics", To: wire.TintWarn}, "mbp: kernel panic"},
+		{Alert{NodeName: "mbp", Metric: "kernel_panics", From: wire.TintWarn, To: wire.TintOK}, "mbp: no kernel panic in 7 days"},
+	} {
+		if got := tc.a.Title(); got != tc.title {
+			t.Errorf("title = %q, want %q", got, tc.title)
+		}
+	}
+}
+
+func TestAlertTextNFSDetail(t *testing.T) {
+	detail := "1,402 resets/h, 1,408 mounts/h from OrbStack"
+	a := Alert{NodeName: "mbp", Metric: "nfs", Instance: "OrbStack", To: wire.TintCritical, Value: 1408, Detail: detail}
+	if got := a.Text(); got != detail {
+		t.Errorf("text = %q, want %q", got, detail)
+	}
+	a.Repeat = true
+	if got := a.Text(); got != "Still open. "+detail {
+		t.Errorf("repeat text = %q", got)
+	}
+}
+
 func TestAlertTitleFlapping(t *testing.T) {
 	a := Alert{NodeName: "mbp", Metric: "reachability", Reason: ReasonFlapping, From: wire.TintOK, To: wire.TintCritical, Value: 70, Count: 4}
 	if got := a.Title(); got != "mbp: is flapping" {

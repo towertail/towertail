@@ -95,6 +95,8 @@ type Engine struct {
 	sent     map[sentKey]time.Time
 	procs    map[nodeKey]*procTracker
 	agents   map[nodeKey]*agentTracker
+	// nfsSources holds the sources that have an nfs/<source> state.
+	nfsSources map[nodeKey]map[string]bool
 	// detail asks the sampler for the trace of an agent alert. It can be nil.
 	detail DetailRequester
 	// open holds the alert (incident) of each key that is not ok.
@@ -132,21 +134,22 @@ func New(log *slog.Logger, clock Clock, sink EventSink, st Store, cfg Config, no
 		clock = realClock{}
 	}
 	return &Engine{
-		log:       log,
-		clock:     clock,
-		sink:      sink,
-		store:     st,
-		config:    cfg,
-		notifiers: notifiers,
-		cache:     map[uuid.UUID]cachedSettings{},
-		states:    map[stateKey]*metricState{},
-		seen:      map[nodeKey]*nodeSeen{},
-		expected:  map[nodeKey]time.Time{},
-		sent:      map[sentKey]time.Time{},
-		procs:     map[nodeKey]*procTracker{},
-		agents:    map[nodeKey]*agentTracker{},
-		open:      map[stateKey]*openAlert{},
-		flaps:     newFlapGuard(),
+		log:        log,
+		clock:      clock,
+		sink:       sink,
+		store:      st,
+		config:     cfg,
+		notifiers:  notifiers,
+		cache:      map[uuid.UUID]cachedSettings{},
+		states:     map[stateKey]*metricState{},
+		seen:       map[nodeKey]*nodeSeen{},
+		expected:   map[nodeKey]time.Time{},
+		sent:       map[sentKey]time.Time{},
+		procs:      map[nodeKey]*procTracker{},
+		agents:     map[nodeKey]*agentTracker{},
+		nfsSources: map[nodeKey]map[string]bool{},
+		open:       map[stateKey]*openAlert{},
+		flaps:      newFlapGuard(),
 	}
 }
 
@@ -263,9 +266,20 @@ func (e *Engine) Evaluate(ctx context.Context, orgID, nodeID uuid.UUID, node *st
 	if r.Health != nil {
 		k := stateKey{org: orgID, node: nodeID, metric: metricHealth}
 		kernelOnly := host.Thresholds != nil && host.Thresholds.MemPressure != nil
-		checks := slices.DeleteFunc(rules.Thresholds.HealthChecks(*r.Health, rules.Muted, kernelOnly), store.HealthCheck.ScoreOnly)
+		checks := slices.DeleteFunc(rules.Thresholds.HealthChecks(*r.Health, rules.Muted, kernelOnly), func(c store.HealthCheck) bool {
+			return c.ScoreOnly() || c.OwnAlert()
+		})
 		if ch, ok := e.evalHealth(k, checks, healthMuteSig(rules.Muted), rules.Alerts.Health, tolerance, at, debounce); ok {
 			changes = append(changes, ch)
+		}
+		nfsMuted := rules.Muted.Has(store.MetricNFSMounts) && rules.Muted.Has(store.MetricNFSResets)
+		nfsChecks := rules.Thresholds.NFSSourceChecks(r.Health.NFS, rules.Muted)
+		changes = append(changes, e.evalNFS(orgID, nodeID, nfsChecks, nfsMuted, tolerance, at, debounce)...)
+		if c := r.Health.Crashes; c != nil {
+			pair := rules.Thresholds.Pair(store.MetricKernelPanics)
+			if ch, ok := e.evalPanics(orgID, nodeID, c, pair, rules.Muted.Has(store.MetricKernelPanics), at); ok {
+				changes = append(changes, ch)
+			}
 		}
 	}
 	e.stateMu.Unlock()
@@ -557,7 +571,7 @@ func (e *Engine) evalMetric(k stateKey, value float64, limits store.ThresholdPai
 func healthMuteSig(m store.MutedSignals) string {
 	var names []string
 	for _, h := range store.HealthMetrics {
-		if m.Has(h) && !slices.Contains(store.ScoreOnlyMetrics, h) {
+		if m.Has(h) && !slices.Contains(store.ScoreOnlyMetrics, h) && !slices.Contains(store.OwnAlertMetrics, h) {
 			names = append(names, string(h))
 		}
 	}
@@ -873,11 +887,15 @@ func (e *Engine) flagsAllow(cfg store.ServerSettings, node *store.Node, metric s
 }
 
 // notifyLevelAllows applies the notify level of cpu, mem, disk and health.
-// Other metrics have no level.
+// The NFS and kernel panic alerts use the level of health. Other metrics have
+// no level.
 func notifyLevelAllows(cfg store.ServerSettings, node *store.Node, metric string, tint Tint) bool {
 	var host store.HostRules
 	if node != nil {
 		host = node.Rules()
+	}
+	if metric == metricNFS || metric == metricKernelPanics {
+		metric = metricHealth
 	}
 	rule, ok := cfg.Rules().For(host).Alerts.For(metric)
 	return !ok || rule.Notify.Allows(tint)

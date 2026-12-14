@@ -47,3 +47,16 @@ func TestAlertFromRowAgent(t *testing.T) {
 		t.Errorf("agent = %+v", a.Agent)
 	}
 }
+
+func TestAlertFromRowSource(t *testing.T) {
+	a := AlertFromRow(clickhouse.AlertRow{
+		Kind: "threshold_crossed", Metric: "nfs/OrbStack", Tint: "critical",
+		Payload: `{"value":1408,"source":"OrbStack","mounts_per_h":1408,"resets_per_h":1402}`,
+	}, clickhouse.AlertMark{})
+	if a.Source != "OrbStack" || a.Metric != "nfs/OrbStack" || a.Value != 1408 {
+		t.Errorf("alert = %+v", a)
+	}
+	if a := AlertFromRow(clickhouse.AlertRow{Kind: "threshold_crossed", Metric: "cpu", Payload: `{"value":1}`}, clickhouse.AlertMark{}); a.Source != "" {
+		t.Errorf("source = %q, want empty", a.Source)
+	}
+}

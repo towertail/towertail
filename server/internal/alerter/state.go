@@ -14,6 +14,8 @@ import (
 const (
 	metricReachability = "reachability"
 	metricHealth       = "health"
+	metricNFS          = "nfs"
+	metricKernelPanics = "kernel_panics"
 	// restoreWindow is how far back Load reads the state.
 	restoreWindow = 24 * time.Hour
 	// defaultInterval is the sample interval until the alerter learns one.
@@ -301,6 +303,9 @@ func (e *Engine) Load(ctx context.Context) error {
 		k := stateKey{org: r.OrgID, node: r.NodeID, metric: r.Metric}
 		if _, ok := e.states[k]; !ok {
 			e.states[k] = newMetricState(Tint(r.Tint), r.TS)
+			if src, ok := strings.CutPrefix(r.Metric, metricNFS+"/"); ok {
+				e.trackNFS(nodeKey{org: r.OrgID, node: r.NodeID}, src)
+			}
 		}
 		if _, ok := e.open[k]; !ok && Tint(r.Tint) != TintOK {
 			e.open[k] = &openAlert{id: r.AlertID, tint: Tint(r.Tint), last: restoredChange(k, Tint(r.Tint), r.TS)}

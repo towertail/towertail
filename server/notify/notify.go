@@ -35,7 +35,7 @@ type Alert struct {
 	NodeName string
 	// Tags are the tags of the node, for routing.
 	Tags   []string
-	Metric string // cpu, mem, disk, reachability, long_proc, agent_session, agent_total
+	Metric string // cpu, mem, disk, reachability, long_proc, agent_session, agent_total, nfs, kernel_panics
 	// Instance tells apart the alerts of one metric, for example one
 	// process of long_proc or one limit of agent_session. It is empty for
 	// the other metrics.
@@ -45,7 +45,8 @@ type Alert struct {
 	// is the seconds of the outage: the time without a sample, or the
 	// down time when the host is back. For long_proc it is the CPU
 	// percent of the process (top convention). For agent_session it is the
-	// value of the limit: CPU percent, or a ratio of the host.
+	// value of the limit: CPU percent, or a ratio of the host. For nfs it is
+	// the larger rate in one hour. For kernel_panics it is the count in 7 days.
 	Value float64
 	// Reason tells apart the reachability alerts: stopped_reporting,
 	// never_reported, flapping or flap_ended. It is empty for the other
@@ -100,6 +101,8 @@ var metricLabels = map[string]string{
 	"long_proc":     "Long-running process",
 	"agent_session": "AI session over limit",
 	"agent_total":   "AI sessions use too much CPU",
+	"nfs":           "NFS server drops connections",
+	"kernel_panics": "Kernel panic",
 }
 
 // Title is one short line, for example "web-1: CPU critical".
@@ -128,6 +131,14 @@ func (a Alert) Title() string {
 		what = "AI sessions back under the limit"
 	case a.Metric == "agent_session" || a.Metric == "agent_total":
 		what = a.MetricLabel()
+	case a.Metric == "nfs" && a.To == wire.TintOK:
+		what = "NFS server " + a.Instance + " is stable again"
+	case a.Metric == "nfs":
+		what = a.MetricLabel() + " (" + a.Instance + ")"
+	case a.Metric == "kernel_panics" && a.To == wire.TintOK:
+		what = "no kernel panic in 7 days"
+	case a.Metric == "kernel_panics":
+		what = "kernel panic"
 	case a.To == wire.TintOK:
 		what = a.MetricLabel() + " back to ok"
 	default:

@@ -427,3 +427,40 @@ func TestSummaryHealthBriefNewParts(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthBriefKeepsDockerRuntime(t *testing.T) {
+	s := loadSample(t, []byte(full))
+	rt := &schema.DockerRuntime{Name: schema.RuntimeOrbStack, State: schema.RuntimeStopped}
+	s.Health.Docker = &schema.DockerInfo{CollectedTS: "2026-10-17T12:00:00.000Z", Error: "no socket", Runtime: rt}
+	d := s.Summary().Health.Docker
+	if d == nil || d.Error != "no socket" || d.Runtime == nil || d.Runtime.State != schema.RuntimeStopped || d.CollectedTS != "" {
+		t.Errorf("docker = %+v, want the error and the runtime", d)
+	}
+	s.Health.Docker.Runtime = nil
+	if d := s.Summary().Health.Docker; d != nil {
+		t.Errorf("docker with error and no runtime = %+v, want nil", d)
+	}
+}
+
+func TestHealthBriefNFS(t *testing.T) {
+	s := loadSample(t, []byte(full))
+	s.Health.NFS = &schema.NFSInfo{WindowS: 600, Log: true, Sources: []schema.NFSSource{{Source: "OrbStack", MountsPerH: 1408, ResetsPerH: 1402}}}
+	s.Health.Crashes = &schema.CrashInfo{Panics7d: 1, Panics: []schema.PanicReport{{TS: "2026-12-14T06:28:38Z", Message: "x", Kext: "com.apple.filesystems.nfs"}}}
+	h := s.Summary().Health
+	if h.NFS == nil || h.NFS.Sources[0].ResetsPerH != 1402 || h.Crashes == nil || h.Crashes.Panics[0].Kext != "com.apple.filesystems.nfs" {
+		t.Errorf("brief = %+v", h)
+	}
+	b, _ := json.Marshal(h)
+	for _, k := range []string{`"nfs"`, `"crashes"`, `"mounts_per_h"`, `"panics_7d"`} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("brief JSON has no %s: %s", k, b)
+		}
+	}
+	s.Health.NFS, s.Health.Crashes = nil, nil
+	b, _ = json.Marshal(s.Summary().Health)
+	for _, k := range []string{`"nfs"`, `"crashes"`} {
+		if bytes.Contains(b, []byte(k)) {
+			t.Errorf("brief with no parts has %s: %s", k, b)
+		}
+	}
+}

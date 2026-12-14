@@ -81,6 +81,7 @@ type alertPayload struct {
 	Cwd       string     `json:"cwd"`
 	Repo      string     `json:"repo"`
 	Parent    string     `json:"parent"`
+	Source    string     `json:"source"`
 }
 
 // proc gives the process of a long_process payload, or nil when the
@@ -163,6 +164,7 @@ func AlertFromRow(r clickhouse.AlertRow, m clickhouse.AlertMark) wire.Alert {
 		AckedBy:      m.AckedBy,
 		AckedAt:      m.AckedAt,
 		SnoozedUntil: m.SnoozedUntil,
+		Source:       p.Source,
 	}
 	switch r.Kind {
 	case "long_process":

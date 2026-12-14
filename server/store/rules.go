@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/wire"
 )
@@ -44,6 +45,10 @@ const (
 	MetricNetworkMounts     ThresholdMetric = "networkMounts"
 	MetricCollectorTimeouts ThresholdMetric = "collectorTimeouts"
 	MetricSampleTime        ThresholdMetric = "sampleTime"
+	// The next three checks have their own alerts: see OwnAlertMetrics.
+	MetricNFSMounts    ThresholdMetric = "nfsMounts"
+	MetricNFSResets    ThresholdMetric = "nfsResets"
+	MetricKernelPanics ThresholdMetric = "kernelPanics"
 	// MetricLong is the long-running process alert. It has no pair.
 	MetricLong ThresholdMetric = "long"
 	// MetricAgents is the AI session alert. It has no pair.
@@ -53,11 +58,18 @@ const (
 var (
 	// UsageMetrics are the metrics with their own alert rule.
 	UsageMetrics = []ThresholdMetric{MetricCPU, MetricMem, MetricDisk}
-	// HealthMetrics are the checks of the health alert.
+	// HealthMetrics are the health checks. The combined health alert leaves out
+	// the score-only and own-alert checks.
 	HealthMetrics = []ThresholdMetric{
 		MetricProcs, MetricZombies, MetricPIDs, MetricFiles, MetricInodes, MetricMemPressure, MetricIOPressure,
 		MetricDockerVolumes, MetricDockerSpace, MetricNetworkMounts, MetricCollectorTimeouts, MetricSampleTime,
+		MetricNFSMounts, MetricNFSResets, MetricKernelPanics,
 	}
+	// OwnAlertMetrics are the checks that add to the health score and show
+	// in the check list, but not in the combined health alert. The NFS
+	// checks open one alert for each source (metric nfs/<source>). The
+	// panic check opens the kernel_panics alert.
+	OwnAlertMetrics = []ThresholdMetric{MetricNFSMounts, MetricNFSResets, MetricKernelPanics}
 	// ScoreOnlyMetrics are the checks that add to the health score and show
 	// in the check list, but open no alert and send no notification.
 	// Remove this list when these checks may alert.
@@ -86,6 +98,10 @@ func (m ThresholdMetric) Fraction() bool {
 
 func (m ThresholdMetric) percent() bool { return m == MetricMemPressure || m == MetricIOPressure }
 
+// NFSSustainSeconds is the time that an NFS rate must stay over its limit
+// before the NFS alert opens.
+const NFSSustainSeconds = 600
+
 // Default counts of the health checks.
 const (
 	DefaultProcsWarn       = 5000
@@ -111,6 +127,18 @@ func (p ThresholdPair) Validate(fraction bool) error {
 		return invalidRules("critical must not be more than 1")
 	}
 	return nil
+}
+
+// tint gives the level of a value: critical at or over critical, warn at or
+// over warn.
+func (p ThresholdPair) tint(v float64) wire.Tint {
+	switch {
+	case v >= p.Critical:
+		return wire.TintCritical
+	case v >= p.Warn:
+		return wire.TintWarn
+	}
+	return wire.TintOK
 }
 
 func (p ThresholdPair) validate(m ThresholdMetric) error {
@@ -139,6 +167,11 @@ type HealthLimits struct {
 	NetworkMounts     ThresholdPair `json:"networkMounts"`
 	CollectorTimeouts ThresholdPair `json:"collectorTimeouts"`
 	SampleTime        ThresholdPair `json:"sampleTime"`
+	// NFSMounts and NFSResets are counts in one hour. KernelPanics is a
+	// count in 7 days.
+	NFSMounts    ThresholdPair `json:"nfsMounts"`
+	NFSResets    ThresholdPair `json:"nfsResets"`
+	KernelPanics ThresholdPair `json:"kernelPanics"`
 }
 
 func DefaultHealthLimits() HealthLimits {
@@ -155,6 +188,10 @@ func DefaultHealthLimits() HealthLimits {
 		NetworkMounts:     ThresholdPair{100, 250},
 		CollectorTimeouts: ThresholdPair{1, 3},
 		SampleTime:        ThresholdPair{5, 10},
+
+		NFSMounts:    ThresholdPair{100, 500},
+		NFSResets:    ThresholdPair{10, 100},
+		KernelPanics: ThresholdPair{1, 2},
 	}
 }
 
@@ -246,6 +283,12 @@ func (t MetricThresholds) Pair(m ThresholdMetric) ThresholdPair {
 		return t.Health.CollectorTimeouts
 	case MetricSampleTime:
 		return t.Health.SampleTime
+	case MetricNFSMounts:
+		return t.Health.NFSMounts
+	case MetricNFSResets:
+		return t.Health.NFSResets
+	case MetricKernelPanics:
+		return t.Health.KernelPanics
 	}
 	return ThresholdPair{}
 }
@@ -285,6 +328,12 @@ func (t *MetricThresholds) setPair(m ThresholdMetric, p ThresholdPair) {
 		t.Health.CollectorTimeouts = p
 	case MetricSampleTime:
 		t.Health.SampleTime = p
+	case MetricNFSMounts:
+		t.Health.NFSMounts = p
+	case MetricNFSResets:
+		t.Health.NFSResets = p
+	case MetricKernelPanics:
+		t.Health.KernelPanics = p
 	}
 }
 
@@ -320,6 +369,10 @@ type ThresholdOverrides struct {
 	NetworkMounts     *ThresholdPair `json:"networkMounts,omitempty"`
 	CollectorTimeouts *ThresholdPair `json:"collectorTimeouts,omitempty"`
 	SampleTime        *ThresholdPair `json:"sampleTime,omitempty"`
+
+	NFSMounts    *ThresholdPair `json:"nfsMounts,omitempty"`
+	NFSResets    *ThresholdPair `json:"nfsResets,omitempty"`
+	KernelPanics *ThresholdPair `json:"kernelPanics,omitempty"`
 }
 
 func (o *ThresholdOverrides) slot(m ThresholdMetric) **ThresholdPair {
@@ -354,6 +407,12 @@ func (o *ThresholdOverrides) slot(m ThresholdMetric) **ThresholdPair {
 		return &o.CollectorTimeouts
 	case MetricSampleTime:
 		return &o.SampleTime
+	case MetricNFSMounts:
+		return &o.NFSMounts
+	case MetricNFSResets:
+		return &o.NFSResets
+	case MetricKernelPanics:
+		return &o.KernelPanics
 	}
 	return nil
 }
@@ -823,6 +882,10 @@ type HealthCheck struct {
 // alert.
 func (c HealthCheck) ScoreOnly() bool { return slices.Contains(ScoreOnlyMetrics, c.Metric) }
 
+// OwnAlert reports whether the check has its own alert. The combined health
+// alert leaves it out.
+func (c HealthCheck) OwnAlert() bool { return slices.Contains(OwnAlertMetrics, c.Metric) }
+
 // HealthChecks gives the checks of the health brief that are over their
 // limits, critical first. Muted checks are left out. It follows the Mac
 // rules. kernelCriticalOnly is true when the host overrides memory
@@ -836,15 +899,7 @@ func (t MetricThresholds) HealthChecks(h wire.HealthBrief, muted MutedSignals, k
 			out = append(out, HealthCheck{Metric: m, Tint: tint, Text: text})
 		}
 	}
-	level := func(v float64, p ThresholdPair) wire.Tint {
-		switch {
-		case v >= p.Critical:
-			return wire.TintCritical
-		case v >= p.Warn:
-			return wire.TintWarn
-		}
-		return wire.TintOK
-	}
+	level := func(v float64, p ThresholdPair) wire.Tint { return p.tint(v) }
 	pct := func(f float64) string { return strconv.Itoa(int(math.Round(f*100))) + "%" }
 	whole := func(v float64) string { return strconv.Itoa(int(math.Round(v))) + "%" }
 
@@ -902,10 +957,86 @@ func (t MetricThresholds) HealthChecks(h wire.HealthBrief, muted MutedSignals, k
 		sec := float64(s.SampleMs) / 1000
 		add(MetricSampleTime, level(sec, t.Health.SampleTime), "Sample took "+strconv.FormatFloat(sec, 'f', 1, 64)+" s")
 	}
+	if n := h.NFS; n != nil {
+		var mounts, resets *schema.NFSSource
+		for i, s := range n.Sources {
+			if mounts == nil || s.MountsPerH > mounts.MountsPerH {
+				mounts = &n.Sources[i]
+			}
+			if resets == nil || s.ResetsPerH > resets.ResetsPerH {
+				resets = &n.Sources[i]
+			}
+		}
+		if mounts != nil {
+			add(MetricNFSMounts, level(float64(mounts.MountsPerH), t.Health.NFSMounts),
+				groupInt(mounts.MountsPerH)+" NFS mounts/h from "+mounts.Source)
+		}
+		if resets != nil && n.Log {
+			add(MetricNFSResets, level(float64(resets.ResetsPerH), t.Health.NFSResets),
+				groupInt(resets.ResetsPerH)+" NFS resets/h from "+resets.Source)
+		}
+	}
+	if c := h.Crashes; c != nil {
+		text := groupInt(c.Panics7d) + " kernel panics in 7 days"
+		if c.Panics7d == 1 {
+			text = "1 kernel panic in 7 days"
+		}
+		add(MetricKernelPanics, level(float64(c.Panics7d), t.Health.KernelPanics), text)
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].Tint == wire.TintCritical && out[j].Tint != wire.TintCritical
 	})
 	return out
+}
+
+// NFSSourceCheck is the level of one NFS source. Tint is the worse of the
+// mount level and the reset level, and ok when the source is under both
+// warn limits.
+type NFSSourceCheck struct {
+	Source     string
+	Tint       wire.Tint
+	MountsPerH int
+	ResetsPerH int
+	Text       string
+}
+
+// NFSSourceChecks gives one check for each source. A muted nfsMounts or
+// nfsResets leaves its rate out of the level and the text. The reset rate
+// counts only when the kernel log was read.
+func (t MetricThresholds) NFSSourceChecks(n *schema.NFSInfo, muted MutedSignals) []NFSSourceCheck {
+	if n == nil {
+		return nil
+	}
+	useMounts, useResets := !muted.Has(MetricNFSMounts), n.Log && !muted.Has(MetricNFSResets)
+	out := make([]NFSSourceCheck, 0, len(n.Sources))
+	for _, s := range n.Sources {
+		c := NFSSourceCheck{Source: s.Source, Tint: wire.TintOK, MountsPerH: s.MountsPerH, ResetsPerH: s.ResetsPerH}
+		var parts []string
+		if useResets {
+			c.Tint = worseTint(c.Tint, t.Health.NFSResets.tint(float64(s.ResetsPerH)))
+			parts = append(parts, groupInt(s.ResetsPerH)+" resets/h")
+		}
+		if useMounts {
+			c.Tint = worseTint(c.Tint, t.Health.NFSMounts.tint(float64(s.MountsPerH)))
+			parts = append(parts, groupInt(s.MountsPerH)+" mounts/h")
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		c.Text = strings.Join(parts, ", ") + " from " + s.Source
+		out = append(out, c)
+	}
+	return out
+}
+
+func worseTint(a, b wire.Tint) wire.Tint {
+	if a == wire.TintCritical || b == wire.TintCritical {
+		return wire.TintCritical
+	}
+	if a == wire.TintWarn || b == wire.TintWarn {
+		return wire.TintWarn
+	}
+	return wire.TintOK
 }
 
 // gigabytes writes bytes in decimal GB with one digit.

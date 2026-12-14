@@ -34,7 +34,7 @@ func TestHostRules(t *testing.T) {
 	if org.Org.Thresholds["cpu"].Warn != 0.75 || org.Org.CooldownSeconds != 600 || org.Org.Alerts.CPU.SustainSeconds != 300 || org.Org.LongProc.CPUPct != 50 {
 		t.Fatalf("org = %+v", org.Org)
 	}
-	if org.Units["cpu"] != "ratio 0 to 1" || org.Units["procs"] != "count" || org.Units["memPressure"] != "percent" || len(org.Units) != 15 || len(org.Org.Thresholds) != 15 {
+	if org.Units["cpu"] != "ratio 0 to 1" || org.Units["procs"] != "count" || org.Units["memPressure"] != "percent" || org.Units["nfsMounts"] != "per hour" || org.Units["kernelPanics"] != "count in 7 days" || len(org.Units) != 18 || len(org.Org.Thresholds) != 18 {
 		t.Fatalf("units = %v", org.Units)
 	}
 

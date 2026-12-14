@@ -51,7 +51,8 @@ func (f HostFacts) Same(o HostFacts) bool {
 }
 
 // HealthBrief is schema.HealthInfo without ZombieParents, plus the worst
-// inode ratio of all mounts. Docker has no CollectedTS. Sampler has no
+// inode ratio of all mounts. Docker has no CollectedTS, and a Docker block
+// with an error stays only when it has a runtime. Sampler has no
 // Collectors and a SampleMs in steps of 500 ms. The hub sends the brief
 // only when it changes, so these fields must not change in each sample.
 type HealthBrief struct {
@@ -68,6 +69,8 @@ type HealthBrief struct {
 	Mounts         *schema.MountInfo   `json:"mounts,omitempty"`
 	Docker         *schema.DockerInfo  `json:"docker,omitempty"`
 	Sampler        *schema.SamplerInfo `json:"sampler,omitempty"`
+	NFS            *schema.NFSInfo     `json:"nfs,omitempty"`
+	Crashes        *schema.CrashInfo   `json:"crashes,omitempty"`
 }
 
 // LiveSummary is the short sample of a leased host. cpu is a percent
@@ -235,7 +238,8 @@ func (s Sample) healthBrief() *HealthBrief {
 		}
 	}
 	b.Mounts = h.Mounts
-	if d := h.Docker; d != nil && d.Error == "" {
+	b.NFS, b.Crashes = h.NFS, h.Crashes
+	if d := h.Docker; d != nil && (d.Error == "" || d.Runtime != nil) {
 		c := *d
 		c.CollectedTS = ""
 		b.Docker = &c

@@ -568,6 +568,8 @@ type Alert struct {
 	Proc         *AlertProc `json:"proc,omitempty"`
 	// Agent is the AI session of an agent_session alert.
 	Agent *AlertAgent `json:"agent,omitempty"`
+	// Source is the NFS server of an nfs alert.
+	Source string `json:"source,omitempty"`
 	// The fields below are set by the alerts page (GET /v1/alerts with
 	// state) and by GET /v1/alerts/{id}. The old lists leave them empty.
 	// Start is the first event of the alert and End the change back to ok.

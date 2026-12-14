@@ -93,26 +93,29 @@ func note(name, text string) ReferenceFact { return ReferenceFact{Name: name, Te
 
 // metricFacts gives the unit and the meaning of each history metric.
 var metricFacts = map[string]struct{ unit, text string }{
-	"cpu":          {"percent", "CPU use of the whole host, 0 to 100."},
-	"mem":          {"ratio 0 to 1", "Used memory divided by total memory."},
-	"net_rx":       {"bytes each second", "Bytes received on all interfaces."},
-	"net_tx":       {"bytes each second", "Bytes sent on all interfaces."},
-	"disk_read":    {"bytes each second", "Bytes read from all disks."},
-	"disk_write":   {"bytes each second", "Bytes written to all disks."},
-	"load":         {"load average", "The same as load_1."},
-	"load_1":       {"load average", "The load average of the last minute."},
-	"procs":        {"count", "The number of processes."},
-	"disk":         {"ratio 0 to 1", "The use of the fullest mount."},
-	"inodes":       {"ratio 0 to 1", "Inode use of the mount with the highest inode use."},
-	"zombies":      {"count", "The number of zombie processes."},
-	"pids":         {"ratio 0 to 1", "Used process IDs divided by the limit."},
-	"files":        {"ratio 0 to 1", "Open files divided by the limit."},
-	"psi_cpu":      {"percent", "Linux pressure stall time of CPU (some)."},
-	"psi_mem":      {"percent", "Linux pressure stall time of memory (some). The rule metric memPressure compares its warn limit with it."},
-	"psi_mem_full": {"percent", "Linux pressure stall time of memory (full). The rule metric memPressure compares its critical limit with it."},
-	"psi_io":       {"percent", "Linux pressure stall time of I/O (some)."},
-	"psi_io_full":  {"percent", "Linux pressure stall time of I/O (full). The rule metric ioPressure compares both limits with it."},
-	"mem_pressure": {"percent", "Memory pressure of a Mac, 0 to 100. The rule metric memPressure uses the Mac pair (macMemPressure) for it."},
+	"cpu":           {"percent", "CPU use of the whole host, 0 to 100."},
+	"mem":           {"ratio 0 to 1", "Used memory divided by total memory."},
+	"net_rx":        {"bytes each second", "Bytes received on all interfaces."},
+	"net_tx":        {"bytes each second", "Bytes sent on all interfaces."},
+	"disk_read":     {"bytes each second", "Bytes read from all disks."},
+	"disk_write":    {"bytes each second", "Bytes written to all disks."},
+	"load":          {"load average", "The same as load_1."},
+	"load_1":        {"load average", "The load average of the last minute."},
+	"procs":         {"count", "The number of processes."},
+	"disk":          {"ratio 0 to 1", "The use of the fullest mount."},
+	"inodes":        {"ratio 0 to 1", "Inode use of the mount with the highest inode use."},
+	"zombies":       {"count", "The number of zombie processes."},
+	"pids":          {"ratio 0 to 1", "Used process IDs divided by the limit."},
+	"files":         {"ratio 0 to 1", "Open files divided by the limit."},
+	"psi_cpu":       {"percent", "Linux pressure stall time of CPU (some)."},
+	"psi_mem":       {"percent", "Linux pressure stall time of memory (some). The rule metric memPressure compares its warn limit with it."},
+	"psi_mem_full":  {"percent", "Linux pressure stall time of memory (full). The rule metric memPressure compares its critical limit with it."},
+	"psi_io":        {"percent", "Linux pressure stall time of I/O (some)."},
+	"psi_io_full":   {"percent", "Linux pressure stall time of I/O (full). The rule metric ioPressure compares both limits with it."},
+	"mem_pressure":  {"percent", "Memory pressure of a Mac, 0 to 100. The rule metric memPressure uses the Mac pair (macMemPressure) for it."},
+	"nfs_mounts":    {"per hour", "NFS mounts and failed NFS mounts in one hour, from all NFS servers. The rule metric nfsMounts compares each server with its limits."},
+	"nfs_resets":    {"per hour", "NFS connection resets in one hour, from all NFS servers. The rule metric nfsResets compares each server with its limits."},
+	"kernel_panics": {"count", "Kernel panics of the last 7 days. The rule metric kernelPanics compares it with its limits."},
 }
 
 func (Reference) metrics() []ReferenceFact {
@@ -133,6 +136,10 @@ func thresholdUnit(m store.ThresholdMetric) string {
 		return "bytes"
 	case m == store.MetricSampleTime:
 		return "seconds"
+	case m == store.MetricNFSMounts || m == store.MetricNFSResets:
+		return "per hour"
+	case m == store.MetricKernelPanics:
+		return "count in 7 days"
 	case m.Fraction():
 		return "ratio 0 to 1"
 	}
@@ -170,6 +177,10 @@ func (r Reference) thresholds() []ReferenceFact {
 		note("notify.levels", `notify is "off" (none), "critical" (critical only) or "all" (warn and critical).`),
 		note("memPressure", "On Linux, memPressure compares warn with psi_mem and critical with psi_mem_full. On a Mac it uses the pair macMemPressure."),
 		note("ioPressure", "ioPressure compares both limits with psi_io_full."),
+		note("nfsMounts", "nfsMounts is the number of NFS mounts and failed NFS mounts in one hour. The check looks at each NFS server (source) alone. The limit must hold for 10 minutes."),
+		note("nfsResets", "nfsResets is the number of NFS connection resets in one hour. It needs the kernel log reader of the sampler. The limit must hold for 10 minutes."),
+		note("kernelPanics", "kernelPanics is the number of kernel panics in the last 7 days. The alert opens at once."),
+		note("ownAlerts", "nfsMounts, nfsResets and kernelPanics are not part of the health alert. They open the alerts nfs (one for each NFS server) and kernel_panics. Both use the notify level of health. A mute of these metrics stops their alerts."),
 		note("sources", `A host rule replaces the org rule of the same metric. The source of an effective rule is "org" or "host".`),
 	)
 }
@@ -180,7 +191,7 @@ func (Reference) alerts() []ReferenceFact {
 		note("states", "open: not resolved. acked: a user acknowledged it. snoozed: notifications are paused until a time. resolved: the metric returned to ok."),
 		note("action", "The filter state action means open, not acked and not snoozed."),
 		note("tints", "warn and critical. The severity of an alert is its worst tint."),
-		note("kinds", "cpu, mem and disk are usage alerts. health groups the health checks. long is a long-running process. nodata means the host stopped reporting."),
+		note("kinds", "cpu, mem and disk are usage alerts. health groups the health checks, and also the nfs and kernel_panics alerts. long is a long-running process. nodata means the host stopped reporting."),
 		num("range.max", query.MaxAlertDays, "days", "The longest range of the alert list."),
 		num("retention", 365, "days", "The server keeps alert events and the alert log for 365 days. The plan can shorten the history that a call reads."),
 		note("flapping", "A host and metric flaps when it has 3 or more alerts in the range and the median alert length is under 15 minutes."),
