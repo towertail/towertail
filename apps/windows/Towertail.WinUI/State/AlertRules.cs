@@ -414,6 +414,7 @@ public enum AlertSignal
 {
     Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure, Long,
     DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+    NfsMounts, NfsResets, KernelPanics,
 }
 
 /// <summary>

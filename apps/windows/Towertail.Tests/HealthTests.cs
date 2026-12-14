@@ -339,6 +339,62 @@ public sealed class HealthTests
         finally { File.Delete(path); }
     }
 
+    private static NfsInfo Nfs(bool log, params (string Source, int Mounts, int Resets)[] sources)
+        => new(600, log, sources.Select(s => new NfsSource(s.Source, s.Mounts, s.Resets)).ToList());
+
+    [Fact]
+    public void NfsReasonsUseTheWorstSource()
+    {
+        var h = H() with { Nfs = Nfs(true, ("nas01", 20, 2), ("OrbStack", 1408, 1402)) };
+        var s = Eval(h);
+        s.Reasons.Select(r => r.Text).Should().Equal("1,408 NFS mounts/h from OrbStack", "1,402 NFS resets/h from OrbStack");
+        s.TintOf(HealthSignal.NfsMounts).Should().Be(HealthLevel.Critical);
+        s.TintOf(HealthSignal.NfsResets).Should().Be(HealthLevel.Critical);
+        s.Level.Should().Be(HealthLevel.Critical);
+
+        Eval(H() with { Nfs = Nfs(true, ("OrbStack", 99, 9)) }).Reasons.Should().BeEmpty();
+        Eval(H() with { Nfs = Nfs(true, ("OrbStack", 100, 10)) }).Reasons.Should().HaveCount(2)
+            .And.OnlyContain(r => r.Level == HealthLevel.Warn);
+    }
+
+    [Fact]
+    public void NfsResetsNeedTheKernelLog()
+    {
+        var s = Eval(H() with { Nfs = Nfs(false, ("OrbStack", 150, 900)) });
+        s.Reasons.Should().ContainSingle().Which.Signal.Should().Be(HealthSignal.NfsMounts);
+        Eval(H() with { Nfs = new NfsInfo(0, true) }).Reasons.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void NfsAndPanicsAreNotInTheHealthAlertWindow()
+    {
+        var h = H() with { Nfs = Nfs(true, ("OrbStack", 1408, 1402)), Crashes = new CrashInfo(2) };
+        var s = Eval(h);
+        s.Reasons.Select(r => r.Signal).Should().BeEquivalentTo(new[] { HealthSignal.NfsMounts, HealthSignal.NfsResets, HealthSignal.KernelPanics });
+        s.AlertWindowLevel(MutedSignals.None).Should().Be(HealthLevel.Nominal);
+
+        var withProcs = Eval(h with { Procs = 6000 });
+        withProcs.AlertWindowLevel(MutedSignals.None).Should().Be(HealthLevel.Warn);
+    }
+
+    [Fact]
+    public void KernelPanicsWarnAndCritical()
+    {
+        Eval(H() with { Crashes = new CrashInfo(0) }).Reasons.Should().BeEmpty();
+        Eval(H() with { Crashes = new CrashInfo(1) }).Reasons.Should().ContainSingle()
+            .Which.Should().Be(new HealthReason(HealthSignal.KernelPanics, HealthLevel.Warn, "1 kernel panic in 7 days"));
+        Eval(H() with { Crashes = new CrashInfo(2) }).Reasons.Should().ContainSingle()
+            .Which.Should().Be(new HealthReason(HealthSignal.KernelPanics, HealthLevel.Critical, "2 kernel panics in 7 days"));
+        Eval(H() with { Crashes = new CrashInfo(3, Error: "no access") }).Reasons.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MutedNfsSignalIsNotUnmuted()
+    {
+        var s = Eval(H() with { Nfs = Nfs(true, ("OrbStack", 1408, 1402)) });
+        s.Unmuted(new MutedSignals(new[] { AlertSignal.NfsMounts })).Select(r => r.Signal).Should().Equal(HealthSignal.NfsResets);
+    }
+
     private static DockerInfo Docker(int unused, long reclaim = 0, string? error = null)
         => new("", 0, unused, 0, 0, 0, 0, 0, new DockerBytes(0, 0, 0, 0, reclaim), error);
 

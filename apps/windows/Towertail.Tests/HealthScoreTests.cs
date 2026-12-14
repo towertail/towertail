@@ -115,5 +115,52 @@ public sealed class HealthScoreTests
         Score(info).Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
     }
 
+    [Fact]
+    public void DockerRuntimeHasScore100EvenWhenStopped()
+    {
+        var docker = new DockerInfo("", 0, 0, 0, 0, 0, 0, 0, new DockerBytes(0, 0, 0, 0, 0), "no socket",
+            new DockerRuntime("orbstack", "stopped", "~/.orbstack/run/docker.sock", false));
+        var s = Score(new HealthInfo(100, Docker: docker));
+        var part = Part(s, HealthCheck.DockerRuntime);
+        part.Score.Should().Be(100);
+        part.Value.Should().Be(0);
+        part.Limit.Should().BeNull();
+        part.Label.Should().Be("Docker runtime");
+        s.Level.Should().Be(HealthLevel.Nominal);
+    }
+
+    [Fact]
+    public void NfsAndPanicChecksScoreAndMute()
+    {
+        var info = new HealthInfo(100,
+            Nfs: new NfsInfo(600, true, new[] { new NfsSource("OrbStack", 1408, 1402), new NfsSource("nas01", 10, 1) }),
+            Crashes: new CrashInfo(1));
+        var s = Score(info);
+        Part(s, HealthCheck.NfsMounts).Score.Should().Be(0);
+        Part(s, HealthCheck.NfsMounts).Label.Should().Be("NFS mount churn");
+        Part(s, HealthCheck.NfsResets).Score.Should().Be(0);
+        Part(s, HealthCheck.KernelPanics).Score.Should().Be(80);
+        Part(s, HealthCheck.KernelPanics).Level.Should().Be(HealthLevel.Warn);
+        s.Level.Should().Be(HealthLevel.Critical);
+
+        var quiet = Score(info, muted: new MutedSignals(new[] { AlertSignal.NfsMounts, AlertSignal.NfsResets, AlertSignal.KernelPanics }));
+        quiet.Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
+    }
+
+    [Fact]
+    public void NoResetPartWithoutLog()
+    {
+        var s = Score(new HealthInfo(100, Nfs: new NfsInfo(600, false, new[] { new NfsSource("OrbStack", 150, 900) })));
+        s.Parts.Select(p => p.Check).Should().Contain(HealthCheck.NfsMounts).And.NotContain(HealthCheck.NfsResets);
+        Score(new HealthInfo(100, Nfs: new NfsInfo(0, true))).Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
+    }
+
+    [Fact]
+    public void UnreadCrashesDoNotScore()
+    {
+        var s = Score(new HealthInfo(100, Crashes: new CrashInfo(5, Error: "no access")));
+        s.Parts.Select(p => p.Check).Should().Equal(HealthCheck.Procs);
+    }
+
     private static HealthScorePart Part(HealthScore s, HealthCheck c) => s.Parts.Single(p => p.Check == c);
 }

@@ -49,6 +49,16 @@ public sealed record HealthLimits
     /// <summary>Time of one sample, in seconds.</summary>
     [JsonPropertyName("sampleTime")]
     public ThresholdPair SampleTime { get; init; } = new(5, 10);
+    // The next checks have their own alert on the server. The score counts them too.
+    /// <summary>NFS mounts in one hour, for the worst source.</summary>
+    [JsonPropertyName("nfsMounts")]
+    public ThresholdPair NfsMounts { get; init; } = new(100, 500);
+    /// <summary>NFS connection resets in one hour, for the worst source.</summary>
+    [JsonPropertyName("nfsResets")]
+    public ThresholdPair NfsResets { get; init; } = new(10, 100);
+    /// <summary>Kernel panics in 7 days.</summary>
+    [JsonPropertyName("kernelPanics")]
+    public ThresholdPair KernelPanics { get; init; } = new(1, 2);
 
     public static HealthLimits Defaults => new();
 }
@@ -58,6 +68,7 @@ public enum ThresholdMetric
 {
     Cpu, Mem, Disk, Procs, Zombies, Pids, Files, Inodes, MemPressure, IoPressure,
     DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
+    NfsMounts, NfsResets, KernelPanics,
 }
 
 public static class ThresholdMetrics
@@ -65,6 +76,10 @@ public static class ThresholdMetrics
     public static readonly IReadOnlyList<ThresholdMetric> All = Enum.GetValues<ThresholdMetric>();
     public static readonly IReadOnlyList<ThresholdMetric> Usage = new[] { ThresholdMetric.Cpu, ThresholdMetric.Mem, ThresholdMetric.Disk };
     public static readonly IReadOnlyList<ThresholdMetric> Health = All.Skip(3).ToArray();
+
+    /// <summary>Checks that have their own alert, not the combined health alert.</summary>
+    public static bool HasOwnAlert(this ThresholdMetric m)
+        => m is ThresholdMetric.NfsMounts or ThresholdMetric.NfsResets or ThresholdMetric.KernelPanics;
 
     /// <summary>The wire name: the metric in camelCase.</summary>
     public static string Key(this ThresholdMetric m)
@@ -92,6 +107,9 @@ public static class ThresholdMetrics
         ThresholdMetric.DockerSpace => "Docker space to free",
         ThresholdMetric.NetworkMounts => "Network mounts",
         ThresholdMetric.CollectorTimeouts => "Collector timeouts",
+        ThresholdMetric.NfsMounts => "NFS mount churn",
+        ThresholdMetric.NfsResets => "NFS resets",
+        ThresholdMetric.KernelPanics => "Kernel panics",
         _ => "Sample time",
     };
 
@@ -102,7 +120,8 @@ public static class ThresholdMetrics
 
     public static bool IsCount(this ThresholdMetric m)
         => m is ThresholdMetric.Procs or ThresholdMetric.Zombies
-            or ThresholdMetric.DockerVolumes or ThresholdMetric.NetworkMounts or ThresholdMetric.CollectorTimeouts;
+            or ThresholdMetric.DockerVolumes or ThresholdMetric.NetworkMounts or ThresholdMetric.CollectorTimeouts
+            or ThresholdMetric.NfsMounts or ThresholdMetric.NfsResets or ThresholdMetric.KernelPanics;
 
     /// <summary>Factor from the stored value to the value the user edits. Docker space is edited in GB.</summary>
     public static double Scale(this ThresholdMetric m) => m switch
@@ -116,6 +135,7 @@ public static class ThresholdMetrics
     {
         ThresholdMetric.DockerSpace => "GB",
         ThresholdMetric.SampleTime => "s",
+        ThresholdMetric.NfsMounts or ThresholdMetric.NfsResets => "/ h",
         _ => m.IsCount() ? "" : "%",
     };
 
@@ -155,7 +175,10 @@ public sealed record ThresholdOverrides(
     [property: JsonPropertyName("dockerSpace"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? DockerSpace = null,
     [property: JsonPropertyName("networkMounts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? NetworkMounts = null,
     [property: JsonPropertyName("collectorTimeouts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? CollectorTimeouts = null,
-    [property: JsonPropertyName("sampleTime"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? SampleTime = null)
+    [property: JsonPropertyName("sampleTime"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? SampleTime = null,
+    [property: JsonPropertyName("nfsMounts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? NfsMounts = null,
+    [property: JsonPropertyName("nfsResets"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? NfsResets = null,
+    [property: JsonPropertyName("kernelPanics"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThresholdPair? KernelPanics = null)
 {
     public ThresholdPair? Get(ThresholdMetric m) => m switch
     {
@@ -173,6 +196,9 @@ public sealed record ThresholdOverrides(
         ThresholdMetric.DockerSpace => DockerSpace,
         ThresholdMetric.NetworkMounts => NetworkMounts,
         ThresholdMetric.CollectorTimeouts => CollectorTimeouts,
+        ThresholdMetric.NfsMounts => NfsMounts,
+        ThresholdMetric.NfsResets => NfsResets,
+        ThresholdMetric.KernelPanics => KernelPanics,
         _ => SampleTime,
     };
 
@@ -193,6 +219,9 @@ public sealed record ThresholdOverrides(
         ThresholdMetric.DockerSpace => this with { DockerSpace = pair },
         ThresholdMetric.NetworkMounts => this with { NetworkMounts = pair },
         ThresholdMetric.CollectorTimeouts => this with { CollectorTimeouts = pair },
+        ThresholdMetric.NfsMounts => this with { NfsMounts = pair },
+        ThresholdMetric.NfsResets => this with { NfsResets = pair },
+        ThresholdMetric.KernelPanics => this with { KernelPanics = pair },
         _ => this with { SampleTime = pair },
     };
 

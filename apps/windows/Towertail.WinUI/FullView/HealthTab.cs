@@ -157,6 +157,8 @@ public sealed class HealthTab : UserControl
         HealthCheck.IoPressure => $"{p.Value:0.0}%",
         HealthCheck.DockerSpace => HealthStatus.Gigabytes((long)p.Value),
         HealthCheck.SampleTime => $"{p.Value.ToString("0.0", CultureInfo.InvariantCulture)} s",
+        HealthCheck.NfsMounts or HealthCheck.NfsResets => $"{N((long)p.Value)} / h",
+        HealthCheck.DockerRuntime => p.Value == 1 ? "running" : "stopped",
         HealthCheck.CollectorTimeouts when _vm?.Health.Info?.Sampler?.TimeoutCollectors is { Count: > 0 } tc
             => $"{N((long)p.Value)} ({string.Join(", ", tc)})",
         _ => N((long)p.Value),
@@ -180,16 +182,26 @@ public sealed class HealthTab : UserControl
         HealthCheck.NetworkMounts => ThresholdMetric.NetworkMounts,
         HealthCheck.CollectorTimeouts => ThresholdMetric.CollectorTimeouts,
         HealthCheck.SampleTime => ThresholdMetric.SampleTime,
+        HealthCheck.NfsMounts => ThresholdMetric.NfsMounts,
+        HealthCheck.NfsResets => ThresholdMetric.NfsResets,
+        HealthCheck.KernelPanics => ThresholdMetric.KernelPanics,
         _ => null,
     };
 
     private static string LimitOf(HealthScorePart p)
     {
+        if (p.Check == HealthCheck.DockerRuntime) return "info only";
         if (p.Limit is not { } l || MetricOf(p.Check) is not { } m) return p.Check == HealthCheck.LongProc ? "over the CPU rule" : "";
         // Pressure limits are stored in percent, not as fractions.
         string F(double v) => m is ThresholdMetric.MemPressure or ThresholdMetric.IoPressure ? $"{v:0.##}%" : m.Format(v);
         var text = $"warn {F(l.Warn)} · critical {F(l.Critical)}";
-        return m == ThresholdMetric.CollectorTimeouts ? text + ", in 10 min" : text;
+        return m switch
+        {
+            ThresholdMetric.CollectorTimeouts => text + ", in 10 min",
+            ThresholdMetric.NfsMounts or ThresholdMetric.NfsResets => $"warn {F(l.Warn)} / h · critical {F(l.Critical)} / h, for 10 min",
+            ThresholdMetric.KernelPanics => text + ", in 7 days",
+            _ => text,
+        };
     }
 
     /// <summary>The series of a check and its y range. Null when the check has no series.</summary>
@@ -275,13 +287,74 @@ public sealed class HealthTab : UserControl
     {
         _cards.Children.Clear();
         if (_vm?.Health is not { Info: { } h } status) return;
+        var limits = _vm.Thresholds.HealthOrDefault;
+        if (h.Nfs is { } nfs)
+            foreach (var src in nfs.SourceList.Where(s => NfsLevel(s, nfs.Log, limits) != HealthLevel.Nominal))
+                _cards.Children.Add(NfsAlertCard(src, NfsLevel(src, nfs.Log, limits), dark));
         if (h.Sampler is { } sm) _cards.Children.Add(SamplerCard(sm, dark));
         if (h.Docker is { } dk) _cards.Children.Add(DockerCard(dk, status, dark));
-        if (h.Mounts is { } mt) _cards.Children.Add(MountsCard(mt, status, dark));
+        if (h.Mounts is { } mt) _cards.Children.Add(MountsCard(mt, status, h.Nfs, limits, dark));
+        if (h.Crashes is { } cr) _cards.Children.Add(CrashesCard(cr, h.Nfs, dark));
+    }
+
+    /// <summary>The worst level of a source. The rates cover the last 10 minutes, so this matches the 10 minute alert.</summary>
+    private static HealthLevel NfsLevel(NfsSource s, bool log, HealthLimits limits)
+        => (HealthLevel)Math.Max(
+            (int)HealthStatus.LevelOf(s.MountsPerH, limits.NfsMounts),
+            log ? (int)HealthStatus.LevelOf(s.ResetsPerH, limits.NfsResets) : 0);
+
+    private static UIElement NfsAlertCard(NfsSource src, HealthLevel level, bool dark)
+    {
+        var color = WB.Brush(WB.Level(level, dark));
+        var body = new StackPanel { Spacing = 8, Padding = new Thickness(16, 12, 16, 12) };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = color, VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(WB.Text("NFS server drops connections", 15, false, null, true));
+        head.Children.Add(Pill(src.Source, color));
+        body.Children.Add(head);
+        var text = WB.Text($"About {N(src.MountsPerH)} NFS mounts and {N(src.ResetsPerH)} connection resets each hour in the last 10 minutes. Each reset and remount is a chance to hit a race in the macOS NFS client. That race can crash the Mac.", 12.5);
+        text.TextWrapping = TextWrapping.Wrap;
+        body.Children.Add(text);
+        var steps = NfsSteps.For(src.Source);
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var row = TableRow(new[] { 18.0, 0, 0 }, new UIElement[]
+            {
+                WB.Text($"{i + 1}", 13, false, null, true),
+                WB.Text(steps[i].Text, 13),
+                WB.Text(steps[i].Command ?? "", 12, true, WB.Muted),
+            });
+            row.ColumnDefinitions[2].Width = GridLength.Auto;
+            body.Children.Add(row);
+        }
+        var commands = NfsSteps.Commands(src.Source);
+        if (commands.Length > 0)
+        {
+            var copy = new Button { Content = "Copy commands", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left };
+            copy.Click += (_, _) => CopyText(commands);
+            body.Children.Add(copy);
+        }
+        return WB.Card(body);
+    }
+
+    private static Border Pill(string text, Brush background) => new()
+    {
+        Background = background,
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(8, 1, 8, 1),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = WB.Text(text, 11, false, new SolidColorBrush(Microsoft.UI.Colors.White), true),
+    };
+
+    private static void CopyText(string text)
+    {
+        var pkg = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+        pkg.SetText(text);
+        global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
     }
 
     /// <summary>A card with a title, a note at the right, a column header and the rows.</summary>
-    private static UIElement Card(string title, UIElement? note, (string Text, double Width, bool Right)[] columns, IEnumerable<UIElement> rows, UIElement? foot)
+    private static UIElement Card(string title, UIElement? note, (string Text, double Width, bool Right)[] columns, IEnumerable<UIElement> rows, UIElement? foot, UIElement? lead = null)
     {
         var body = new StackPanel { Spacing = 8, Padding = new Thickness(16, 4, 16, 12) };
         var head = new Grid { Margin = new Thickness(16, 12, 16, 6), ColumnSpacing = 12 };
@@ -296,6 +369,7 @@ public sealed class HealthTab : UserControl
             Grid.SetColumn(n, 1);
             head.Children.Add(n);
         }
+        if (lead is not null) body.Children.Add(lead);
         var cols = columns.Select(c => c.Width).ToArray();
         var labels = columns.Select(c =>
         {
@@ -345,7 +419,7 @@ public sealed class HealthTab : UserControl
         ["cpu"] = "CPU and load", ["mem"] = "Memory", ["swap"] = "Swap", ["disks"] = "Disks",
         ["disk_io"] = "Disk I/O", ["net"] = "Network totals", ["host"] = "Host", ["procs"] = "Processes",
         ["agents"] = "AI agents", ["ports"] = "Ports", ["health"] = "Health signals", ["mounts"] = "Mounts",
-        ["docker"] = "Docker",
+        ["docker"] = "Docker", ["nfs_mounts"] = "Mount table diff", ["nfs_log"] = "NFS kernel log", ["panics"] = "Panic reports",
     };
 
     private static string Took(long ms) => ms < 1000 ? $"{ms} ms" : $"{(ms / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)} s";
@@ -397,11 +471,12 @@ public sealed class HealthTab : UserControl
     {
         var note = WB.Text("from the Docker socket · 2 s limit", 12, true, WB.Muted);
         var widths = new[] { 0.0, 64, 90, 110 };
+        var lead = dk.Runtime is { } rt ? RuntimeRow(rt, dark) : null;
         if (!string.IsNullOrEmpty(dk.Error))
         {
             var err = WB.Text($"The sampler could not read Docker: {dk.Error}", 12, false, WB.Brush(WB.Warn(dark)));
             err.TextWrapping = TextWrapping.Wrap;
-            return Card("Docker", note, Array.Empty<(string, double, bool)>(), new[] { err }, null);
+            return Card("Docker", note, Array.Empty<(string, double, bool)>(), new[] { err }, null, lead);
         }
         var volumeTint = status.TintOf(HealthSignal.DockerVolumes);
         UIElement Row(string label, int total, string unused, long free, HealthLevel level) => TableRow(widths, new UIElement[]
@@ -435,10 +510,31 @@ public sealed class HealthTab : UserControl
         foot.Children.Add(cmdBox);
         return Card("Docker", note,
             new[] { ("Item", 0.0, false), ("Total", 64.0, true), ("Unused", 90.0, true), ("Prune frees", 110.0, true) },
-            rows, foot);
+            rows, foot, lead);
     }
 
-    private static UIElement MountsCard(MountInfo mt, HealthStatus status, bool dark)
+    /// <summary>The program that runs the engine, its state and its socket. Info only.</summary>
+    private static UIElement RuntimeRow(DockerRuntime rt, bool dark)
+    {
+        var tint = rt.IsRunning ? WB.Ok(dark) : rt.State == "stopped" ? WB.Warn(dark) : (global::Windows.UI.Color?)null;
+        var row = TableRow(new[] { 8.0, 0, 0, 0 }, new UIElement[]
+        {
+            new Ellipse { Width = 8, Height = 8, Fill = tint is { } c ? WB.Brush(c) : WB.Faint, VerticalAlignment = VerticalAlignment.Center },
+            WB.Text(rt.Title, 13, false, null, true),
+            WB.Text(rt.State, 13, false, tint is { } t ? WB.Brush(t) : WB.Muted),
+            Right(WB.Text(rt.Socket ?? "", 12, true, WB.Muted)),
+        });
+        row.ColumnDefinitions[1].Width = GridLength.Auto;
+        row.ColumnDefinitions[2].Width = GridLength.Auto;
+        var head = WB.Text("RUNTIME", 10.5, true, WB.Muted);
+        head.CharacterSpacing = 60;
+        var s = new StackPanel { Spacing = 8 };
+        s.Children.Add(head);
+        s.Children.Add(row);
+        return s;
+    }
+
+    private static UIElement MountsCard(MountInfo mt, HealthStatus status, NfsInfo? nfs, HealthLimits limits, bool dark)
     {
         var note = WB.Text("network mounts are counted, not measured", 12, true, WB.Muted);
         var widths = new[] { 0.0, 64, 200 };
@@ -462,7 +558,92 @@ public sealed class HealthTab : UserControl
         rows.Add(Row("Virtual (tmpfs, overlay, proc)", mt.Virtual, "skipped", HealthLevel.Nominal));
         return Card("Mounts", note,
             new[] { ("Group", 0.0, false), ("Count", 64.0, true), ("Space", 200.0, true) },
-            rows, null);
+            rows, nfs is null ? null : NfsTable(nfs, limits, dark));
+    }
+
+    /// <summary>The NFS activity of each source. Resets show a dash when no kernel log reader ran.</summary>
+    private static UIElement NfsTable(NfsInfo nfs, HealthLimits limits, bool dark)
+    {
+        var widths = new[] { 0.0, 90, 90 };
+        var s = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        UIElement Head(string text, bool right)
+        {
+            var t = WB.Text(text.ToUpperInvariant(), 10.5, true, WB.Muted);
+            t.CharacterSpacing = 60;
+            return right ? Right(t) : t;
+        }
+        s.Children.Add(TableRow(widths, new[] { Head("NFS activity", false), Head("Mounts / h", true), Head("Resets / h", true) }));
+        Brush? Tint(HealthLevel l) => l == HealthLevel.Nominal ? null : WB.Brush(WB.Level(l, dark));
+        foreach (var src in nfs.SourceList)
+        {
+            var mountTint = Tint(HealthStatus.LevelOf(src.MountsPerH, limits.NfsMounts));
+            var resetTint = Tint(HealthStatus.LevelOf(src.ResetsPerH, limits.NfsResets));
+            s.Children.Add(TableRow(widths, new UIElement[]
+            {
+                WB.Text(src.Source, 13),
+                Right(WB.Text(N(src.MountsPerH), 13, false, mountTint, mountTint is not null)),
+                nfs.Log
+                    ? Right(WB.Text(N(src.ResetsPerH), 13, false, resetTint, resetTint is not null))
+                    : Right(WB.Text("—", 13, false, WB.Muted)),
+            }));
+        }
+        if (nfs.SourceList.Count == 0)
+            s.Children.Add(WB.Text("No NFS mounts or events in the last 10 minutes.", 12, false, WB.Muted));
+        var foot = WB.Text(nfs.Log
+            ? "The source comes from the device name. OrbStack: means OrbStack. Other servers show as host."
+            : "The sampler has no kernel log reader, so it does not count resets.", 11.5, true, WB.Muted);
+        foot.TextWrapping = TextWrapping.Wrap;
+        s.Children.Add(foot);
+        return s;
+    }
+
+    private static UIElement CrashesCard(CrashInfo cr, NfsInfo? nfs, bool dark)
+    {
+        var note = WB.Text("from /Library/Logs/DiagnosticReports", 12, true, WB.Muted);
+        var rows = new List<UIElement>();
+        UIElement Line(string label, string value) => TableRow(new[] { 110.0, 0 }, new UIElement[]
+        {
+            WB.Text(label.ToUpperInvariant(), 10.5, true, WB.Muted),
+            WB.Text(value, 12, true),
+        });
+        if (!cr.IsRead)
+        {
+            var err = WB.Text($"The sampler could not read the panic reports: {cr.Error}", 12, false, WB.Brush(WB.Warn(dark)));
+            err.TextWrapping = TextWrapping.Wrap;
+            rows.Add(err);
+        }
+        else if (cr.PanicList.Count == 0)
+        {
+            rows.Add(Inline(
+                new TextBlock { Text = "●", Foreground = WB.Brush(WB.Ok(dark)), FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                WB.Text("No kernel panics in the last 7 days.", 13)));
+        }
+        else
+        {
+            var p = cr.PanicList[0];
+            var when = p.Date is { } d ? d.ToLocalTime().ToString("d MMM HH:mm", CultureInfo.InvariantCulture) : p.Ts;
+            var title = Inline(WB.Text($"Kernel panic at {when}", 15, false, null, true));
+            if (p.IsNfs) title.Children.Add(Pill("NFS client", WB.Brush(WB.Critical(dark))));
+            rows.Add(title);
+            if (p.IsNfs && nfs is { SourceList.Count: > 0 })
+            {
+                var note2 = WB.Text("The panic is in the NFS kernel extension. Check the NFS server activity in the Mounts card.", 12.5);
+                note2.TextWrapping = TextWrapping.Wrap;
+                rows.Add(note2);
+            }
+            rows.Add(Line("Message", p.Message));
+            if (p.Kext is { Length: > 0 }) rows.Add(Line("Kext", p.Kext));
+            var up = new List<string>();
+            if (p.UptimeS is long u) up.Add(ShortDuration.Long(TimeSpan.FromSeconds(u)));
+            if (p.OsVersion is { Length: > 0 } os) up.Add(os);
+            if (up.Count > 0) rows.Add(Line("Up before", string.Join(" · ", up)));
+            if (cr.Panics7d > 1) rows.Add(Line("In 7 days", $"{N(cr.Panics7d)} panics"));
+            var copy = new Button { Content = "Copy summary", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left };
+            var summary = $"Kernel panic at {when}: {p.Message}" + (p.Kext is { Length: > 0 } k ? $" (kext {k})" : "");
+            copy.Click += (_, _) => CopyText(summary);
+            rows.Add(copy);
+        }
+        return Card("Crashes", note, Array.Empty<(string, double, bool)>(), rows, null);
     }
 
     private void RefreshSignals()

@@ -9,6 +9,7 @@ public enum HealthSignal
     Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes,
     DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
     LongProc,
+    NfsMounts, NfsResets, KernelPanics, DockerRuntime,
 }
 
 public sealed record HealthReason(HealthSignal Signal, HealthLevel Level, string Text);
@@ -57,10 +58,10 @@ public sealed record HealthStatus(
 
     /// <summary>
     /// Level for the health sustain window. Inodes alert at once like disk space, and long
-    /// processes have their own sustain time.
+    /// processes have their own sustain time. NFS and panic signals have their own alerts.
     /// </summary>
     public HealthLevel AlertWindowLevel(MutedSignals muted)
-        => Unmuted(muted).Where(r => r.Signal is not (HealthSignal.Inodes or HealthSignal.LongProc))
+        => Unmuted(muted).Where(r => r.Signal is not (HealthSignal.Inodes or HealthSignal.LongProc) && !r.Signal.HasOwnAlert())
             .Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
 
     /// <summary>The alerting reasons that are not muted.</summary>
@@ -129,6 +130,22 @@ public sealed record HealthStatus(
         }
         if (h?.Mounts is { } mt)
             Add(reasons, HealthSignal.NetworkMounts, Ratio(mt.Network, limits.NetworkMounts), $"{N(mt.Network)} network mounts");
+        if (h?.Nfs is { } nfs)
+        {
+            if (nfs.SourceList.Count > 0)
+            {
+                var worst = nfs.SourceList.MaxBy(s => s.MountsPerH)!;
+                Add(reasons, HealthSignal.NfsMounts, Ratio(worst.MountsPerH, limits.NfsMounts), $"{N(worst.MountsPerH)} NFS mounts/h from {worst.Source}");
+            }
+            if (nfs.Log && nfs.SourceList.Count > 0)
+            {
+                var worst = nfs.SourceList.MaxBy(s => s.ResetsPerH)!;
+                Add(reasons, HealthSignal.NfsResets, Ratio(worst.ResetsPerH, limits.NfsResets), $"{N(worst.ResetsPerH)} NFS resets/h from {worst.Source}");
+            }
+        }
+        if (h?.Crashes is { IsRead: true } cr)
+            Add(reasons, HealthSignal.KernelPanics, Ratio(cr.Panics7d, limits.KernelPanics),
+                cr.Panics7d == 1 ? "1 kernel panic in 7 days" : $"{N(cr.Panics7d)} kernel panics in 7 days");
         if (h?.Sampler is { } sm)
         {
             var text = $"{N(sm.Timeouts10m)} collector timeouts in 10 min";
@@ -150,6 +167,9 @@ public sealed record HealthStatus(
     /// <summary>"OrbStack Helper 85% for 3h".</summary>
     public static string LongProcText(LongProc p, DateTime now)
         => $"{p.ShortName} {Math.Round(p.CpuPct):0}% for {ShortDuration.Text(p.HighFor(now))}";
+
+    /// <summary>Level of one value against a limit pair.</summary>
+    public static HealthLevel LevelOf(double value, ThresholdPair limits) => Ratio(value, limits);
 
     /// <summary>Level for one disk's inode use (fraction 0–1).</summary>
     public static HealthLevel InodeLevel(double frac, ThresholdPair limits) => Ratio(frac, limits);
@@ -192,8 +212,15 @@ public static class HealthSignalExtensions
         HealthSignal.NetworkMounts => AlertSignal.NetworkMounts,
         HealthSignal.CollectorTimeouts => AlertSignal.CollectorTimeouts,
         HealthSignal.SampleTime => AlertSignal.SampleTime,
+        HealthSignal.NfsMounts => AlertSignal.NfsMounts,
+        HealthSignal.NfsResets => AlertSignal.NfsResets,
+        HealthSignal.KernelPanics => AlertSignal.KernelPanics,
         _ => null,
     };
+
+    /// <summary>True for a signal that has its own alert, not the combined health alert.</summary>
+    public static bool HasOwnAlert(this HealthSignal s)
+        => s is HealthSignal.NfsMounts or HealthSignal.NfsResets or HealthSignal.KernelPanics;
 
     /// <summary>True for a check that counts only in the score.</summary>
     public static bool IsScoreOnly(this HealthSignal s)

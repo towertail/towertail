@@ -173,6 +173,9 @@ public sealed record MetricThresholds(
         ThresholdMetric.DockerSpace => HealthOrDefault.DockerSpace,
         ThresholdMetric.NetworkMounts => HealthOrDefault.NetworkMounts,
         ThresholdMetric.CollectorTimeouts => HealthOrDefault.CollectorTimeouts,
+        ThresholdMetric.NfsMounts => HealthOrDefault.NfsMounts,
+        ThresholdMetric.NfsResets => HealthOrDefault.NfsResets,
+        ThresholdMetric.KernelPanics => HealthOrDefault.KernelPanics,
         _ => HealthOrDefault.SampleTime,
     };
 
@@ -197,6 +200,9 @@ public sealed record MetricThresholds(
             ThresholdMetric.DockerSpace => this with { Health = h with { DockerSpace = pair } },
             ThresholdMetric.NetworkMounts => this with { Health = h with { NetworkMounts = pair } },
             ThresholdMetric.CollectorTimeouts => this with { Health = h with { CollectorTimeouts = pair } },
+            ThresholdMetric.NfsMounts => this with { Health = h with { NfsMounts = pair } },
+            ThresholdMetric.NfsResets => this with { Health = h with { NfsResets = pair } },
+            ThresholdMetric.KernelPanics => this with { Health = h with { KernelPanics = pair } },
             _ => this with { Health = h with { SampleTime = pair } },
         };
     }

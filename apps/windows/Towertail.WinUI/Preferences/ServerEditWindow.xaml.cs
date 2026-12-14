@@ -29,6 +29,8 @@ public sealed partial class ServerEditWindow : Window
         (AlertSignal.DockerVolumes, "Docker volumes"), (AlertSignal.DockerSpace, "Docker space"),
         (AlertSignal.NetworkMounts, "Network mounts"), (AlertSignal.CollectorTimeouts, "Collector timeouts"),
         (AlertSignal.SampleTime, "Sample time"),
+        (AlertSignal.NfsMounts, "NFS mount churn"), (AlertSignal.NfsResets, "NFS resets"),
+        (AlertSignal.KernelPanics, "Kernel panics"),
     };
 
     public ServerEditWindow()

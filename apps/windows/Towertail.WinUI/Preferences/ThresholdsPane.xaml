@@ -155,7 +155,7 @@
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap" Margin="1,8,0,0" />
             <StackPanel x:Name="ScoreLimitRows" Spacing="4" Margin="0,8,0,0" />
-            <TextBlock Text="These checks count only in the health score. They send no notification and do not tint the tray icon. Docker space is in GB (10⁹ bytes). Collector timeouts are counted in 10 minutes."
+            <TextBlock Text="These checks count only in the health score. They send no notification and do not tint the tray icon. Docker space is in GB (10⁹ bytes). Collector timeouts are counted in 10 minutes. NFS mounts and resets are counted in 1 hour. Kernel panics are counted in 7 days. The Mac app and the cloud alert on NFS and panics. This app shows them in the score and on the Health tab only."
                        Style="{ThemeResource CaptionTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap" Margin="1,8,0,0" />
@@ -175,6 +175,11 @@
                         <CheckBox x:Name="NetworkMountsMute" Content="Network mounts" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                         <CheckBox x:Name="CollectorTimeoutsMute" Content="Collector timeouts" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                         <CheckBox x:Name="SampleTimeMute" Content="Sample time" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <CheckBox x:Name="NfsMountsMute" Content="NFS mount churn" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="NfsResetsMute" Content="NFS resets" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
+                        <CheckBox x:Name="KernelPanicsMute" Content="Kernel panics" Checked="OnMuteToggled" Unchecked="OnMuteToggled" />
                     </StackPanel>
                 </StackPanel>
             </Border>

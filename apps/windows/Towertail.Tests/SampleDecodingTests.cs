@@ -167,6 +167,51 @@ public sealed class SampleDecodingTests
         s.Disks[1].Volumes.Should().BeNull();
     }
 
+    [Fact]
+    public void DecodesNfsCrashesAndRuntime()
+    {
+        var json = """
+            {"v":1,"ts":"2026-12-14T09:00:00.000Z","host":{"name":"h","os":"darwin","arch":"arm64","kernel":"24","uptime_s":1,"sampler":"x"},
+             "cpu":{"pct":0,"load_1":0,"load_5":0,"load_15":0,"cores":1},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},
+             "health":{"procs":10,
+               "docker":{"collected_ts":"2026-12-14T09:00:00.000Z","volumes":0,"volumes_unused":0,"images":0,"images_unused":0,
+                 "containers":0,"containers_stopped":0,"build_cache":0,
+                 "reclaimable":{"volumes":0,"images":0,"containers":0,"build_cache":0,"total":0},
+                 "runtime":{"name":"orbstack","state":"running","socket":"~/.orbstack/run/docker.sock","answers":true}},
+               "nfs":{"window_s":600,"log":true,"sources":[
+                 {"source":"OrbStack","mounts_per_h":1408,"resets_per_h":1402},
+                 {"source":"nas01","mounts_per_h":0,"resets_per_h":0,"not_responding_per_h":6}]},
+               "crashes":{"panics_7d":1,"panics":[{"ts":"2026-12-14T06:28:38.000Z","message":"Some one has grabbed a ref 1 @nfs_vfsops.c:4912",
+                 "kext":"com.apple.filesystems.nfs","uptime_s":466590,"os_version":"macOS 15.7.3 (24G419)","incident":"3D5D","file":"panic-full.panic"}]}},
+             "errors":[]}
+            """;
+        var h = SampleCodec.Decode(json).Health!;
+
+        h.Docker!.Runtime.Should().Be(new DockerRuntime("orbstack", "running", "~/.orbstack/run/docker.sock", true));
+        h.Docker.Runtime!.Title.Should().Be("OrbStack");
+        h.Nfs!.Log.Should().BeTrue();
+        h.Nfs.WindowS.Should().Be(600);
+        h.Nfs.SourceList.Should().HaveCount(2);
+        h.Nfs.SourceList[0].Should().Be(new NfsSource("OrbStack", 1408, 1402));
+        h.Nfs.SourceList[1].NotRespondingPerH.Should().Be(6);
+        h.Nfs.WorstMounts.Should().Be(1408);
+        h.Crashes!.Panics7d.Should().Be(1);
+        h.Crashes.IsRead.Should().BeTrue();
+        var p = h.Crashes.PanicList.Single();
+        p.Kext.Should().Be("com.apple.filesystems.nfs");
+        p.UptimeS.Should().Be(466590);
+        p.IsNfs.Should().BeTrue();
+        p.Date.Should().Be(new DateTime(2026, 12, 14, 6, 28, 38, DateTimeKind.Utc));
+    }
+
+    [Fact]
+    public void OldSampleHasNoNfsBlocks()
+    {
+        var h = SampleCodec.Decode("""{"v":1,"ts":"2026-04-20T19:04:13.252Z","host":{"name":"h","os":"linux","arch":"arm64","kernel":"6","uptime_s":1,"sampler":"x"},"cpu":{"pct":0,"load_1":0,"load_5":0,"load_15":0,"cores":1},"mem":{"used":1,"total":2},"swap":{"used":0,"total":0},"health":{"procs":3},"errors":[]}""").Health!;
+        h.Nfs.Should().BeNull();
+        h.Crashes.Should().BeNull();
+    }
+
     /// <summary>The cloud health brief sends an empty collected_ts and no collectors.</summary>
     [Fact]
     public void DecodesCloudHealthBrief()

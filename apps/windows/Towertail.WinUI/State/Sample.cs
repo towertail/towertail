@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -165,8 +166,81 @@ public sealed record HealthInfo(
     [property: JsonPropertyName("mem_pressure_pct")] int? MemPressurePct = null,
     [property: JsonPropertyName("mounts")] MountInfo? Mounts = null,
     [property: JsonPropertyName("docker")] DockerInfo? Docker = null,
-    [property: JsonPropertyName("sampler")] SamplerInfo? Sampler = null
+    [property: JsonPropertyName("sampler")] SamplerInfo? Sampler = null,
+    // Null when the host has no NFS mount, no event and no log reader.
+    [property: JsonPropertyName("nfs")] NfsInfo? Nfs = null,
+    // Null on hosts other than macOS.
+    [property: JsonPropertyName("crashes")] CrashInfo? Crashes = null
 );
+
+/// <summary>The NFS mount activity for each source (<c>health.nfs</c>). <c>Log</c> is false when no kernel log reader ran, so resets are not counted.</summary>
+public sealed record NfsInfo(
+    [property: JsonPropertyName("window_s")] int WindowS,
+    [property: JsonPropertyName("log")] bool Log,
+    [property: JsonPropertyName("sources")] IReadOnlyList<NfsSource>? Sources = null)
+{
+    public IReadOnlyList<NfsSource> SourceList => Sources ?? Array.Empty<NfsSource>();
+
+    /// <summary>The highest rate of any source.</summary>
+    public int WorstMounts => SourceList.Select(s => s.MountsPerH).DefaultIfEmpty(0).Max();
+    public int WorstResets => SourceList.Select(s => s.ResetsPerH).DefaultIfEmpty(0).Max();
+}
+
+/// <summary>The hourly rates of one NFS server. <c>Source</c> is <c>OrbStack</c> or a host name.</summary>
+public sealed record NfsSource(
+    [property: JsonPropertyName("source")] string Source,
+    [property: JsonPropertyName("mounts_per_h")] int MountsPerH,
+    [property: JsonPropertyName("resets_per_h")] int ResetsPerH,
+    [property: JsonPropertyName("not_responding_per_h")] int? NotRespondingPerH = null
+);
+
+/// <summary>The kernel panic reports of the last 7 days (<c>health.crashes</c>). <c>Error</c> tells why the sampler could not read them.</summary>
+public sealed record CrashInfo(
+    [property: JsonPropertyName("panics_7d")] int Panics7d,
+    [property: JsonPropertyName("panics")] IReadOnlyList<PanicReport>? Panics = null,
+    [property: JsonPropertyName("error")] string? Error = null)
+{
+    /// <summary>True when the count is a real value.</summary>
+    public bool IsRead => string.IsNullOrEmpty(Error);
+
+    public IReadOnlyList<PanicReport> PanicList => Panics ?? Array.Empty<PanicReport>();
+}
+
+/// <summary>One kernel panic. <c>Ts</c> is RFC 3339 text.</summary>
+public sealed record PanicReport(
+    [property: JsonPropertyName("ts")] string Ts,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("kext")] string? Kext = null,
+    [property: JsonPropertyName("uptime_s")] long? UptimeS = null,
+    [property: JsonPropertyName("os_version")] string? OsVersion = null,
+    [property: JsonPropertyName("incident")] string? Incident = null,
+    [property: JsonPropertyName("file")] string? File = null)
+{
+    public DateTime? Date => DateTime.TryParse(Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+
+    /// <summary>True when the NFS kernel extension caused the panic.</summary>
+    public bool IsNfs => (Kext?.Contains("nfs", StringComparison.Ordinal) ?? false) || Message.Contains("nfs_", StringComparison.Ordinal);
+}
+
+/// <summary>The program that runs the Docker engine and its state.</summary>
+public sealed record DockerRuntime(
+    // orbstack, docker_desktop, colima or other.
+    [property: JsonPropertyName("name")] string Name,
+    // running, stopped or unknown.
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("socket")] string? Socket = null,
+    [property: JsonPropertyName("answers")] bool Answers = false)
+{
+    public string Title => Name switch
+    {
+        "orbstack" => "OrbStack",
+        "docker_desktop" => "Docker Desktop",
+        "colima" => "Colima",
+        _ => "Docker",
+    };
+
+    public bool IsRunning => State == "running";
+}
 
 /// <summary>The mounts by class. The sampler counts network mounts by type.</summary>
 public sealed record MountInfo(
@@ -188,7 +262,9 @@ public sealed record DockerInfo(
     [property: JsonPropertyName("containers_stopped")] int ContainersStopped,
     [property: JsonPropertyName("build_cache")] int BuildCache,
     [property: JsonPropertyName("reclaimable")] DockerBytes Reclaimable,
-    [property: JsonPropertyName("error")] string? Error = null
+    [property: JsonPropertyName("error")] string? Error = null,
+    // The program that runs the engine. Also there when Error is set.
+    [property: JsonPropertyName("runtime")] DockerRuntime? Runtime = null
 );
 
 /// <summary>The bytes that a clean-up of unused Docker items frees.</summary>

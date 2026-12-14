@@ -6,6 +6,7 @@ public enum HealthCheck
     Cpu, Mem, Disk, Procs, Zombies, Pids, Files, MemPressure, IoPressure, Inodes,
     DockerVolumes, DockerSpace, NetworkMounts, CollectorTimeouts, SampleTime,
     LongProc,
+    NfsMounts, NfsResets, KernelPanics, DockerRuntime,
 }
 
 /// <summary>One check of the score. <see cref="Limit"/> is null for a check with no limits.</summary>
@@ -28,6 +29,10 @@ public sealed record HealthScorePart(HealthCheck Check, double Value, double Sco
         HealthCheck.NetworkMounts => ThresholdMetric.NetworkMounts.Title(),
         HealthCheck.CollectorTimeouts => ThresholdMetric.CollectorTimeouts.Title(),
         HealthCheck.SampleTime => ThresholdMetric.SampleTime.Title(),
+        HealthCheck.NfsMounts => ThresholdMetric.NfsMounts.Title(),
+        HealthCheck.NfsResets => ThresholdMetric.NfsResets.Title(),
+        HealthCheck.KernelPanics => ThresholdMetric.KernelPanics.Title(),
+        HealthCheck.DockerRuntime => "Docker runtime",
         _ => "Long-running process",
     };
 }
@@ -113,6 +118,14 @@ public sealed record HealthScore
                 Signal(HealthSignal.DockerSpace, HealthCheck.DockerSpace, dk.Reclaimable.Total, limits.DockerSpace);
             }
             if (n.Mounts is { } mt) Signal(HealthSignal.NetworkMounts, HealthCheck.NetworkMounts, mt.Network, limits.NetworkMounts);
+            // Info only: the state never lowers the score.
+            if (n.Docker?.Runtime is { } rt) Add(HealthCheck.DockerRuntime, rt.IsRunning ? 1 : 0, null, 100);
+            if (n.Nfs is { } nfs && nfs.SourceList.Count > 0)
+            {
+                Signal(HealthSignal.NfsMounts, HealthCheck.NfsMounts, nfs.WorstMounts, limits.NfsMounts);
+                if (nfs.Log) Signal(HealthSignal.NfsResets, HealthCheck.NfsResets, nfs.WorstResets, limits.NfsResets);
+            }
+            if (n.Crashes is { IsRead: true } cr) Signal(HealthSignal.KernelPanics, HealthCheck.KernelPanics, cr.Panics7d, limits.KernelPanics);
             if (n.Sampler is { } sm)
             {
                 Signal(HealthSignal.CollectorTimeouts, HealthCheck.CollectorTimeouts, sm.Timeouts10m, limits.CollectorTimeouts);

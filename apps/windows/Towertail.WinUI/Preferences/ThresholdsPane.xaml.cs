@@ -38,6 +38,8 @@ public sealed partial class ThresholdsPane : UserControl
             (DockerVolumesMute, AlertSignal.DockerVolumes), (DockerSpaceMute, AlertSignal.DockerSpace),
             (NetworkMountsMute, AlertSignal.NetworkMounts), (CollectorTimeoutsMute, AlertSignal.CollectorTimeouts),
             (SampleTimeMute, AlertSignal.SampleTime),
+            (NfsMountsMute, AlertSignal.NfsMounts), (NfsResetsMute, AlertSignal.NfsResets),
+            (KernelPanicsMute, AlertSignal.KernelPanics),
         };
         AddLimitRow("PID use", "\uE9F5", 100, l => l.Pids, (l, p) => l with { Pids = p });
         AddLimitRow("Open files", "\uE8A5", 100, l => l.Files, (l, p) => l with { Files = p });
@@ -50,6 +52,9 @@ public sealed partial class ThresholdsPane : UserControl
         AddScoreRow(ThresholdMetric.NetworkMounts, "\uE968", l => l.NetworkMounts, (l, p) => l with { NetworkMounts = p });
         AddScoreRow(ThresholdMetric.CollectorTimeouts, "\uE916", l => l.CollectorTimeouts, (l, p) => l with { CollectorTimeouts = p });
         AddScoreRow(ThresholdMetric.SampleTime, "\uE823", l => l.SampleTime, (l, p) => l with { SampleTime = p });
+        AddScoreRow(ThresholdMetric.NfsMounts, "\uE968", l => l.NfsMounts, (l, p) => l with { NfsMounts = p });
+        AddScoreRow(ThresholdMetric.NfsResets, "\uE968", l => l.NfsResets, (l, p) => l with { NfsResets = p });
+        AddScoreRow(ThresholdMetric.KernelPanics, "\uE7BA", l => l.KernelPanics, (l, p) => l with { KernelPanics = p });
         BuildAiRows();
         var remote = env.Backend is RemoteBackend;
         foreach (var (box, signal) in _mutes)

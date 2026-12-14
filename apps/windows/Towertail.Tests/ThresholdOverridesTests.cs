@@ -55,6 +55,52 @@ public sealed class ThresholdOverridesTests
         h.NetworkMounts.Should().Be(new ThresholdPair(100, 250));
         h.CollectorTimeouts.Should().Be(new ThresholdPair(1, 3));
         h.SampleTime.Should().Be(new ThresholdPair(5, 10));
+        h.NfsMounts.Should().Be(new ThresholdPair(100, 500));
+        h.NfsResets.Should().Be(new ThresholdPair(10, 100));
+        h.KernelPanics.Should().Be(new ThresholdPair(1, 2));
+    }
+
+    [Fact]
+    public void NfsMetricsUseServerKeys()
+    {
+        var o = new ThresholdOverrides()
+            .With(ThresholdMetric.NfsMounts, new ThresholdPair(200, 600))
+            .With(ThresholdMetric.NfsResets, new ThresholdPair(20, 200))
+            .With(ThresholdMetric.KernelPanics, new ThresholdPair(2, 3));
+        var json = System.Text.Json.JsonSerializer.Serialize(o);
+        foreach (var key in new[] { "nfsMounts", "nfsResets", "kernelPanics" })
+            json.Should().Contain($"\"{key}\":");
+        System.Text.Json.JsonSerializer.Deserialize<ThresholdOverrides>(json).Should().Be(o);
+
+        var t = o.Applied(Global);
+        t.Get(ThresholdMetric.NfsMounts).Should().Be(new ThresholdPair(200, 600));
+        t.HealthOrDefault.KernelPanics.Should().Be(new ThresholdPair(2, 3));
+        t.Get(ThresholdMetric.NfsResets).Should().Be(new ThresholdPair(20, 200));
+        ThresholdMetrics.Health.Should().Contain(new[] { ThresholdMetric.NfsMounts, ThresholdMetric.NfsResets, ThresholdMetric.KernelPanics });
+        ThresholdMetric.NfsMounts.Title().Should().Be("NFS mount churn");
+        ThresholdMetric.NfsMounts.Format(1408).Should().Be("1,408");
+        ThresholdMetric.NfsMounts.Unit().Should().Be("/ h");
+        ThresholdMetric.KernelPanics.Unit().Should().BeEmpty();
+        foreach (var m in new[] { ThresholdMetric.NfsMounts, ThresholdMetric.NfsResets, ThresholdMetric.KernelPanics })
+            MutedSignals.Parse(m.Key()).Should().Be(m.Signal());
+    }
+
+    [Fact]
+    public void OldHealthJsonGetsNfsDefaults()
+    {
+        var json = """{"cpuWarn":0.5,"health":{"pids":{"warn":0.5,"critical":0.6},"sampleTime":{"warn":1,"critical":2}}}""";
+        var t = System.Text.Json.JsonSerializer.Deserialize<MetricThresholds>(json)!;
+        t.HealthOrDefault.SampleTime.Should().Be(new ThresholdPair(1, 2));
+        t.HealthOrDefault.NfsMounts.Should().Be(new ThresholdPair(100, 500));
+        t.HealthOrDefault.KernelPanics.Should().Be(new ThresholdPair(1, 2));
+    }
+
+    [Fact]
+    public void NfsStepsForOrbStackAndOtherServers()
+    {
+        NfsSteps.Commands("OrbStack").Should().Be("orb stop && orb start\nbrew upgrade --cask orbstack");
+        NfsSteps.For("nas01").Should().ContainSingle().Which.Command.Should().BeNull();
+        NfsSteps.Commands("nas01").Should().BeEmpty();
     }
 
     [Fact]
