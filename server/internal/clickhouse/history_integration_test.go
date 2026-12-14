@@ -1703,6 +1703,77 @@ func TestProcessStartsIntegration(t *testing.T) {
 	}
 }
 
+func TestHistoryNFSChecks(t *testing.T) {
+	t.Parallel()
+	client, cleanup := startClickHouse(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	org, withNFS, without := uuid.New(), uuid.New(), uuid.New()
+	end := time.Now().UTC().Truncate(time.Hour)
+	var bundles []IngestBundle
+	for i, ts := 0, end.Add(-2*time.Hour); ts.Before(end); i, ts = i+1, ts.Add(10*time.Second) {
+		bundles = append(bundles,
+			IngestBundle{Sample: SampleRow{
+				TS: ts, OrgID: org, NodeID: withNFS, SchemaV: 1, CPUPct: 20, MemUsed: 1, MemTotal: 4, Errors: []string{},
+				NFSMountsH: u32(120), NFSResetsH: u32(uint32(i % 3)), KernelPanics7d: ptr(uint8(1)),
+			}},
+			IngestBundle{Sample: SampleRow{TS: ts, OrgID: org, NodeID: without, SchemaV: 1, CPUPct: 10, MemUsed: 1, MemTotal: 4, Errors: []string{}}})
+	}
+	if err := client.insert(ctx, bundles); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	metrics := []string{"nfs_mounts", "nfs_resets", "kernel_panics"}
+	for _, tc := range []struct {
+		name string
+		from time.Time
+		step time.Duration
+		raw  bool
+	}{
+		{"raw", end.Add(-time.Hour), 0, true},
+		{"1m", end.Add(-2 * 24 * time.Hour), time.Minute, false},
+		{"5m", end.Add(-10 * 24 * time.Hour), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
+				OrgID: org, NodeIDs: []uuid.UUID{withNFS, without}, Metrics: metrics, From: tc.from, To: end.Add(-time.Millisecond), Step: tc.step,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for m, v := range map[string]float64{"nfs_mounts": 120, "kernel_panics": 1} {
+				pts := got[withNFS][m]
+				if len(pts) == 0 {
+					t.Errorf("%s: no points", m)
+				}
+				for _, p := range pts {
+					if !near(p.Value, v) || !near(p.Max, v) {
+						t.Errorf("%s: %+v, want %v", m, p, v)
+						break
+					}
+				}
+			}
+			resets := got[withNFS]["nfs_resets"]
+			if len(resets) == 0 {
+				t.Fatal("nfs_resets: no points")
+			}
+			if tc.raw {
+				if resets[0].Value != 0 || resets[1].Value != 1 || resets[2].Value != 2 {
+					t.Errorf("raw nfs_resets = %+v", resets[:3])
+				}
+			} else if !near(resets[0].Value, 1) || !near(resets[0].Max, 2) {
+				t.Errorf("nfs_resets = %+v, want avg 1, max 2", resets[0])
+			}
+			for _, m := range metrics {
+				if n := len(got[without][m]); n != 0 {
+					t.Errorf("node without nfs, %s: %d points, want 0", m, n)
+				}
+			}
+		})
+	}
+}
+
 func TestHistoryChecksFamily(t *testing.T) {
 	t.Parallel()
 	client, cleanup := startClickHouse(t)

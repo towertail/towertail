@@ -381,6 +381,38 @@ func TestSetHealthChecksFields(t *testing.T) {
 	}
 }
 
+func TestSetHealthNFS(t *testing.T) {
+	var s SampleRow
+	s.SetHealth(&schema.HealthInfo{
+		NFS: &schema.NFSInfo{Sources: []schema.NFSSource{
+			{Source: "orbstack", MountsPerH: 120, ResetsPerH: 3},
+			{Source: "nas", MountsPerH: 30, ResetsPerH: 4},
+		}},
+		Crashes: &schema.CrashInfo{Panics7d: 2},
+	})
+	if s.NFSMountsH == nil || *s.NFSMountsH != 150 || s.NFSResetsH == nil || *s.NFSResetsH != 7 || s.KernelPanics7d == nil || *s.KernelPanics7d != 2 {
+		t.Errorf("row = %+v", s)
+	}
+
+	var empty SampleRow
+	empty.SetHealth(&schema.HealthInfo{NFS: &schema.NFSInfo{}})
+	if empty.NFSMountsH == nil || *empty.NFSMountsH != 0 || empty.NFSResetsH == nil || *empty.NFSResetsH != 0 || empty.KernelPanics7d != nil {
+		t.Errorf("no sources: %+v", empty)
+	}
+
+	var none SampleRow
+	none.SetHealth(&schema.HealthInfo{})
+	if none.NFSMountsH != nil || none.NFSResetsH != nil || none.KernelPanics7d != nil {
+		t.Errorf("no blocks: %+v", none)
+	}
+
+	var big SampleRow
+	big.SetHealth(&schema.HealthInfo{Crashes: &schema.CrashInfo{Panics7d: 1000}})
+	if *big.KernelPanics7d != math.MaxUint8 {
+		t.Errorf("clamp: %d", *big.KernelPanics7d)
+	}
+}
+
 func TestFlushColumnsChecks(t *testing.T) {
 	fc := &fakeConn{}
 	c := &Client{db: "t", conn: fc}
@@ -397,7 +429,7 @@ func TestFlushColumnsChecks(t *testing.T) {
 	if len(cols) != len(call.rows[0]) {
 		t.Errorf("%d columns, %d values", len(cols), len(call.rows[0]))
 	}
-	for _, w := range []string{"docker_volumes_unused", "docker_reclaim_bytes", "network_mounts", "collector_timeouts", "sample_ms"} {
+	for _, w := range []string{"docker_volumes_unused", "docker_reclaim_bytes", "network_mounts", "collector_timeouts", "sample_ms", "nfs_mounts_h", "nfs_resets_h", "kernel_panics_7d"} {
 		if !slices.Contains(cols, w) {
 			t.Errorf("column %s not in the insert", w)
 		}

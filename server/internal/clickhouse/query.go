@@ -309,6 +309,9 @@ var rollupCols = map[string]rollupCol{
 	"network_mounts":     checkCol("network_mounts"),
 	"collector_timeouts": checkCol("collector_timeouts"),
 	"sample_time":        checkCol("sample_time"),
+	"nfs_mounts":         checkCol("nfs_mounts"),
+	"nfs_resets":         checkCol("nfs_resets"),
+	"kernel_panics":      checkCol("kernel_panics"),
 }
 
 // ratioOf is the expression of used/max, or null when max is not positive.
@@ -347,6 +350,9 @@ var rawExprs = map[string]string{
 	"network_mounts":     "toFloat64(network_mounts)",
 	"collector_timeouts": "toFloat64(collector_timeouts)",
 	"sample_time":        "toFloat64(sample_ms) / 1000",
+	"nfs_mounts":         "toFloat64(nfs_mounts_h)",
+	"nfs_resets":         "toFloat64(nfs_resets_h)",
+	"kernel_panics":      "toFloat64(kernel_panics_7d)",
 }
 
 // MetricNames gives the sorted names that the host history tools list. It

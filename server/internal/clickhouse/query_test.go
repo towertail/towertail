@@ -238,7 +238,7 @@ func TestDiskBucket(t *testing.T) {
 }
 
 func TestCheckMetricNames(t *testing.T) {
-	want := []string{"collector_timeouts", "docker_reclaim", "docker_volumes", "network_mounts", "sample_time"}
+	want := []string{"collector_timeouts", "docker_reclaim", "docker_volumes", "kernel_panics", "network_mounts", "nfs_mounts", "nfs_resets", "sample_time"}
 	if got := CheckMetricNames(); !slices.Equal(got, want) {
 		t.Fatalf("CheckMetricNames = %v, want %v", got, want)
 	}
@@ -248,6 +248,26 @@ func TestCheckMetricNames(t *testing.T) {
 		}
 		if slices.Contains(AgentMetricNames(), m) {
 			t.Errorf("AgentMetricNames has the check metric %s", m)
+		}
+	}
+}
+
+func TestRollupColsNFS(t *testing.T) {
+	c := &Client{db: "towertail"}
+	for m, col := range map[string]string{"nfs_mounts": "nfs_mounts_h", "nfs_resets": "nfs_resets_h", "kernel_panics": "kernel_panics_7d"} {
+		if !slices.Contains(CheckMetricNames(), m) {
+			t.Errorf("CheckMetricNames has no %s", m)
+		}
+		rc := rollupCols[m]
+		if rc.family != familyChecks || rc.avg != "avg_"+m || rc.max != "max_"+m {
+			t.Errorf("%s: rollup col = %+v", m, rc)
+		}
+		if !strings.Contains(rawExprs[m], col) {
+			t.Errorf("%s: raw expression = %q", m, rawExprs[m])
+		}
+		sql, err := c.historySQL(tier5m, familyChecks, []string{m}, 0, false)
+		if err != nil || !strings.Contains(sql, "checks_5m") || !strings.Contains(sql, "max_"+m) {
+			t.Errorf("%s: 5m sql = %s, %v", m, sql, err)
 		}
 	}
 }

@@ -59,6 +59,11 @@ type SampleRow struct {
 	CollectorTimeouts   *uint16
 	SampleMs            *uint32
 
+	// NFS and panic values. They are nil when the sample has no nfs or
+	// crashes block.
+	NFSMountsH, NFSResetsH *uint32
+	KernelPanics7d         *uint8
+
 	// Agent values. They are nil when the sample has no agents block.
 	AgentTotal, AgentActive, AgentIdle *uint16
 	AgentCPU                           *float32
@@ -100,6 +105,17 @@ func (s *SampleRow) SetHealth(h *schema.HealthInfo) {
 	}
 	if m := h.Mounts; m != nil {
 		s.NetworkMounts = ptr(uint32Positive(int64(m.Network)))
+	}
+	if n := h.NFS; n != nil {
+		var mounts, resets int64
+		for _, src := range n.Sources {
+			mounts += int64(src.MountsPerH)
+			resets += int64(src.ResetsPerH)
+		}
+		s.NFSMountsH, s.NFSResetsH = ptr(uint32Positive(mounts)), ptr(uint32Positive(resets))
+	}
+	if c := h.Crashes; c != nil {
+		s.KernelPanics7d = ptr(uint8(min(max(c.Panics7d, 0), math.MaxUint8)))
 	}
 	if sm := h.Sampler; sm != nil {
 		s.CollectorTimeouts = ptr(uint16(min(max(sm.Timeouts10m, 0), math.MaxUint16)))

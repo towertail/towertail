@@ -134,6 +134,18 @@ func TestFleetHistoryRejectsLongRange(t *testing.T) {
 	}
 }
 
+func TestFleetHistoryAcceptsNFSNames(t *testing.T) {
+	s := &Server{query: query.NewService(nil, nil, nil, nil)}
+	q := "nodes=" + uuid.NewString() + "&metrics=nfs_mounts,nfs_resets,kernel_panics&from=now-1h"
+	err := s.handleFleetHistory(fleetCtx(t, q))
+	if he, ok := err.(*echo.HTTPError); ok && he.Code == http.StatusBadRequest {
+		t.Fatalf("err = %v, want no 400", err)
+	}
+	if got, err := parseMetricList("nfs_mounts,nfs_resets,kernel_panics", maxHistoryMetrics); err != nil || len(got) != 3 {
+		t.Errorf("list = %v, %v", got, err)
+	}
+}
+
 func TestFleetHistoryBadParams(t *testing.T) {
 	s := &Server{query: query.NewService(nil, nil, nil, nil)}
 	id := uuid.NewString()
