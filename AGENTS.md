@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for Claude Code when working in this repo.
+Guidance for coding agents when working in this repo.
 
 ## What this is
 

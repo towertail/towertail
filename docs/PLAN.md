@@ -241,7 +241,7 @@ All numbers use `.monospacedDigit()` so columns don't jitter across ticks.
 
 ### 3.2 Module layout
 
-Two sibling trees at the repo root. The Swift app consumes the Go sampler as a build artifact, never as source. The tree below is the v1 design. For the current tree, refer to `apps/mac/` and [`CLAUDE.md`](../CLAUDE.md).
+Two sibling trees at the repo root. The Swift app consumes the Go sampler as a build artifact, never as source. The tree below is the v1 design. For the current tree, refer to `apps/mac/` and [`AGENTS.md`](../AGENTS.md).
 
 ```
 towertail/
