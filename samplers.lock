@@ -2,9 +2,9 @@
 # To bump: set SAMPLER_VERSION, then set each sha256 from the release assets
 # (shasum -a 256 manifest.json sample-v1.json scan-*.ndjson cleanup-digest-v1.json cleanup-order-v1.json).
 # The manifest pins each binary.
-SAMPLER_VERSION=v1.13.0
+SAMPLER_VERSION=v1.14.0
 SAMPLER_REPO=towertail/sampler
-SAMPLER_MANIFEST_SHA256=5b3f59df45c25c55fab8b7c26c4a1f0252d3954df6e9820ee817e2d624868120
+SAMPLER_MANIFEST_SHA256=1c7487a0adb9871c1f4ffb811a6ab3b53435f5d4389369b4191e1826fc3c0549
 SAMPLER_FIXTURE_SHA256=121445481c314fdb0bf7981cd5572893ef3607839ef5205dc4e31e664a83064c
 SAMPLER_SCAN_LINUX_SHA256=4f19347bb1bed4fccb7c56da1867fe16e1289cb1faa0d2ec85efd1203d2ecae0
 SAMPLER_SCAN_DARWIN_SHA256=a48a4764b29a15f32ef5b5a2e6201daccb59cdc4c712269bf1f7f18daf47052e
