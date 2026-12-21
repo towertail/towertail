@@ -146,6 +146,9 @@ type Options struct {
 	Calls CallLog
 	// Agents gives the live AI sessions. With nil, ai_sessions has no live list.
 	Agents LiveAgents
+	// SamplerAllows gives the orders that the sampler of a host accepts.
+	// A nil func or a nil list means unknown.
+	SamplerAllows func(orgID, nodeID uuid.UUID) []string
 }
 
 // setServer is the MCP server of one tool set.
@@ -164,6 +167,7 @@ type Server struct {
 	actions  Actions
 	calls    CallLog
 	live     LiveAgents
+	allows   func(orgID, nodeID uuid.UUID) []string
 	appURL   string
 	version  string
 	ref      Reference
@@ -185,6 +189,7 @@ func New(q Queries, o Options) *Server {
 		actions:  o.Actions,
 		calls:    o.Calls,
 		live:     o.Agents,
+		allows:   o.SamplerAllows,
 		appURL:   o.AppURL,
 		version:  o.Version,
 		ref:      NewReference(),

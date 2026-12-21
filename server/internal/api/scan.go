@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/internal/scan"
@@ -31,6 +32,9 @@ func (s *Server) handleRequestDiskScan(c echo.Context) error {
 	}
 	if !node.AllowDiskScan {
 		return echo.NewHTTPError(http.StatusForbidden, "disk scans are off for this node")
+	}
+	if refuses(s.samplerAllows(t.OrgID, nodeID), schema.AllowDiskScan) {
+		return errSamplerScanOff(node.DisplayName)
 	}
 	var req wire.DiskScanRequest
 	if err := c.Bind(&req); err != nil {

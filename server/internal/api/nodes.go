@@ -24,10 +24,11 @@ func (s *Server) handleListNodes(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if nodes == nil {
-		nodes = []store.Node{}
+	out := make([]nodeView, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, s.nodeView(t.OrgID, n))
 	}
-	return c.JSON(http.StatusOK, nodes)
+	return c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) handleCreateNode(c echo.Context) error {
@@ -52,7 +53,7 @@ func (s *Server) handleCreateNode(c echo.Context) error {
 	s.ranks.drop(t.OrgID)
 	s.audit(c, "create", "node", n.ID, "name", n.DisplayName, "kind", n.Kind)
 	s.broadcastNode(t.OrgID, n)
-	return c.JSON(http.StatusCreated, n)
+	return c.JSON(http.StatusCreated, s.nodeView(t.OrgID, n))
 }
 
 // checkNodeLimit replies 402 when a new node goes above the plan limit.
@@ -90,7 +91,7 @@ func (s *Server) handleGetNode(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, n)
+	return c.JSON(http.StatusOK, s.nodeView(t.OrgID, n))
 }
 
 func (s *Server) handleUpdateNode(c echo.Context) error {
@@ -194,7 +195,7 @@ func (s *Server) handleUpdateNode(c echo.Context) error {
 	s.ranks.drop(t.OrgID)
 	s.audit(c, "update", "node", n.ID, "name", n.DisplayName, "allow_cleanup", n.AllowCleanup)
 	s.broadcastNode(t.OrgID, n)
-	return c.JSON(http.StatusOK, n)
+	return c.JSON(http.StatusOK, s.nodeView(t.OrgID, n))
 }
 
 func (s *Server) handleDeleteNode(c echo.Context) error {
@@ -244,5 +245,5 @@ func (s *Server) snoozeNode(c echo.Context, until *time.Time) error {
 		return actionError(err)
 	}
 	s.audit(c, "snooze", "node", id, "until", until)
-	return c.JSON(http.StatusOK, n)
+	return c.JSON(http.StatusOK, s.nodeView(t.OrgID, n))
 }

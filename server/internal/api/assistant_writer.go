@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/internal/actions"
 	"github.com/towertail/towertail/server/internal/assistant"
@@ -82,7 +83,9 @@ type assistantWriter struct {
 	hosts   HostResolver
 	scans   writerScans   // nil when disk scans are off
 	cleanup writerCleanup // nil when cleanup plans are off
-	now     func() time.Time
+	// allows gives the allow list of the sampler of a node. Nil: unknown.
+	allows func(orgID, nodeID uuid.UUID) []string
+	now    func() time.Time
 }
 
 func newAssistantWriter(a writerActions, t writerTools, sg Suggester, h HostResolver, sc writerScans, cl writerCleanup) *assistantWriter {
@@ -228,6 +231,9 @@ func (w *assistantWriter) scanHost(ctx context.Context, orgID uuid.UUID, ref str
 	if !n.AllowDiskScan {
 		return store.Node{}, &codedError{Status: http.StatusBadRequest, Code: "bad_request",
 			Message: "disk scans are off for host " + n.DisplayName + ". A user can turn them on in the host settings."}
+	}
+	if w.allows != nil && refuses(w.allows(orgID, n.ID), schema.AllowDiskScan) {
+		return store.Node{}, errSamplerScanOff(n.DisplayName)
 	}
 	return n, nil
 }

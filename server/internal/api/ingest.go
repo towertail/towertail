@@ -37,6 +37,9 @@ func (s *Server) handleIngest(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if gate.gone != wire.GoneHostRemoved {
+		s.noteAllows(c.Request().Context(), c.Request().Header, t.OrgID, *t.NodeID, &gate.node)
+	}
 	if done, err := gate.reply(c); done {
 		return err
 	}

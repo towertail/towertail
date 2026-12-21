@@ -39,7 +39,7 @@ func (s *Server) handlePutMute(c echo.Context) error {
 	}
 	if res.Node != nil {
 		s.audit(c, "mute", "node", res.Node.ID, "metric", b.Metric, "muted", b.Muted)
-		return c.JSON(http.StatusOK, res.Node)
+		return c.JSON(http.StatusOK, s.nodeView(t.OrgID, *res.Node))
 	}
 	s.audit(c, "mute", "settings", uuid.Nil, "metric", b.Metric, "muted", b.Muted)
 	return c.JSON(http.StatusOK, res.Settings)

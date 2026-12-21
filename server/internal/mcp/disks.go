@@ -662,6 +662,11 @@ func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (Star
 	if !node.AllowDiskScan {
 		return StartDiskScanOut{}, badf("disk scans are off for host %s. A user can turn them on in the host settings.", node.DisplayName)
 	}
+	if w.s.allows != nil {
+		if a := w.s.allows(w.actor.OrgID, node.ID); a != nil && !slices.Contains(a, schema.AllowDiskScan) {
+			return StartDiskScanOut{}, badf("the sampler of host %s does not accept disk scans. Run towertail-sampler start --allow-disk-scan on the host.", node.DisplayName)
+		}
+	}
 	req, err := w.s.DiskScanRequestFor(ctx, w.actor.OrgID, node, in)
 	if err != nil {
 		return StartDiskScanOut{}, err

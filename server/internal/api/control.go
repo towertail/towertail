@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/internal/agents"
@@ -25,6 +26,7 @@ func (s *Server) handleControlNext(c echo.Context) error {
 	if t.Kind != store.TokenKindSampler || t.NodeID == nil {
 		return echo.NewHTTPError(http.StatusForbidden, "sampler token required")
 	}
+	s.noteAllows(c.Request().Context(), c.Request().Header, t.OrgID, *t.NodeID, nil)
 	msg, err := s.store.ClaimControl(c.Request().Context(), *t.NodeID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -67,7 +69,8 @@ func (s *Server) handleKillProcess(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "bad id")
 	}
 	// The node must belong to the org of the caller.
-	if _, err := s.store.GetNode(ctx, t.OrgID, id); err != nil {
+	node, err := s.store.GetNode(ctx, t.OrgID, id)
+	if err != nil {
 		return err
 	}
 	pidStr := c.QueryParam("pid")
@@ -118,6 +121,9 @@ func (s *Server) handleKillProcess(c echo.Context) error {
 		if payload.StartTS != "" {
 			extra = append(extra, "start_ts", payload.StartTS)
 		}
+	}
+	if refuses(s.samplerAllows(t.OrgID, id), schema.AllowControl) {
+		return errSamplerControlOff(node.DisplayName)
 	}
 	body, _ := json.Marshal(payload)
 	if err := s.store.EnqueueControl(ctx, store.ControlMessage{NodeID: id, Kind: store.ControlKindKillProcess, Payload: body}); err != nil {

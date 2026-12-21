@@ -295,7 +295,7 @@ func New(d Deps) *Server {
 	s.actions = actions.NewService(d.Store, alerts, d.Journal, engine, events, d.Log)
 	assistantOn := d.Config.Assistant.Enabled() && d.AssistantStore != nil
 	if d.Config.MCP.Enabled || assistantOn {
-		o := mcp.Options{Version: version.Version, Log: d.Log, Settings: d.Store, OrgInfo: d.OrgInfo, AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls, Agents: s.agents}
+		o := mcp.Options{Version: version.Version, Log: d.Log, Settings: d.Store, OrgInfo: d.OrgInfo, AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls, Agents: s.agents, SamplerAllows: s.samplerAllows}
 		// A nil *scan.Manager in the interface would not be nil.
 		if d.Scans != nil {
 			o.Scans = d.Scans
@@ -646,5 +646,6 @@ func newAssistantService(d Deps, s *Server, m *mcp.Server) *assistant.Service {
 		plans = s.cleanup
 	}
 	w := newAssistantWriter(s.actions, m, s.query, s.query, scans, plans)
+	w.allows = s.samplerAllows
 	return assistant.NewService(d.Config.Assistant, model, m, w, d.AssistantStore, d.AssistantPlans, settingsSource{d.Store}, d.Log)
 }

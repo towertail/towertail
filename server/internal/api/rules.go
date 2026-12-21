@@ -93,7 +93,7 @@ func (s *Server) handlePutNodeRules(c echo.Context) error {
 		return actionError(err)
 	}
 	s.audit(c, "update_rules", "node", n.ID, "client", store.NormalizeClient(client))
-	return c.JSON(http.StatusOK, n)
+	return c.JSON(http.StatusOK, s.nodeView(t.OrgID, n))
 }
 
 type importHost struct {

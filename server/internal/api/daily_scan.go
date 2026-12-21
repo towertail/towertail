@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
+	"github.com/towertail/sampler/pkg/schema"
 
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/internal/query"
@@ -68,6 +69,9 @@ func (s *Server) handlePutDailyScan(c echo.Context) error {
 	turnOn := on != nil && *on
 	if turnOn && !s.scans.DiskCareAllowed(ctx, t.OrgID) {
 		return &codedError{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: "daily scans need a paid plan"}
+	}
+	if turnOn && refuses(s.samplerAllows(t.OrgID, node.ID), schema.AllowDiskScan) {
+		return errSamplerScanOff(node.DisplayName)
 	}
 	node, err = s.store.EditNode(ctx, t.OrgID, node.ID, func(n *store.Node) error {
 		if turnOn && !n.AllowDiskScan {

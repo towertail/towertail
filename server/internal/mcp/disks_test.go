@@ -507,6 +507,15 @@ func TestStartDiskScanTool(t *testing.T) {
 			t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
 		}
 	})
+	t.Run("sampler refuses scans", func(t *testing.T) {
+		e.srv.allows = func(uuid.UUID, uuid.UUID) []string { return []string{"control"} }
+		defer func() { e.srv.allows = nil }()
+		n := len(fs.reqs)
+		msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"}))
+		if !strings.Contains(msg, "--allow-disk-scan") || len(fs.reqs) != n {
+			t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
+		}
+	})
 	t.Run("host", func(t *testing.T) {
 		if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": ""})); !strings.Contains(msg, "host is required") {
 			t.Fatalf("text = %q", msg)

@@ -60,6 +60,8 @@ type nodeState struct {
 	lastPorts *sampleFrames // the last sample that has ports
 	facts     wire.HostFacts
 	health    []byte
+	// allows is the last allow list of the sampler. Nil means unknown.
+	allows []string
 }
 
 type Client struct {
@@ -257,9 +259,42 @@ func (h *Hub) PublishCleanupOrder(orgID uuid.UUID, o wire.CleanupOrder) {
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)
 }
 
+// SetSamplerAllows keeps the orders that the sampler of the node accepts.
+// Nil means unknown. It reports whether the value changed.
+func (h *Hub) SetSamplerAllows(orgID, nodeID uuid.UUID, allows []string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ns := h.nodeStateLocked(orgID, nodeID)
+	if (ns.allows == nil) == (allows == nil) && slices.Equal(ns.allows, allows) {
+		return false
+	}
+	ns.allows = slices.Clone(allows)
+	return true
+}
+
+// SamplerAllows gives the orders that the sampler of the node accepts.
+// Nil means unknown.
+func (h *Hub) SamplerAllows(orgID, nodeID uuid.UUID) []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if ns := h.nodes[orgID][nodeID]; ns != nil {
+		return slices.Clone(ns.allows)
+	}
+	return nil
+}
+
 // BroadcastOrg sends a pre-serialised frame to every client in the
 // given org. Used by the API layer for node_updated / settings_updated.
+// A node_updated frame gets the samplerAllows of the node.
 func (h *Hub) BroadcastOrg(orgID uuid.UUID, msg wire.WSMessage) {
+	if msg.Type == "node_updated" && msg.Node != nil {
+		var n struct {
+			ID uuid.UUID `json:"id"`
+		}
+		if json.Unmarshal(msg.Node, &n) == nil {
+			msg.Node = wire.WithSamplerAllows(msg.Node, h.SamplerAllows(orgID, n.ID))
+		}
+	}
 	data, err := json.Marshal(msg)
 	if err != nil {
 		h.log.Error("hub: marshal", "err", err)
