@@ -114,7 +114,7 @@ final class CloudFeed {
             relinked.insert(r.id)
         }
         released.retain(remoteIDs.subtracting(relinked))
-        for r in remote { take(r); syncDiskScan(r) }
+        for r in remote { take(r); syncDiskScan(r); syncSamplerAllows(r) }
         for node in nodes.nodes where node.isCloud && !remoteIDs.contains(node.id) {
             Logger.shared.info("cloud: host removed in Cloud", category: "cloud", hostID: node.id, host: node.displayName)
             if node.kind == .cloud {
@@ -155,6 +155,7 @@ final class CloudFeed {
             rules?.refreshSoon()
             take(remote)
             syncDiskScan(remote)
+            syncSamplerAllows(remote)
         case .hello:
             rules?.refreshSoon()
             // The server runs in lease mode: no data comes while no view is open.
@@ -222,6 +223,15 @@ final class CloudFeed {
         guard let allow = r.allowDiskScan, var node = nodes.node(withId: r.id), node.isCloud,
               node.allowDiskScan != allow else { return }
         node.allowDiskScan = allow
+        nodes.update(node)
+    }
+
+    /// The switches that the sampler sent to the server. Nil means unknown.
+    private func syncSamplerAllows(_ r: RemoteNode) {
+        guard var node = nodes.node(withId: r.id), node.isCloud, var link = node.cloud,
+              link.samplerAllows != r.samplerAllows else { return }
+        link.samplerAllows = r.samplerAllows
+        node.cloud = link
         nodes.update(node)
     }
 

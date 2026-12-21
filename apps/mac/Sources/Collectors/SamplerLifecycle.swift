@@ -73,6 +73,8 @@ enum LifecycleError: LocalizedError, Equatable {
     case statusUnreadable(String)
     case noBootMethod
     case unsupportedHost(String)
+    /// The sampler has no switch command, also after the update.
+    case samplerTooOld(String?)
 
     var errorDescription: String? {
         switch self {
@@ -88,6 +90,9 @@ enum LifecycleError: LocalizedError, Equatable {
             return "No way to start the sampler after a reboot."
         case .unsupportedHost:
             return "Not supported on this host"
+        case .samplerTooOld(let have):
+            let version = have.map { " (\($0))" } ?? ""
+            return "The sampler on the host\(version) is too old for this switch. Update Towertail."
         }
     }
 }
@@ -97,18 +102,26 @@ enum LifecycleError: LocalizedError, Equatable {
 struct SamplerLifecycle: Sendable {
     /// Copies the binary and returns its remote path. It wraps `SSHBootstrap.copyBinary`.
     typealias Upload = @Sendable (URL) async throws -> String
+    /// The bundled binary of a triple.
+    typealias BinaryLookup = @Sendable (String) -> URL?
+
+    /// The first sampler that changes a saved switch with `start --allow-*`.
+    static let switchVersion = "1.14.0"
 
     let session: any SamplerSession
     let enroller: (any Enroller)?
     let upload: Upload
+    let binary: BinaryLookup
 
     private var bin: String { SSHBootstrap.remoteSamplerPath }
     private static let tokenInPath = ".towertail/sampler.token.in"
 
-    init(session: any SamplerSession, enroller: (any Enroller)?, upload: @escaping Upload) {
+    init(session: any SamplerSession, enroller: (any Enroller)?, upload: @escaping Upload,
+         binary: @escaping BinaryLookup = { SSHBootstrap.bundledBinary(forTriple: $0) }) {
         self.session = session
         self.enroller = enroller
         self.upload = upload
+        self.binary = binary
     }
 
     /// The sampler triple of the host, for example `linux-arm64`.
@@ -152,8 +165,9 @@ struct SamplerLifecycle: Sendable {
         return id
     }
 
-    /// Writes the token as a file, so that it is never in argv.
-    func start(enrollment: Enrollment) async throws -> String {
+    /// Writes the token as a file, so that it is never in argv. A new config
+    /// sets each switch that is not given to off, so give the switches that are on.
+    func start(enrollment: Enrollment, allowDiskScan: Bool = false, allowControl: Bool = false) async throws -> String {
         let home = try await SamplerLifecycle.home(session)
         _ = try await session.run("mkdir -p ~/.towertail")
         try await session.put(
@@ -164,7 +178,7 @@ struct SamplerLifecycle: Sendable {
         let endpoint = DiskScanRequest.shellQuote(enrollment.endpoint)
         let file = "~/\(Self.tokenInPath)"
         return try await startCommand(
-            "\(bin) start --endpoint \(endpoint) --token-file - --boot none < \(file); rc=$?; rm -f \(file); exit $rc"
+            "\(bin) start --endpoint \(endpoint) --token-file - --boot none\(Self.switchFlags(allowDiskScan, allowControl)) < \(file); rc=$?; rm -f \(file); exit $rc"
         )
     }
 
@@ -201,6 +215,40 @@ struct SamplerLifecycle: Sendable {
         _ = try? await session.run("\(bin) stop")
         _ = try await upload(binary)
         _ = try await restart()
+    }
+
+    /// Sets the host switches of the sampler and restarts it when they change.
+    /// Nil keeps a switch. An older sampler gets the bundled binary first.
+    func allow(diskScan: Bool?, control: Bool?) async throws -> String {
+        let command = Self.allowCommand(bin: bin, diskScan: diskScan, control: control)
+        guard command != "\(bin) start" else { return "" }
+        if Self.lacksSwitches(try? await status().version) {
+            let triple = try await triple()
+            guard let file = binary(triple) else {
+                throw LifecycleError.unsupportedHost("no bundled sampler for \(triple)")
+            }
+            try await update(binary: file)
+            let have = try? await status().version
+            if Self.lacksSwitches(have) { throw LifecycleError.samplerTooOld(have) }
+        }
+        return try await startCommand(command)
+    }
+
+    private static func switchFlags(_ diskScan: Bool, _ control: Bool) -> String {
+        (diskScan ? " --allow-disk-scan" : "") + (control ? " --allow-control" : "")
+    }
+
+    static func allowCommand(bin: String, diskScan: Bool?, control: Bool?) -> String {
+        var command = "\(bin) start"
+        if let diskScan { command += diskScan ? " --allow-disk-scan" : " --allow-disk-scan=false" }
+        if let control { command += control ? " --allow-control" : " --allow-control=false" }
+        return command
+    }
+
+    /// An unknown version counts as too old.
+    private static func lacksSwitches(_ version: String?) -> Bool {
+        guard let version, !version.isEmpty else { return true }
+        return SamplerKeeper.isOlder(version, than: switchVersion)
     }
 
     func remove() async throws {

@@ -17,6 +17,10 @@ struct DiskUsageView<Leading: View>: View {
     let scopeChoices: [String]
     /// Server scans: the `allowDiskScan` flag of the node.
     var allowScan = true
+    /// Server scans: the sampler switch. Nil when unknown.
+    var hostAllows: Bool?
+    /// Server scans: sets the server switch and, over SSH, the sampler switch.
+    var scanFlow: ScanAllowFlow?
     /// Server scans: sets `allowDiskScan` on the node.
     var onAllowScans: (() async throws -> Void)?
     /// The daily scan of a node that the server keeps (remote mode or a Cloud host).
@@ -82,7 +86,13 @@ struct DiskUsageView<Leading: View>: View {
 
     /// Remote mode: the server or the sampler does not allow scans.
     private var showOptIn: Bool {
-        via == .server && !model.isRunning && (!allowScan || model.scansOff != nil)
+        via == .server && !model.isRunning && (!allowScan || model.scansOff != nil || hostOff)
+    }
+
+    /// The sampler switch is off. For a host that the app reaches over SSH,
+    /// unknown counts as off until the app sets the switch.
+    private var hostOff: Bool {
+        hostAllows == false || (scanFlow?.viaSSH == true && hostAllows != true)
     }
 
     // MARK: Toolbar
@@ -102,10 +112,28 @@ struct DiskUsageView<Leading: View>: View {
             } else {
                 Button(model.record == nil ? "Scan" : "Rescan") { model.start() }
                     .buttonStyle(UsagePrimaryButtonStyle())
-                    .disabled(via == .server && !allowScan || model.refreshing != nil)
+                    .disabled(via == .server && (!allowScan || hostOff) || model.refreshing != nil)
             }
+            if via == .server, allowScan, let scanFlow { scanMenu(scanFlow) }
         }
         .frame(height: 36)
+    }
+
+    private func scanMenu(_ flow: ScanAllowFlow) -> some View {
+        Menu {
+            Button("Turn off disk scans") {
+                Task {
+                    do { try await flow.disallow() } catch { model.notice = flow.error }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(flow.busy || model.isRunning)
+        .help(flow.viaSSH ? "Turn off disk scans in the server and in the sampler" : "Turn off disk scans in the server")
     }
 
     private var scopeMenu: some View {
@@ -296,8 +324,9 @@ struct DiskUsageView<Leading: View>: View {
             if model.isRunning && !model.showPrevious {
                 ScanningPanel(model: model, host: vm.hostname, via: via, scopeLabel: scopeLabel(model.scope))
             } else if showOptIn {
-                ScanOptInPanel(nodeAllows: allowScan, message: model.scansOff,
-                               onAllow: onAllowScans, onScan: { model.start() })
+                ScanOptInPanel(nodeAllows: allowScan, hostAllows: hostAllows, samplerOff: model.samplerOff,
+                               host: vm.hostname, message: model.scansOff, flow: scanFlow,
+                               onAllowed: { model.clearScansOff() }, onScan: { model.start() })
             } else if case .failed(let msg) = model.phase {
                 message(title: "The scan failed", text: msg, danger: true)
             } else if model.result != nil {

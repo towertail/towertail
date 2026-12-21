@@ -111,14 +111,14 @@ final class SamplerKeeper {
 
     /// Compares the semver part of `have` ("1.8.0+c0ad739") with `bundled`.
     /// A version that does not parse counts as older.
-    static func isOlder(_ have: String, than bundled: String) -> Bool {
+    nonisolated static func isOlder(_ have: String, than bundled: String) -> Bool {
         let semver = String(have.split(separator: "+", maxSplits: 1).first ?? "")
         if semver == bundled { return false }
         guard let a = numbers(semver), let b = numbers(bundled) else { return true }
         return a.lexicographicallyPrecedes(b)
     }
 
-    private static func numbers(_ version: String) -> [Int]? {
+    nonisolated private static func numbers(_ version: String) -> [Int]? {
         let core = version.hasPrefix("v") ? version.dropFirst() : Substring(version)
         let parts = core.split(separator: ".").map { Int($0) }
         guard !parts.isEmpty, !parts.contains(nil) else { return nil }

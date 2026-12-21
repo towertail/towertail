@@ -10,18 +10,25 @@ struct DisksTab: View {
     var cloud: WorkbenchSeries? = nil
     @Environment(NodeStore.self) private var nodeStore
     @Environment(\.backend) private var backend
+    @Environment(CloudInstaller.self) private var installer: CloudInstaller?
 
     var body: some View {
         if model.diskSubTab == .usage, let backend, let node {
             let m = model.usageModel(for: node, backend: backend, defaultScope: vm.hostOS == "linux" ? "/" : "~")
             let server = backend.diskCloud(for: node)
+            let current = nodeStore.node(withId: node.id) ?? node
+            let flow = server.map { s in
+                model.scanAllowFlow(for: current, api: s.client, switches: installer) { on in
+                    try await setScans(node: node, server: s, backend: backend, allow: on)
+                }
+            }
             DiskUsageView(
                 model: m, vm: vm, via: scanVia(node: node, server: server),
                 scopeChoices: ["~"] + vm.disksPerMount.mounts.sorted(),
-                allowScan: server == nil || (nodeStore.node(withId: node.id) ?? node).allowDiskScan,
-                onAllowScans: server.map { s -> () async throws -> Void in
-                    { try await allowScans(node: node, server: s, backend: backend) }
-                },
+                allowScan: server == nil || current.allowDiskScan,
+                hostAllows: current.samplerAllows(.diskScan),
+                scanFlow: flow,
+                onAllowScans: flow.map { f -> () async throws -> Void in { try await f.allow() } },
                 daily: server.map { model.dailyScanModel(for: node, api: $0.client) },
                 plans: server.map { model.cleanupPlansModel(for: node, api: $0.client, feed: $0.planFeed, webURL: $0.webURL) }
             ) {
@@ -76,11 +83,11 @@ struct DisksTab: View {
 
     /// Sets `allowDiskScan` on the server node. In normal mode the app
     /// sets it in Cloud first, then on its copy of the node.
-    private func allowScans(node: Node, server: DiskCloud, backend: any Backend) async throws {
+    private func setScans(node: Node, server: DiskCloud, backend: any Backend, allow: Bool) async throws {
         guard var n = nodeStore.node(withId: node.id) else { return }
-        n.allowDiskScan = true
+        n.allowDiskScan = allow
         if !(backend is RemoteBackend) {
-            try await server.client.setAllowDiskScan(nodeID: n.id, allow: true)
+            try await server.client.setAllowDiskScan(nodeID: n.id, allow: allow)
         }
         try await backend.updateNode(n)
     }

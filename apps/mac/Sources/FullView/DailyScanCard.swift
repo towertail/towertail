@@ -82,7 +82,7 @@ enum DailyScanText {
 struct DailyScanCard: View {
     @Bindable var model: DailyScanModel
     let hostLabel: String
-    /// Sets `allowDiskScan` on the node. Nil: the card cannot turn on disk scans.
+    /// Sets `allowDiskScan` on the node, and the sampler switch over SSH when it can. Nil: the card cannot turn on disk scans.
     var onAllowScans: (() async throws -> Void)?
 
     var body: some View {

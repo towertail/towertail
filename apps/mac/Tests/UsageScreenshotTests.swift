@@ -27,9 +27,12 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     func render(_ model: DiskUsageModel, vm: ServerViewModel, via: ScanVia, scopes: [String], name: String,
-                allowScan: Bool = true, daily: DailyScanModel? = nil, plans: CleanupPlansModel? = nil) throws {
+                allowScan: Bool = true, hostAllows: Bool? = nil, scanFlow: ScanAllowFlow? = nil,
+                daily: DailyScanModel? = nil, plans: CleanupPlansModel? = nil) throws {
+        let flow = scanFlow ?? (via == .server ? ScanAllowFlow(node: model.node, switches: nil) { _ in } : nil)
         let view = VStack(spacing: 14) {
             DiskUsageView(model: model, vm: vm, via: via, scopeChoices: scopes, allowScan: allowScan,
+                          hostAllows: hostAllows, scanFlow: flow,
                           onAllowScans: via == .server ? {} : nil, daily: daily, plans: plans) {
                 Picker("Disk view", selection: .constant(DiskSubTab.usage)) {
                     ForEach(DiskSubTab.allCases) { Text($0.displayName).tag($0) }
@@ -267,6 +270,61 @@ final class UsageScreenshotTests: XCTestCase {
         try await waitFor { m.scansOff != nil }
         let vm = ServerViewModel(id: node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-sampler-off")
+    }
+
+    // MARK: Sampler switch (TOWERTAIL-436)
+
+    private func linkedHost() -> Node {
+        Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini", cloud: CloudLink(enrolledAt: Date()))
+    }
+
+    func testOptInSSHAllowing() async throws {
+        let node = linkedHost()
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
+        let setter = FakeSwitchSetter()
+        setter.delay = 30
+        let flow = ScanAllowFlow(node: node, switches: setter) { _ in }
+        let task = Task { try? await flow.allow() }
+        try await waitFor { flow.step == .host(on: true) }
+        let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-allowing",
+                   allowScan: false, scanFlow: flow)
+        task.cancel()
+    }
+
+    func testOptInSSHError() async throws {
+        let node = linkedHost()
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
+        let setter = FakeSwitchSetter()
+        setter.error = LifecycleError.startFailed("open /home/fritz/.towertail/sampler.json: permission denied")
+        let flow = ScanAllowFlow(node: node, switches: setter) { _ in }
+        try? await flow.allow()
+        let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-error",
+                   allowScan: true, scanFlow: flow)
+    }
+
+    func testOptInSSHScanOffFromServer() async throws {
+        let node = linkedHost()
+        let fake = FakeDiskScanner()
+        let m = DiskUsageModel(node: node, store: store, scanner: fake, scope: "/")
+        m.start()
+        try await waitFor { fake.current != nil }
+        fake.finish(throwing: DiskScanError.samplerScanOff("The sampler of the host does not allow disk scans."))
+        try await waitFor { m.samplerOff }
+        let flow = ScanAllowFlow(node: node, switches: FakeSwitchSetter()) { _ in }
+        let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-scan-off",
+                   allowScan: true, scanFlow: flow)
+    }
+
+    func testOptInCloudOnlyStepTwo() throws {
+        let node = Node(displayName: "edge-1", kind: .cloud, allowDiskScan: true, cloud: CloudLink(enrolledAt: Date()))
+        let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
+        let flow = ScanAllowFlow(node: node, switches: FakeSwitchSetter()) { _ in }
+        let vm = ServerViewModel(id: node.id, hostname: "edge-1", dnsName: "", osArch: "Ubuntu", kind: .cloud)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-cloud-only",
+                   allowScan: true, hostAllows: false, scanFlow: flow)
     }
 
     // MARK: Daily scan

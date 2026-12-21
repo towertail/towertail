@@ -287,6 +287,8 @@ final class RemoteClient {
             throw DiskScanError.scansOff(Self.sentence(msg))
         case 409 where Self.errorCode(data) == "sampler_old":
             throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "update the sampler of the host"))
+        case 409 where Self.errorCode(data) == "sampler_scan_off":
+            throw DiskScanError.samplerScanOff(Self.sentence(Self.errorMessage(data) ?? "the sampler of the host does not allow disk scans"))
         case 409:
             struct Conflict: Decodable { let job: DiskScanJob? }
             throw DiskScanError.alreadyRunning(try? decoder.decode(Conflict.self, from: data).job)
@@ -582,7 +584,8 @@ final class RemoteClient {
     }
 
     /// A 403 gives `AgentClientError.notAllowed` with the text of the server.
-    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`.
+    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`,
+    /// a 409 `sampler_control_off` gives `AgentClientError.controlOff`.
     private func agentCall(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var full = path
         if !query.isEmpty {
@@ -598,6 +601,8 @@ final class RemoteClient {
             throw AgentClientError.notAllowed(Self.errorMessage(data) ?? "Your role does not allow this.")
         case 409 where Self.errorCode(data) == "sampler_too_old":
             throw AgentClientError.samplerTooOld
+        case 409 where Self.errorCode(data) == "sampler_control_off":
+            throw AgentClientError.controlOff
         default:
             throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
         }
@@ -909,6 +914,9 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     var alertOverrides: RemoteAlertOverrides?
     var mutedSignals: MutedSignals?
     var rulesOrigin: RemoteRulesOrigin?
+    /// The orders that the sampler accepts ("control", "disk_scan",
+    /// "cleanup"). Nil when unknown. A request never sends it.
+    var samplerAllows: [String]?
 
     enum CodingKeys: String, CodingKey {
         case id, displayName, kind, sshUser, sshHost, tags, enabled
@@ -916,6 +924,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
         case customThresholds, snoozedUntil, favorite, allowDiskScan, hideProcFolders
         case customLongProc, ignoredProcs
         case thresholdOverrides, alertOverrides, mutedSignals, rulesOrigin
+        case samplerAllows
     }
 
     /// An unset `thresholdOverrides` goes out as `null`: the server keeps
@@ -979,6 +988,7 @@ extension RemoteNode {
         alertOverrides = try c.decodeIfPresent(RemoteAlertOverrides.self, forKey: .alertOverrides)
         mutedSignals = try c.decodeIfPresent(MutedSignals.self, forKey: .mutedSignals)
         rulesOrigin = try c.decodeIfPresent(RemoteRulesOrigin.self, forKey: .rulesOrigin)
+        samplerAllows = try? c.decodeIfPresent([String].self, forKey: .samplerAllows)
     }
 }
 

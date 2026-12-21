@@ -680,6 +680,8 @@ enum DiskScanError: LocalizedError, Equatable {
     case noOutput(seconds: Int)
     case misconfigured(String)
     case scansOff(String)
+    /// 409 `sampler_scan_off`: the server allows the scan, the sampler does not.
+    case samplerScanOff(String)
     case alreadyRunning(DiskScanJob?)
     case remote(String)
 
@@ -698,7 +700,7 @@ enum DiskScanError: LocalizedError, Equatable {
             return "The sampler stopped with exit code \(code)\(s.isEmpty ? "" : ": \(s)")."
         case .noOutput(let s): return "The sampler sent no data for \(s) s."
         case .misconfigured(let msg): return msg
-        case .scansOff(let msg): return msg
+        case .scansOff(let msg), .samplerScanOff(let msg): return msg
         case .alreadyRunning: return "A scan already runs on this node."
         case .remote(let msg): return msg
         }

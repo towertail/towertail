@@ -18,6 +18,40 @@ struct CloudLink: Codable, Equatable, Sendable {
     /// True after the first node sync of the link. From then on the cloud
     /// holds the name and tags. Nil in links that are older than this field.
     var seeded: Bool?
+    /// The orders that the sampler accepts, from the server. Nil when the
+    /// server does not know (an old sampler or server).
+    var samplerAllows: [String]?
+    /// The switches that this Mac turned on over SSH. They count only
+    /// when `samplerAllows` is nil.
+    var allowedOverSSH: [String]?
+
+    /// True or false when known, else nil.
+    func allows(_ s: SamplerSwitch) -> Bool? {
+        if let samplerAllows { return samplerAllows.contains(s.rawValue) }
+        return allowedOverSSH?.contains(s.rawValue) == true ? true : nil
+    }
+
+    mutating func setAllowedOverSSH(_ s: SamplerSwitch, _ on: Bool) {
+        var list = (allowedOverSSH ?? []).filter { $0 != s.rawValue }
+        if on { list.append(s.rawValue) }
+        allowedOverSSH = list.isEmpty ? nil : list
+    }
+}
+
+/// A host switch of the sampler. Only the host can turn it on.
+enum SamplerSwitch: String, Sendable, CaseIterable {
+    case control
+    case diskScan = "disk_scan"
+
+    var flag: String {
+        switch self {
+        case .control: return "--allow-control"
+        case .diskScan: return "--allow-disk-scan"
+        }
+    }
+
+    /// The command for a host that the app cannot reach over SSH.
+    var command: String { "towertail-sampler start \(flag)" }
 }
 
 /// How we authenticate to an SSH host. "Key" covers both on-disk private
@@ -271,6 +305,12 @@ struct Node: Codable, Identifiable, Equatable, Sendable {
 
     /// True when the data of this host comes from Cloud, not from SSH.
     var isCloud: Bool { cloud != nil || kind == .cloud }
+
+    /// The app reaches the host over SSH, so it can set the sampler switches.
+    var hasSSH: Bool { kind == .ssh && sshUser?.isEmpty == false && sshHost?.isEmpty == false }
+
+    /// The sampler switch of a Cloud host: true or false when known, else nil.
+    func samplerAllows(_ s: SamplerSwitch) -> Bool? { cloud?.allows(s) }
 
     /// Effective port (sshPort ?? 22). Used by the SSH factory and for UI.
     var effectiveSshPort: Int { sshPort ?? 22 }

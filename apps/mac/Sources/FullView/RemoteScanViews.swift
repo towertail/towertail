@@ -97,17 +97,31 @@ struct RemoteJobStrip: View {
 }
 
 /// Remote mode: tells why the server does not scan the node, and how to
-/// turn scans on.
+/// turn scans on. For a host that the app reaches over SSH, one button
+/// sets both switches. Else step 2 gives the command for the host.
 struct ScanOptInPanel: View {
     /// The `allowDiskScan` flag of the node.
     let nodeAllows: Bool
+    /// The sampler switch: true or false when known, else nil.
+    var hostAllows: Bool?
+    /// The sampler refused the last scan.
+    var samplerOff = false
+    let host: String
     /// The message of the server or sampler, if any.
     let message: String?
-    let onAllow: (() async throws -> Void)?
+    /// Sets the switches. Nil: the panel cannot.
+    let flow: ScanAllowFlow?
+    var onAllowed: () -> Void = {}
     let onScan: () -> Void
 
-    @State private var saving = false
-    @State private var error: String?
+    /// The command for a host that the app cannot reach over SSH.
+    static let hostCommand = SamplerSwitch.diskScan.command
+
+    private var viaSSH: Bool { flow?.viaSSH == true }
+    private var hostOn: Bool { hostAllows == true && !samplerOff }
+    /// Step 2 (the command) shows only when the app cannot set the sampler switch.
+    var showsHostStep: Bool { !viaSSH }
+    var firstDone: Bool { nodeAllows && (!viaSSH || hostOn) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -122,38 +136,63 @@ struct ScanOptInPanel: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            step(1, done: nodeAllows, title: "Allow disk scans for this node",
-                 text: "This sets “allowDiskScan” on the node in the server. You must be an admin of the server.") {
-                if !nodeAllows, let onAllow {
-                    Button(saving ? "Saving…" : "Allow disk scans") {
-                        saving = true
-                        error = nil
-                        Task {
-                            do { try await onAllow() } catch { self.error = error.localizedDescription }
-                            saving = false
-                        }
+            step(1, done: firstDone, title: "Allow disk scans for this node", text: firstText) {
+                if !firstDone, let flow, viaSSH || !nodeAllows {
+                    Button(buttonTitle(flow)) { allow(flow) }
+                        .buttonStyle(UsagePrimaryButtonStyle())
+                        .disabled(flow.busy)
+                }
+                if let progress = flow?.progress {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(progress).font(.system(size: 13)).foregroundStyle(.secondary)
                     }
-                    .buttonStyle(UsagePrimaryButtonStyle())
-                    .disabled(saving)
                 }
             }
-            step(2, done: false, title: "Run the sampler with --allow-disk-scan",
-                 text: "Stop the sampler on the host. Then start it again with the flag.") {
-                Text(verbatim: "towertail-sampler start --endpoint … --token-file … \\\n  --allow-disk-scan")
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(UsagePalette.well, in: RoundedRectangle(cornerRadius: 6))
+            if showsHostStep {
+                step(2, done: hostOn, title: "Turn on disk scans in the sampler",
+                     text: "Run this command on the host. The sampler keeps the switch and restarts.") {
+                    Text(verbatim: Self.hostCommand)
+                        .font(.system(size: 12, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(UsagePalette.well, in: RoundedRectangle(cornerRadius: 6))
+                }
             }
-            if let error {
+            if let error = flow?.error {
                 Text(error).font(.system(size: 13)).foregroundStyle(UsagePalette.dangerFG)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            if nodeAllows {
+            if firstDone, !showsHostStep || hostAllows != false {
                 Button("Scan again", action: onScan).buttonStyle(UsagePrimaryButtonStyle())
             }
         }
         .padding(4)
+    }
+
+    private var firstText: String {
+        guard viaSSH else {
+            return "This sets “allowDiskScan” on the node in the server. You must be an admin of the server."
+        }
+        return "This sets “allowDiskScan” on the node in the server. Then Towertail turns on \(SamplerSwitch.diskScan.flag) in the sampler of \(host) over SSH. You must be an admin of the server."
+    }
+
+    private func buttonTitle(_ flow: ScanAllowFlow) -> String {
+        if flow.busy { return "Saving…" }
+        return nodeAllows ? "Turn on in the sampler" : "Allow disk scans"
+    }
+
+    private func allow(_ flow: ScanAllowFlow) {
+        let hostOnly = nodeAllows
+        Task {
+            do {
+                if hostOnly { try await flow.allowOnHost() } else { try await flow.allow() }
+                onAllowed()
+            } catch {
+                // The flow shows the error.
+            }
+        }
     }
 
     private func step<Accessory: View>(_ n: Int, done: Bool, title: String, text: String,

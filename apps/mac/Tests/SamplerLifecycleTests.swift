@@ -169,6 +169,120 @@ final class SamplerLifecycleTests: XCTestCase {
         XCTAssertTrue(session.commands.first?.hasSuffix("stop") == true)
         XCTAssertTrue(session.commands.last?.hasSuffix("towertail-sampler start") == true)
     }
+
+    // MARK: Host switches
+
+    private static let file = URL(fileURLWithPath: "/tmp/towertail-sampler")
+
+    private func statusJSON(_ version: String) -> String { Self.statusJSON(version) }
+
+    private static func statusJSON(_ version: String) -> String {
+        "{\"running\":true,\"pid\":7,\"version\":\"\(version)\"}"
+    }
+
+    func testAllowCommandText() {
+        let bin = "~/.towertail/bin/towertail-sampler"
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: true, control: nil), "\(bin) start --allow-disk-scan")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: false, control: nil), "\(bin) start --allow-disk-scan=false")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: nil, control: true), "\(bin) start --allow-control")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: nil, control: false), "\(bin) start --allow-control=false")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: true, control: false),
+                       "\(bin) start --allow-disk-scan --allow-control=false")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: false, control: true),
+                       "\(bin) start --allow-disk-scan=false --allow-control")
+        XCTAssertEqual(SamplerLifecycle.allowCommand(bin: bin, diskScan: nil, control: nil), "\(bin) start")
+    }
+
+    func testAllowOnCurrentSamplerRunsOnlyTheSwitchCommand() async throws {
+        let session = FakeSamplerSession()
+        session.reply(" status", statusJSON("1.14.0+abc"))
+        session.reply("--allow", "restarted, pid 9\n")
+        let uploaded = LockedBox<Bool>(false)
+        let life = SamplerLifecycle(session: session, enroller: nil, upload: { _ in uploaded.set(true); return "x" },
+                                    binary: { _ in Self.file })
+        let line = try await life.allow(diskScan: true, control: nil)
+        XCTAssertEqual(line, "restarted, pid 9")
+        XCTAssertFalse(uploaded.get())
+        XCTAssertEqual(session.commands.count, 2)
+        XCTAssertTrue(session.commands[1].hasSuffix("towertail-sampler start --allow-disk-scan"))
+    }
+
+    func testAllowWithNoSwitchRunsNothing() async throws {
+        let session = FakeSamplerSession()
+        let line = try await lifecycle(session).allow(diskScan: nil, control: nil)
+        XCTAssertEqual(line, "")
+        XCTAssertTrue(session.commands.isEmpty)
+    }
+
+    func testAllowUpdatesAnOldSamplerFirst() async throws {
+        let session = FakeSamplerSession()
+        session.reply(" status", statusJSON("1.13.0+old"))
+        session.reply("--allow", "already running, pid 9\n")
+        let triples = LockedBox<[String]>([])
+        let life = SamplerLifecycle(
+            session: session, enroller: nil,
+            upload: { _ in
+                // The new binary reports the new version.
+                session.reply(" status", Self.statusJSON("1.14.0+new"))
+                return "x"
+            },
+            binary: { triple in
+                triples.set(triples.get() + [triple])
+                return Self.file
+            }
+        )
+        _ = try await life.allow(diskScan: nil, control: true)
+        XCTAssertEqual(triples.get(), ["linux-amd64"])
+        let c = session.commands
+        let stop = try XCTUnwrap(c.firstIndex { $0.hasSuffix("towertail-sampler stop") })
+        let restart = try XCTUnwrap(c.firstIndex { $0.hasSuffix("towertail-sampler start") })
+        let allow = try XCTUnwrap(c.firstIndex { $0.hasSuffix("towertail-sampler start --allow-control") })
+        XCTAssertLessThan(stop, restart)
+        XCTAssertLessThan(restart, allow)
+        XCTAssertEqual(allow, c.count - 1)
+    }
+
+    func testAllowStopsWhenTheBundledSamplerIsOld() async {
+        let session = FakeSamplerSession()
+        session.reply(" status", statusJSON("1.13.0+old"))
+        let life = SamplerLifecycle(session: session, enroller: nil, upload: { _ in "x" }, binary: { _ in Self.file })
+        do {
+            _ = try await life.allow(diskScan: true, control: nil)
+            XCTFail("expected samplerTooOld")
+        } catch {
+            XCTAssertEqual(error as? LifecycleError, .samplerTooOld("1.13.0+old"))
+        }
+        XCTAssertFalse(session.commands.contains { $0.contains("--allow") })
+    }
+
+    func testAllowKeepsTheStderrOfTheSampler() async {
+        let session = FakeSamplerSession()
+        session.reply(" status", statusJSON("1.14.0+abc"))
+        session.fail("--allow", RemoteCommandFailed(exitCode: 1, stderr: "config not writable"))
+        do {
+            _ = try await lifecycle(session).allow(diskScan: true, control: nil)
+            XCTFail("expected startFailed")
+        } catch {
+            XCTAssertEqual(error as? LifecycleError, .startFailed("config not writable"))
+        }
+    }
+
+    func testStartKeepsTheSwitchesThatAreOn() async throws {
+        let session = FakeSamplerSession()
+        _ = try await lifecycle(session).start(enrollment: enrollment, allowDiskScan: true, allowControl: true)
+        let start = try XCTUnwrap(session.commands.first { $0.contains("sampler start") })
+        XCTAssertTrue(start.contains("--token-file - --boot none --allow-disk-scan --allow-control < "), start)
+
+        let plain = FakeSamplerSession()
+        _ = try await lifecycle(plain).start(enrollment: enrollment, allowDiskScan: true)
+        let only = try XCTUnwrap(plain.commands.first { $0.contains("sampler start") })
+        XCTAssertTrue(only.contains("--boot none --allow-disk-scan < "), only)
+
+        let none = FakeSamplerSession()
+        _ = try await lifecycle(none).start(enrollment: enrollment)
+        let off = try XCTUnwrap(none.commands.first { $0.contains("sampler start") })
+        XCTAssertFalse(off.contains("--allow"), off)
+    }
 }
 
 /// A value that a `@Sendable` closure can change in a test.

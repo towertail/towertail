@@ -2,6 +2,8 @@ import Foundation
 
 enum AgentClientError: LocalizedError, Equatable {
     case samplerTooOld
+    /// 409 `sampler_control_off`: the sampler does not accept kills.
+    case controlOff
     /// The server refused the role. The text is the text of the server.
     case notAllowed(String)
     case failed(String)
@@ -10,6 +12,8 @@ enum AgentClientError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .samplerTooOld: return "Update the sampler to use this."
+        case .controlOff:
+            return "The sampler does not let Towertail stop processes. Run this on the host: \(SamplerSwitch.control.command)"
         case .notAllowed(let text), .failed(let text): return text
         case .unavailable: return "The host did not answer."
         }

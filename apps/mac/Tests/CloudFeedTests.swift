@@ -549,6 +549,23 @@ final class CloudFeedTests: XCTestCase {
         XCTAssertEqual(nodes.node(withId: linked.id)?.allowDiskScan, false)
     }
 
+    func testSamplerAllowsFollowsTheNodeFrames() async throws {
+        let linked = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        let plain = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
+        nodes.add(linked)
+        nodes.add(plain)
+        feed.handle(nodeUpdatedFrame(linked, #","samplerAllows":["control","disk_scan"]"#))
+        XCTAssertEqual(nodes.node(withId: linked.id)?.cloud?.samplerAllows, ["control", "disk_scan"])
+        XCTAssertEqual(nodes.node(withId: linked.id)?.samplerAllows(.diskScan), true)
+        feed.handle(nodeUpdatedFrame(plain, #","samplerAllows":["control"]"#))
+        XCTAssertNil(nodes.node(withId: plain.id)?.cloud, "a plain SSH host gets no link")
+
+        feed.handle(nodeUpdatedFrame(linked, #","samplerAllows":[]"#))
+        XCTAssertEqual(nodes.node(withId: linked.id)?.samplerAllows(.control), false)
+        feed.handle(nodeUpdatedFrame(linked, ""))
+        XCTAssertNil(nodes.node(withId: linked.id)?.cloud?.samplerAllows, "no field: unknown")
+    }
+
     func testDiskFramesOfCloudHostsGoToTheFeeds() async throws {
         // The node of CleanupPlanDecodingTests.pendingJSON.
         let id = try XCTUnwrap(UUID(uuidString: "6f1c2a7e-4b8d-4c3e-9a51-0d2b7e9f13a4"))
