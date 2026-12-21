@@ -28,9 +28,6 @@ struct RemoteJobStrip: View {
                 }
             }
             Spacer(minLength: 8)
-            (Text("Needs ") + Text("--allow-disk-scan").font(.system(size: 13, design: .monospaced)) + Text(" on the sampler"))
-                .foregroundStyle(UsagePalette.infoMuted)
-                .lineLimit(1)
         }
         .font(.system(size: 13))
         .lineLimit(1)
