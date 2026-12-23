@@ -68,9 +68,9 @@ final class DiskScanMergeTests: XCTestCase {
         XCTAssertEqual(m.scannedBytes, r.scannedBytes + delta)
         XCTAssertEqual(m.files, r.files)
         let lib = try XCTUnwrap(m.tree.node(at: ["Library"]))
-        XCTAssertEqual(lib.bytes, 29_760_000_000 + delta)
+        XCTAssertEqual(lib.bytes, 61_250_000_000 + delta)
         XCTAssertEqual(lib.children.map(\.name), [
-            "Containers/com.docker.docker/Data/vms/0", "Caches", "Developer/Xcode", "Application Support/Slack/Cache",
+            "Group Containers/HUAQ24HBR6.dev.orbstack/data", "Containers/com.docker.docker/Data/vms/0", "Caches", "Developer/Xcode", "Application Support/Slack/Cache",
         ])
         let x = try XCTUnwrap(m.tree.node(at: xcode[...]))
         XCTAssertEqual(x.cat, .sdk)
@@ -107,12 +107,12 @@ final class DiskScanMergeTests: XCTestCase {
                     kids: [DiskNode(n: "sha256-9f43", b: 6_000_000_000, f: true)])
         let m = try XCTUnwrap(r.merging(s, at: names, now: now))
         let node = try XCTUnwrap(m.tree.node(at: names[...]))
-        XCTAssertEqual(node.id, "n6")
+        XCTAssertEqual(node.id, "n15")
         XCTAssertEqual(node.cat, .ai)
         XCTAssertEqual(node.children.first?.cat, .ai)
         let ollama = try XCTUnwrap(m.recs.first { $0.id == "ollama-models" })
         XCTAssertEqual(ollama.bytes, 6_000_000_000)
-        XCTAssertEqual(ollama.nodeIDs, ["n6"])
+        XCTAssertEqual(ollama.nodeIDs, ["n15"])
     }
 
     func testMergeAdjustsRecsAboveAndBelow() throws {
