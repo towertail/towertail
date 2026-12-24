@@ -268,10 +268,7 @@ final class UsageScreenshotTests: XCTestCase {
         let m = DiskUsageModel(node: node, store: store, scanner: fake, scope: "/")
         m.start()
         try await waitFor { fake.current != nil }
-        var j = serverJob(node, .failed)
-        j.error = "disk scans are off on this host: run the sampler with --allow-disk-scan"
-        fake.send(.job(j))
-        fake.send(.error(j.error))
+        fake.finish(throwing: DiskScanError.samplerScanOff)
         try await waitFor { m.scansOff }
         let vm = ServerViewModel(id: node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-sampler-off")
@@ -559,6 +556,104 @@ final class UsageScreenshotTests: XCTestCase {
         try renderFitting(view, name: "cleanup-off-list")
         off.show(pending)
         try renderFitting(CleanupPlanSheet(model: off, hostLabel: "mbp"), name: "cleanup-off-sheet")
+    }
+
+    // MARK: Host actions (TOWERTAIL-445)
+
+    /// The new sheets and cards. The hosts are fakes, and nothing connects.
+    func testHostActionSheets() async throws {
+        let mini = Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini",
+                        cloud: CloudLink(enrolledAt: Date()))
+        let build = Node(displayName: "build-7", kind: .cloud)
+        let sizes = DockerBytes(volumes: 18_400_000_000, images: 22_100_000_000, containers: 300_000_000,
+                                buildCache: 9_600_000_000, total: 50_400_000_000)
+        func sheet(_ model: HostActionModel, _ name: String) throws {
+            try renderFitting(HostActionSheet(model: model), name: "action-\(name)")
+        }
+
+        try sheet(.restartOrbStack(on: mini), "ask-restart")
+        try sheet(.updateSampler(node: mini, update: { _ in }, then: {}), "ask-update-sampler")
+        let connect = HostActionModel.restartOrbStack(on: build)
+        await connect.approve()
+        try sheet(connect, "needs-connection")
+
+        let copy = DockerCleanup(reclaimable: sizes).action(for: mini).copy
+        let running = HostActionModel(node: mini, copy: copy, needsSSH: false) { _ in
+            try await Task.sleep(for: .seconds(60))
+        }
+        let task = Task { await running.approve() }
+        try await waitFor { running.phase == .running }
+        try sheet(running, "running")
+        task.cancel()
+        let ends: [(String, Error?)] = [
+            ("done", nil),
+            ("failed-key", SSHConnectionFactory.NoCredential(reason: "rejected")),
+            ("failed-old-sampler", AgentClientError.samplerTooOld),
+            ("failed-docker", RemoteCommandFailed(exitCode: 1, stderr: "Docker is not installed.")),
+        ]
+        for (name, error) in ends {
+            let model = HostActionModel(node: mini, copy: copy, needsSSH: false) { _ in if let error { throw error } }
+            await model.approve()
+            try sheet(model, name)
+        }
+
+        let nodes = ConnectSSHModel(node: build, cloudMachineID: nil, save: { _, _ in })
+        try renderFitting(ConnectSSHSheet(model: nodes, onConnected: { _ in }), name: "connect-ssh")
+        try renderFitting(DockerCleanupSheet(node: mini, cleanup: DockerCleanup(reclaimable: sizes)), name: "docker-sheet")
+        try renderFitting(SshKeySetupSheet(node: mini, onDone: { _ in }), name: "ssh-key")
+
+        let docker = DockerInfo(volumes: 212, volumesUnused: 204, images: 64, imagesUnused: 41, containers: 19,
+                                containersStopped: 12, buildCache: 310, reclaimable: sizes)
+        let cards = VStack(spacing: 14) {
+            DockerCard(info: docker, limits: ServerSettings(url: dbURL.appendingPathExtension("json")).thresholds.health,
+                       node: mini)
+            NFSAlertCard(alert: NFSAlertRow(source: "OrbStack", tint: .warn, mountsPerH: 140, resetsPerH: 32),
+                         node: mini)
+            Form { WebStopRow(node: mini) }.formStyle(.grouped)
+        }
+        .frame(width: 820)
+        .padding(16)
+        try renderFitting(cards, name: "host-cards")
+    }
+
+    func testCleanupSetupSheetSteps() async throws {
+        let node = Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini",
+                        cloud: CloudLink(enrolledAt: Date()))
+        let url = dbURL.appendingPathExtension("json")
+        let report = #"{"v":1,"enabled":true,"approvers":[]}"#
+        let session = FakeSamplerSession()
+        session.reply("cleanup set", report)
+        session.reply("cleanup pair accept", report)
+        session.reply("cleanup pair start", #"{"code":"ABC234","expires_ts":"2026-12-24T12:00:00Z"}"#)
+        session.reply("cleanup pair wait", #"{"state":"ready","name":"mac","user":"f","fingerprint":"SHA256:Qm4xR0v9c2Yw1kT7pLh3"}"#)
+        session.reply("cleanup pair drop", "{}")
+        let installer = CloudInstaller(
+            client: { nil }, nodes: NodeStore(nodes: [node], url: url), settings: ServerSettings(url: url),
+            firstSample: { _, _ in nil }, connect: { _ in session })
+        defer { try? FileManager.default.removeItem(at: url) }
+        func setup() -> CleanupSetupModel {
+            CleanupSetupModel(
+                node: node, goal: .cleanup, recs: (try? ScanFixtures.result("darwin"))?.recs ?? [],
+                policy: CleanupPolicyReport(enabled: false, allow: []), installer: installer,
+                webURL: URL(string: "https://app.towertail.com")!, allowOnServer: {}, open: { _ in })
+        }
+        func render(_ model: CleanupSetupModel, _ name: String) throws {
+            try renderFitting(CleanupSetupSheet(model: model), name: "setup-\(name)")
+        }
+
+        let trusted = setup()
+        try render(trusted, "folders")
+        await trusted.action.approve()
+        await trusted.waitForKey()
+        try render(trusted, "compare")
+        await trusted.accept()
+        try render(trusted, "done")
+
+        let other = setup()
+        await other.action.approve()
+        await other.waitForKey()
+        await other.reject()
+        try render(other, "rejected")
     }
 
     // MARK: Cloud host in normal mode
