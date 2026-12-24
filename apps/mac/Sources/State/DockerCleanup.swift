@@ -79,10 +79,7 @@ struct DockerCleanup: Equatable, Sendable {
             text: "",
             approve: "Free \(ByteFormat.gigabytes(bytes))",
             cancel: "Cancel",
-            details: """
-            docker builder prune · docker image prune -a
-            docker container prune · docker volume prune -a
-            """,
+            details: commands.map { "docker \($0)" }.joined(separator: "\n"),
             running: "Freeing space on \(host)",
             runningText: "This can take a few minutes.",
             done: "Docker space is free on \(host)",

@@ -60,6 +60,7 @@ final class DockerCleanupTests: XCTestCase {
     func testAnSSHHostWithoutSSHAsksForTheConnection() async {
         let node = Node(displayName: "build-7", kind: .cloud)
         let action = DockerCleanup(reclaimable: sizes).action(for: node)
+        XCTAssertEqual(action.copy.details, "docker image prune -a -f\ndocker builder prune -f", "only the selected groups")
         await action.approve()
         XCTAssertEqual(action.phase, .connect)
     }
