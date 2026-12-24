@@ -115,13 +115,14 @@ public sealed class SshKeyInstallerTests : IDisposable
 
         for (var i = 0; i < 2; i++)
         {
-            var psi = new ProcessStartInfo("bash") { UseShellExecute = false };
+            // Not "bash": on Windows that can be WSL.
+            var psi = new ProcessStartInfo("sh") { UseShellExecute = false };
             psi.ArgumentList.Add("-c");
             psi.ArgumentList.Add(_session.Commands[0]);
             psi.Environment["HOME"] = _dir;
-            using var bash = Process.Start(psi)!;
-            await bash.WaitForExitAsync();
-            bash.ExitCode.Should().Be(0);
+            using var sh = Process.Start(psi)!;
+            await sh.WaitForExitAsync();
+            sh.ExitCode.Should().Be(0);
         }
 
         File.ReadAllText(keys).Should().Be($"ssh-rsa AAAAold\n{Line}\n");
