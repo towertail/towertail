@@ -259,6 +259,19 @@ func (h *Hub) PublishCleanupOrder(orgID uuid.UUID, o wire.CleanupOrder) {
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)
 }
 
+// PublishStopOrder sends stop_order_updated to the clients of the org
+// that see the node of the stop.
+func (h *Hub) PublishStopOrder(orgID uuid.UUID, o wire.StopOrder) {
+	nodeID := o.NodeID
+	msg := wire.WSMessage{Type: "stop_order_updated", NodeID: &nodeID, Stop: &o}
+	data, err := json.Marshal(msg)
+	if err != nil {
+		h.log.Error("hub: marshal stop order", "err", err)
+		return
+	}
+	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+}
+
 // SetSamplerAllows keeps the orders that the sampler of the node accepts.
 // Nil means unknown. It reports whether the value changed.
 func (h *Hub) SetSamplerAllows(orgID, nodeID uuid.UUID, allows []string) bool {

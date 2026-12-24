@@ -19,9 +19,10 @@ var (
 	bucketPairings  = []byte("cleanup_pairings")
 	bucketOrders    = []byte("cleanup_orders")
 	bucketPolicies  = []byte("cleanup_policies")
+	bucketStops     = []byte("cleanup_stops")
 )
 
-// Store keeps the plans, approver keys, pairings, orders and host
+// Store keeps the plans, approver keys, pairings, orders, stops and host
 // policies in the Bolt file of the scan store. The key of each value is
 // its id (a node id for a policy).
 type Store struct {
@@ -31,7 +32,7 @@ type Store struct {
 // NewStore makes the bucket when it is not there.
 func NewStore(db *bolt.DB) (*Store, error) {
 	err := db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketPlans, bucketApprovers, bucketPairings, bucketOrders, bucketPolicies} {
+		for _, b := range [][]byte{bucketPlans, bucketApprovers, bucketPairings, bucketOrders, bucketPolicies, bucketStops} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

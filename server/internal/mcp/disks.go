@@ -664,7 +664,7 @@ func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (Star
 	}
 	if w.s.allows != nil {
 		if a := w.s.allows(w.actor.OrgID, node.ID); a != nil && !slices.Contains(a, schema.AllowDiskScan) {
-			return StartDiskScanOut{}, badf("the sampler of host %s does not accept disk scans. Run towertail-sampler start --allow-disk-scan on the host.", node.DisplayName)
+			return StartDiskScanOut{}, badf("disk scans are off on host %s. Turn them on in the Towertail app.", node.DisplayName)
 		}
 	}
 	req, err := w.s.DiskScanRequestFor(ctx, w.actor.OrgID, node, in)
@@ -680,7 +680,7 @@ func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (Star
 	case errors.Is(err, scan.ErrPlan):
 		return StartDiskScanOut{}, badf("incremental scans need a paid plan. Use mode full.")
 	case errors.Is(err, scan.ErrSamplerOld):
-		return StartDiskScanOut{}, badf("incremental scans need sampler %s or newer, and host %s has an older one. Use mode full, or update the sampler of the host.", scan.MinIncrementalSampler, node.DisplayName)
+		return StartDiskScanOut{}, badf("incremental scans need sampler %s or newer, and host %s has an older one. Use mode full, or update the sampler in the Towertail app.", scan.MinIncrementalSampler, node.DisplayName)
 	case err != nil:
 		return StartDiskScanOut{}, err
 	}

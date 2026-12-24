@@ -391,6 +391,8 @@ func orderError(err error) error {
 		return &codedError{Status: http.StatusConflict, Code: "expired", Message: msg}
 	case errors.Is(err, cleanup.ErrOrderFinal), errors.Is(err, cleanup.ErrSameApprover):
 		return &codedError{Status: http.StatusConflict, Code: "conflict", Message: msg}
+	case errors.Is(err, cleanup.ErrStopOff):
+		return &codedError{Status: http.StatusConflict, Code: "stop_off", Message: msg}
 	case errors.Is(err, cleanup.ErrCleanupOff):
 		return &codedError{Status: http.StatusConflict, Code: "cleanup_off", Message: msg}
 	case errors.Is(err, cleanup.ErrTooLarge):
@@ -402,7 +404,7 @@ func orderError(err error) error {
 	case errors.Is(err, cleanup.ErrTries):
 		return &codedError{Status: http.StatusTooManyRequests, Code: "too_many_tries", Message: msg}
 	case errors.Is(err, cleanup.ErrPlan):
-		return &codedError{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: "cleanup orders need a paid plan"}
+		return &codedError{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: "cleanup orders and web stops need a paid plan"}
 	}
 	return cleanupError(err)
 }

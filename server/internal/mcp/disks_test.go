@@ -512,7 +512,7 @@ func TestStartDiskScanTool(t *testing.T) {
 		defer func() { e.srv.allows = nil }()
 		n := len(fs.reqs)
 		msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"}))
-		if !strings.Contains(msg, "--allow-disk-scan") || len(fs.reqs) != n {
+		if !strings.Contains(msg, "Turn them on in the Towertail app.") || len(fs.reqs) != n {
 			t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
 		}
 	})

@@ -234,3 +234,35 @@ type CleanupPolicy struct {
 	Policy       *schema.CleanupPolicyReport `json:"policy,omitempty"`
 	UpdatedTS    *time.Time                  `json:"updated_ts,omitempty"`
 }
+
+// StopOrder is a signed stop as the apps see it. Order is the exact
+// object that the admin signs: a client computes StopHash of it, and
+// signs only when that hash is the challenge of the options.
+type StopOrder struct {
+	ID     uuid.UUID `json:"id"`
+	NodeID uuid.UUID `json:"node_id"`
+	// State is awaiting_signature, approved, done, refused, failed or
+	// expired.
+	State string `json:"state"`
+	// Reason tells why the server set the state.
+	Reason     string             `json:"reason,omitempty"`
+	Order      schema.StopOrder   `json:"order"`
+	ApprovedBy *uuid.UUID         `json:"approved_by,omitempty"`
+	Report     *schema.StopReport `json:"report,omitempty"`
+	CreatedTS  time.Time          `json:"created_ts"`
+	UpdatedTS  time.Time          `json:"updated_ts"`
+}
+
+// StopOrderRequest is the body of POST /v1/nodes/{id}/stop-orders.
+type StopOrderRequest struct {
+	PID     int32  `json:"pid"`
+	StartTS string `json:"start_ts"`
+	Tree    bool   `json:"tree"`
+}
+
+// StopOrderReply is the reply of POST /v1/nodes/{id}/stop-orders.
+// Options.Challenge is the base64url of StopHash(order.order).
+type StopOrderReply struct {
+	Order   StopOrder             `json:"order"`
+	Options PasskeyRequestOptions `json:"options"`
+}

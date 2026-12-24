@@ -119,7 +119,7 @@ func TestRequestAgentDetailOldSampler(t *testing.T) {
 	wantCode(t, rec, http.StatusConflict)
 	var env wire.APIErrorEnvelope
 	decode(t, rec.Body.Bytes(), &env)
-	if env.Error.Code != "sampler_too_old" || env.Error.Message != "Update the sampler to use this." {
+	if env.Error.Code != "sampler_too_old" || env.Error.Message != "The sampler of this host is too old. Update it in the Towertail app." {
 		t.Fatalf("error = %+v", env.Error)
 	}
 	wantCode(t, e.do(http.MethodGet, "/v1/control/next", e.issue(store.ZeroOrg, store.TokenKindSampler, &e.old), nil), http.StatusNoContent)

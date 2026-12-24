@@ -257,6 +257,16 @@ func TestPublishCleanupOrderOnlyToClientsThatSeeTheNode(t *testing.T) {
 	default:
 		t.Error("no frame")
 	}
+	h.PublishStopOrder(org, wire.StopOrder{ID: uuid.New(), NodeID: node, State: "done"})
+	select {
+	case data := <-sees.send:
+		var msg wire.WSMessage
+		if err := json.Unmarshal(data, &msg); err != nil || msg.Type != "stop_order_updated" || msg.Stop == nil || msg.Stop.State != "done" {
+			t.Errorf("bad stop frame %s: %v", data, err)
+		}
+	default:
+		t.Error("no stop frame")
+	}
 	for name, c := range map[string]*Client{"other node": notSub, "other org": otherOrg} {
 		select {
 		case data := <-c.send:

@@ -129,27 +129,19 @@ func wantErrorCode(t *testing.T, rec *httptest.ResponseRecorder, status int, cod
 
 func TestSamplerAllowsGateOrders(t *testing.T) {
 	e := newScanEnv(t)
-	kill := "/v1/nodes/" + e.on.String() + "/kill-process?pid=42"
 	scanPath := "/v1/nodes/" + e.on.String() + "/disk-scans"
 	daily := "/v1/nodes/" + e.on.String() + "/daily-scan"
-	none, all := "", "control,disk_scan"
+	none, all := "", "cleanup,disk_scan"
 
 	// Unknown keeps the old behavior.
 	wantCode(t, e.next(e.samplerOn, nil), http.StatusNoContent)
 	e.wantNodeAllows(e.user, e.on, nil)
-	wantCode(t, e.do(http.MethodPost, kill, e.user, nil), http.StatusAccepted)
-	wantCode(t, e.next(e.samplerOn, nil), http.StatusOK)
 
 	// The sampler accepts no orders.
 	wantCode(t, e.next(e.samplerOn, &none), http.StatusNoContent)
 	e.wantNodeAllows(e.user, e.on, []string{})
-	apiErr := wantErrorCode(t, e.do(http.MethodPost, kill, e.user, nil), http.StatusConflict, "sampler_control_off")
-	if apiErr.Message != "The sampler of on does not accept stop orders. Run towertail-sampler start --allow-control on the host." {
-		t.Fatalf("message = %q", apiErr.Message)
-	}
-	wantCode(t, e.next(e.samplerOn, &none), http.StatusNoContent) // not queued
-	apiErr = wantErrorCode(t, e.do(http.MethodPost, scanPath, e.user, []byte(`{"root":"/"}`)), http.StatusConflict, "sampler_scan_off")
-	if apiErr.Message != "The sampler of on does not accept disk scans. Run towertail-sampler start --allow-disk-scan on the host." {
+	apiErr := wantErrorCode(t, e.do(http.MethodPost, scanPath, e.user, []byte(`{"root":"/"}`)), http.StatusConflict, "sampler_scan_off")
+	if apiErr.Message != "Disk scans are off on on. Turn them on in the Towertail app." {
 		t.Fatalf("message = %q", apiErr.Message)
 	}
 	wantErrorCode(t, e.do(http.MethodPut, daily, e.user, []byte(`{"on":true}`)), http.StatusConflict, "sampler_scan_off")
@@ -157,9 +149,7 @@ func TestSamplerAllowsGateOrders(t *testing.T) {
 
 	// The sampler accepts both.
 	wantCode(t, e.next(e.samplerOn, &all), http.StatusNoContent)
-	e.wantNodeAllows(e.user, e.on, []string{"control", "disk_scan"})
-	wantCode(t, e.do(http.MethodPost, kill, e.user, nil), http.StatusAccepted)
-	wantCode(t, e.next(e.samplerOn, &all), http.StatusOK)
+	e.wantNodeAllows(e.user, e.on, []string{"cleanup", "disk_scan"})
 	wantCode(t, e.do(http.MethodPut, daily, e.user, []byte(`{"on":true}`)), http.StatusOK)
 	e.request(e.on)
 }
@@ -200,7 +190,7 @@ func TestWriterStartDiskScanSamplerOff(t *testing.T) {
 		if id != n.ID {
 			t.Fatalf("node = %s", id)
 		}
-		return []string{schema.AllowControl}
+		return []string{schema.AllowCleanup}
 	}
 	_, err := w.Plan(ctx, testActor, "start_disk_scan", in)
 	var ce *codedError

@@ -419,6 +419,7 @@ func (s *Server) registerRoutes() {
 	read.POST("/nodes/:id/cleanup-plans/draft", s.handleCleanupDraft, s.needCleanup)
 	read.GET("/cleanup-plans/:plan", s.handleGetCleanupPlan, s.needCleanup)
 	read.GET("/cleanup-orders/:order", s.handleGetCleanupOrder, s.needOrders)
+	read.GET("/stop-orders/:order", s.handleGetStopOrder, s.needOrders)
 	read.GET("/nodes/:id/cleanup-policy", s.handleCleanupPolicy, s.needOrders)
 
 	viewer := requireRole(store.RoleViewer)
@@ -469,6 +470,8 @@ func (s *Server) registerRoutes() {
 	write.POST("/cleanup/pairings/:code", s.handleCompletePairing, admin, s.needOrders)
 	write.POST("/cleanup-plans/:plan/orders", s.handleCreateCleanupOrder, admin, s.needOrders)
 	write.POST("/cleanup-orders/:order/approve", s.handleApproveCleanupOrder, admin, s.needOrders)
+	write.POST("/nodes/:id/stop-orders", s.handleCreateStopOrder, admin, s.needOrders)
+	write.POST("/stop-orders/:order/approve", s.handleApproveStopOrder, admin, s.needOrders)
 	write.GET("/rules/backups", s.handleListRulesBackups, admin)
 	write.POST("/rules/backups/:id/restore", s.handleRestoreRulesBackup, admin)
 	if s.channels != nil {
@@ -518,6 +521,7 @@ func (s *Server) registerRoutes() {
 	samplerGroup.GET("/sampler/cleanup-trust/:pairing", s.handleSamplerTrustPoll, s.needOrders)
 	samplerGroup.PUT("/sampler/cleanup-policy", s.handlePutCleanupPolicy, s.needOrders)
 	samplerGroup.PUT("/cleanup-orders/:order/report", s.handleCleanupReport, s.needOrders)
+	samplerGroup.PUT("/stop-orders/:order/report", s.handleStopReport, s.needOrders)
 
 	// MCP: the stateless handler gives 405 for GET and DELETE, so only
 	// POST is routed. /mcp/v1 serves the frozen tool set. The OPTIONS
