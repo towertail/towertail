@@ -187,15 +187,31 @@ public sealed partial class ServerEditWindow : Window
         UpdateHostKeyPanel();
     }
 
-    private async void OnKeyHelp(object sender, RoutedEventArgs e)
+    /// <summary>The port field, or null when it is empty or not valid.</summary>
+    private int? Port => PortBox.Value is >= 1 and <= 65535 ? (int)Math.Round(PortBox.Value) : null;
+
+    private async void OnKeySetup(object sender, RoutedEventArgs e)
     {
-        if (Content is FrameworkElement fe)
+        var host = HostBox.Text.Trim();
+        var name = DisplayNameBox.Text.Trim();
+        var node = new Node
         {
-            await SshKeySetupDialog.ShowAsync(
-                fe.XamlRoot,
-                user: UserBox.Text.Trim(),
-                host: HostBox.Text.Trim());
+            DisplayName = name.Length > 0 ? name : host,
+            Kind = NodeKind.Ssh,
+            SshUser = UserBox.Text.Trim(),
+            SshHost = host,
+            SshPort = Port,
+            KnownHostFingerprint = _knownHostFingerprint,
+        };
+        if (!node.HasSsh)
+        {
+            (host.Length == 0 ? HostBox : UserBox).Focus(FocusState.Programmatic);
+            return;
         }
+        if (await SshKeySetupDialog.ShowAsync(Content.XamlRoot, node) is not { } result) return;
+        AuthMethodBox.SelectedIndex = result.AuthMethod == AuthMethod.Password ? 1 : 0;
+        _knownHostFingerprint = result.KnownHostFingerprint;
+        UpdateHostKeyPanel();
     }
 
     private void OnCustomAlertsToggled(object sender, RoutedEventArgs e)
@@ -217,13 +233,6 @@ public sealed partial class ServerEditWindow : Window
             ? _existing!.ThresholdOverrides ?? new ThresholdOverrides()
             : _thresholdRows.Aggregate(new ThresholdOverrides(), (o, row) => o.With(row.Metric, row.Value));
 
-        int? port = null;
-        if (kind == NodeKind.Ssh && !double.IsNaN(PortBox.Value))
-        {
-            var p = (int)Math.Round(PortBox.Value);
-            if (p is >= 1 and <= 65535) port = p;
-        }
-
         var authMethod = kind == NodeKind.Ssh
             ? (AuthMethodBox.SelectedIndex == 1 ? AuthMethod.Password : AuthMethod.Key)
             : AuthMethod.Key;
@@ -237,7 +246,7 @@ public sealed partial class ServerEditWindow : Window
             Cloud = _existing?.Cloud,
             SshUser = kind == NodeKind.Ssh ? UserBox.Text.Trim() : null,
             SshHost = kind == NodeKind.Ssh ? HostBox.Text.Trim() : null,
-            SshPort = port,
+            SshPort = kind == NodeKind.Ssh ? Port : null,
             AuthMethod = authMethod,
             KnownHostFingerprint = kind == NodeKind.Ssh ? _knownHostFingerprint : null,
             Tags = tags,

@@ -96,7 +96,7 @@ public static class SshConnectionFactory
         if (methods.Count == 0)
         {
             throw new NoCredentialException(
-                $"No usable SSH keys found in {dir}. Encrypted private keys aren't supported yet — use an agent or password auth.");
+                $"Towertail found no SSH key that it can use in {dir}.");
         }
 
         return methods.ToArray();

@@ -15,11 +15,14 @@ internal static class HostActionDialog
 
     /// <param name="ask">Replaces the text of the question. It also shows below an error, so that the user can change it.</param>
     /// <param name="cancel">Adds a "Cancel" button while the action runs.</param>
-    public static async Task ShowAsync(XamlRoot root, HostActionModel model, UIElement? ask = null, Action? cancel = null)
+    /// <param name="usePassword">Replaces the connect dialog of "Use a password". The dialog then ends.</param>
+    public static async Task ShowAsync(XamlRoot root, HostActionModel model, UIElement? ask = null, Action? cancel = null,
+        Action? usePassword = null)
     {
         var dialog = new ContentDialog { XamlRoot = root, PrimaryButtonStyle = Accent };
         Choice? primary = null, secondary = null;
         Func<Task>? next = null;
+        var ended = false;
 
         void Press(Choice? choice, ContentDialogButtonClickEventArgs e)
         {
@@ -35,6 +38,30 @@ internal static class HostActionDialog
         Choice Connect(string label, AuthMethod? auth = null) => new(label, async () =>
         {
             if (await ConnectSshDialog.ShowAsync(root, model.Node, auth) is { } node) _ = model.ConnectedAsync(node);
+        }, Closes: true);
+        Choice Password()
+        {
+            var connect = Connect("Use a password", AuthMethod.Password);
+            if (usePassword is null) return connect;
+            return connect with
+            {
+                Run = () =>
+                {
+                    usePassword();
+                    ended = true;
+                    return Task.CompletedTask;
+                },
+            };
+        }
+        Choice SetUpKey() => new("Set up key", async () =>
+        {
+            if (await SshKeySetupDialog.ShowAsync(root, model.Node) is not { } node) return;
+            if (node.AuthMethod == AuthMethod.Password) await Password().Run();
+            else
+            {
+                App.Current.Environment.Nodes.Update(node);
+                _ = model.ConnectedAsync(node);
+            }
         }, Closes: true);
 
         void Render()
@@ -96,10 +123,8 @@ internal static class HostActionDialog
                         HostActionFix.Connect => (Connect("Connect over SSH"), null),
                         HostActionFix.ChangeSshUser => (Connect("Change SSH user"), Approve("Try again")),
                         HostActionFix.UpdateSampler => (Approve("Update sampler"), null),
-                        HostActionFix.SetUpKey => (
-                            new Choice("Set up key", () => SshKeySetupDialog.ShowAsync(root, model.Node.SshUser, model.Node.SshHost), Closes: true),
-                            Connect("Use a password", AuthMethod.Password)),
-                        _ => (Connect("Use a password", AuthMethod.Password), (Choice?)Approve("Try again")),
+                        HostActionFix.SetUpKey => (SetUpKey(), Password()),
+                        _ => (Password(), (Choice?)Approve("Try again")),
                     };
                     body.Children.Add(Text(error.Message));
                     if (error.Output.Length > 0) body.Children.Add(Details("Show the output", error.Output));
@@ -122,6 +147,7 @@ internal static class HostActionDialog
         {
             if (next is not null) await next();
             next = null;
+            if (ended) break;
             Render();
             await dialog.ShowAsync();
         }

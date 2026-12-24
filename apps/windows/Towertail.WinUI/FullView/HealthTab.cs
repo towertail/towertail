@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Towertail.WinUI.Collectors;
 using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
 
@@ -290,9 +291,9 @@ public sealed class HealthTab : UserControl
         var limits = _vm.Thresholds.HealthOrDefault;
         if (h.Nfs is { } nfs)
             foreach (var src in nfs.SourceList.Where(s => NfsLevel(s, nfs.Log, limits) != HealthLevel.Nominal))
-                _cards.Children.Add(NfsAlertCard(src, NfsLevel(src, nfs.Log, limits), dark));
+                _cards.Children.Add(NfsAlertCard(_vm.Node, src, NfsLevel(src, nfs.Log, limits), dark));
         if (h.Sampler is { } sm) _cards.Children.Add(SamplerCard(sm, dark));
-        if (h.Docker is { } dk) _cards.Children.Add(DockerCard(dk, status, dark));
+        if (h.Docker is { } dk) _cards.Children.Add(DockerCard(_vm.Node, _vm.HostOs, dk, status, dark));
         if (h.Mounts is { } mt) _cards.Children.Add(MountsCard(mt, status, h.Nfs, limits, dark));
         if (h.Crashes is { } cr) _cards.Children.Add(CrashesCard(cr, h.Nfs, dark));
     }
@@ -303,7 +304,7 @@ public sealed class HealthTab : UserControl
             (int)HealthStatus.LevelOf(s.MountsPerH, limits.NfsMounts),
             log ? (int)HealthStatus.LevelOf(s.ResetsPerH, limits.NfsResets) : 0);
 
-    private static UIElement NfsAlertCard(NfsSource src, HealthLevel level, bool dark)
+    private UIElement NfsAlertCard(Node node, NfsSource src, HealthLevel level, bool dark)
     {
         var color = WB.Brush(WB.Level(level, dark));
         var body = new StackPanel { Spacing = 8, Padding = new Thickness(16, 12, 16, 12) };
@@ -318,23 +319,35 @@ public sealed class HealthTab : UserControl
         var steps = NfsSteps.For(src.Source);
         for (var i = 0; i < steps.Count; i++)
         {
-            var row = TableRow(new[] { 18.0, 0, 0 }, new UIElement[]
+            var (label, action) = (steps[i].Text, steps[i].Action);
+            var step = WB.Text(label, 13);
+            step.TextWrapping = TextWrapping.Wrap;
+            step.VerticalAlignment = VerticalAlignment.Center;
+            UIElement button = new Grid();
+            if (action is { } orb)
             {
-                WB.Text($"{i + 1}", 13, false, null, true),
-                WB.Text(steps[i].Text, 13),
-                WB.Text(steps[i].Command ?? "", 12, true, WB.Muted),
-            });
+                var run = new Button { Content = $"{orb} OrbStack", HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (orb == OrbStackAction.Restart) run.Style = HostActionDialog.Accent;
+                run.Click += async (_, _) => await OrbStackAsync(node, orb);
+                button = run;
+            }
+            var row = TableRow(new[] { 18.0, 0, 0 }, new[] { WB.Text($"{i + 1}", 13, false, null, true), step, button });
             row.ColumnDefinitions[2].Width = GridLength.Auto;
             body.Children.Add(row);
         }
-        var commands = NfsSteps.Commands(src.Source);
-        if (commands.Length > 0)
-        {
-            var copy = new Button { Content = "Copy commands", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left };
-            copy.Click += (_, _) => CopyText(commands);
-            body.Children.Add(copy);
-        }
         return WB.Card(body);
+    }
+
+    /// <summary>The dialog asks first. It runs the action only after the approval.</summary>
+    private async Task OrbStackAsync(Node node, OrbStackAction action)
+    {
+        var env = App.Current.Environment;
+        var model = new HostActionModel(node, HostActionCopy.OrbStack(node, action), async n =>
+        {
+            await using var session = env.Connect(n);
+            await OrbStackControl.RunAsync(action, session);
+        });
+        await HostActionDialog.ShowAsync(XamlRoot, model);
     }
 
     private static Border Pill(string text, Brush background) => new()
@@ -467,7 +480,7 @@ public sealed class HealthTab : UserControl
             rows, foot);
     }
 
-    private static UIElement DockerCard(DockerInfo dk, HealthStatus status, bool dark)
+    private UIElement DockerCard(Node node, string? hostOs, DockerInfo dk, HealthStatus status, bool dark)
     {
         var note = WB.Text("from the Docker socket · 2 s limit", 12, true, WB.Muted);
         var widths = new[] { 0.0, 64, 90, 110 };
@@ -495,19 +508,17 @@ public sealed class HealthTab : UserControl
             Row("Build cache", dk.BuildCache, N(dk.BuildCache), r.BuildCache, HealthLevel.Nominal),
         };
         var spaceTint = status.TintOf(HealthSignal.DockerSpace);
-        var cmd = WB.Text("docker system prune --volumes", 12, true);
-        var cmdBox = new Border
-        {
-            Child = cmd, BorderBrush = WB.Stroke, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Right,
-        };
+        var free = new Button { Content = "Free up space", Style = HostActionDialog.Accent };
+        free.Click += async (_, _) => await DockerCleanupDialog.ShowAsync(XamlRoot, node, hostOs, r);
         var foot = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        foot.Children.Add(WB.Text($"A prune frees {HealthStatus.Gigabytes(r.Total)}", 13,
-            false, spaceTint == HealthLevel.Nominal ? null : WB.Brush(WB.Level(spaceTint, dark)), true));
-        Grid.SetColumn(cmdBox, 1);
-        foot.Children.Add(cmdBox);
+        var total = WB.Text($"{HealthStatus.Gigabytes(r.Total)} is not in use", 13,
+            false, spaceTint == HealthLevel.Nominal ? null : WB.Brush(WB.Level(spaceTint, dark)), true);
+        total.VerticalAlignment = VerticalAlignment.Center;
+        foot.Children.Add(total);
+        Grid.SetColumn(free, 1);
+        foot.Children.Add(free);
         return Card("Docker", note,
             new[] { ("Item", 0.0, false), ("Total", 64.0, true), ("Unused", 90.0, true), ("Prune frees", 110.0, true) },
             rows, foot, lead);

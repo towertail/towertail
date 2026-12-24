@@ -96,11 +96,11 @@ public sealed class ThresholdOverridesTests
     }
 
     [Fact]
-    public void NfsStepsForOrbStackAndOtherServers()
+    public void NfsStepsHaveButtonsAndNoCommands()
     {
-        NfsSteps.Commands("OrbStack").Should().Be("orb stop && orb start\nbrew upgrade --cask orbstack");
-        NfsSteps.For("nas01").Should().ContainSingle().Which.Command.Should().BeNull();
-        NfsSteps.Commands("nas01").Should().BeEmpty();
+        NfsSteps.For("OrbStack").Select(s => s.Action).Should().Equal(OrbStackAction.Restart, OrbStackAction.Update);
+        NfsSteps.For("OrbStack").Should().NotContain(s => s.Text.Contains("orb ") || s.Text.Contains("brew"));
+        NfsSteps.For("nas01").Should().ContainSingle().Which.Action.Should().BeNull();
     }
 
     [Fact]

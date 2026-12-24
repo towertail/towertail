@@ -45,6 +45,50 @@ public sealed record HostActionCopy(
         };
     }
 
+    public static HostActionCopy FreeDocker(Node node, string size)
+    {
+        var host = node.DisplayName;
+        return new HostActionCopy($"Free up Docker space on {host}?", "", $"Free {size}",
+            $"Freeing Docker space on {host}", $"Docker space is free on {host}", $"Could not free Docker space on {host}")
+        {
+            Cancel = "Cancel",
+            DoneText = "The Docker card changes with the next sample.",
+        };
+    }
+
+    public static HostActionCopy OrbStack(Node node, OrbStackAction action)
+    {
+        var host = node.DisplayName;
+        var restart = action == OrbStackAction.Restart;
+        var command = restart ? "orb stop && orb start" : "brew upgrade --cask orbstack";
+        var copy = restart
+            ? new HostActionCopy($"Restart OrbStack on {host}?",
+                "This resets its NFS server and stops its containers for a short time.", "Restart OrbStack",
+                $"Restarting OrbStack on {host}", $"OrbStack restarted on {host}", $"Could not restart OrbStack on {host}")
+            : new HostActionCopy($"Update OrbStack on {host}?",
+                "Save your work first. The update can stop its containers.", "Update OrbStack",
+                $"Updating OrbStack on {host}", $"OrbStack is up to date on {host}", $"Could not update OrbStack on {host}");
+        return copy with
+        {
+            Cancel = "Cancel",
+            Details = node.HasSsh ? $"ssh {node.SshUser}@{node.SshHost}\n{command}" : command,
+        };
+    }
+
+    public static HostActionCopy SshKey(Node node)
+    {
+        var host = node.DisplayName;
+        return new HostActionCopy($"Set up an SSH key for {host}?",
+            $"Towertail makes a key on this PC, adds it to {host} and tests the connection. Your password is necessary one time.",
+            "Set up key", $"Setting up the SSH key for {host}", $"The SSH key is set up for {host}",
+            $"Could not set up the SSH key for {host}")
+        {
+            Cancel = "Cancel",
+            Details = $"ssh-keygen -t ed25519\nThen Towertail adds the public key to authorized_keys on {host}.",
+            DoneText = "Towertail signs in with the key from now on.",
+        };
+    }
+
     public static HostActionCopy UpdateSampler(Node node)
     {
         var host = node.DisplayName;
