@@ -16,6 +16,31 @@ public sealed record HostActionCopy(
     public string? ConnectTitle { get; init; }
     public string? ConnectText { get; init; }
 
+    /// <summary>The server switch and the sampler switch for disk scans.</summary>
+    public static HostActionCopy AllowScans(Node node)
+    {
+        var host = node.DisplayName;
+        var command = SamplerLifecycle.AllowDiskScanCommand(true);
+        return new HostActionCopy($"Allow disk scans on {host}?",
+            "Towertail connects over SSH and turns on disk scans. A scan reads only names and sizes. It changes no files.",
+            "Allow and scan", $"Turning on disk scans on {host}", $"Disk scans are on. Scanning {host}",
+            $"Could not turn on disk scans on {host}")
+        {
+            Details = node.HasSsh ? $"ssh {node.SshUser}@{node.SshHost}\n{command}" : command,
+            DoneText = "You can use the other tabs during the scan.",
+            ConnectText = $"This PC has no SSH connection to {host}. Add the connection one time. Then Towertail turns on disk scans for you.",
+        };
+    }
+
+    public static HostActionCopy UpdateSampler(Node node)
+    {
+        var host = node.DisplayName;
+        return new HostActionCopy($"{host} needs a newer sampler for this",
+            "Towertail installs it over SSH. This takes a few seconds.", "Update sampler",
+            $"Updating the sampler on {host}", $"The sampler on {host} is up to date",
+            $"Could not update the sampler on {host}");
+    }
+
     /// <summary>The stop of a process or of an AI session.</summary>
     public static HostActionCopy Stop(string name, Node node, string text, string approve, string details)
     {
@@ -51,6 +76,8 @@ public sealed class HostActionException(string reason, HostActionFix fix, string
         {
             case HostActionException known:
                 return known;
+            case Backend.RemoteException remote:
+                return new(Backend.RemoteException.ErrorText(remote.Body), HostActionFix.Retry);
             case SshConnectionFactory.NoCredentialException or SshAuthenticationException:
                 return node.AuthMethod == AuthMethod.Password
                     ? new($"{host} does not accept the password.", HostActionFix.UsePassword, text)

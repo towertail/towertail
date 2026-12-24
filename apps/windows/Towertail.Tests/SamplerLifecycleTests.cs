@@ -152,6 +152,15 @@ public sealed class SamplerLifecycleTests : IDisposable
         ex.Message.Should().Contain("no space");
     }
 
+    [Theory]
+    [InlineData(true, "~/.towertail/towertail-sampler start --allow-disk-scan")]
+    [InlineData(false, "~/.towertail/towertail-sampler start --allow-disk-scan=false")]
+    public async Task AllowDiskScanSetsTheSwitch(bool on, string command)
+    {
+        await Lifecycle.AllowDiskScanAsync(on, TestContext.Current.CancellationToken);
+        _session.Commands.Should().ContainSingle().Which.Should().Be(command);
+    }
+
     [Fact]
     public async Task RestartRunsStartWithTheSavedConfig()
     {

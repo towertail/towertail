@@ -175,6 +175,6 @@ public sealed class CloudAgentClientTests
 
         var act = () => Client.DetailAsync(_key, default);
 
-        (await act.Should().ThrowAsync<AgentClientException>()).Which.Message.Should().Be("Update the sampler to use this.");
+        (await act.Should().ThrowAsync<AgentClientException>()).Which.Message.Should().Be(AgentClientException.SamplerTooOldText);
     }
 }

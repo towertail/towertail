@@ -50,7 +50,7 @@ public enum AgentClientError { SamplerTooOld, NotAllowed, Failed, Unavailable }
 /// <summary>The message is the text for the user.</summary>
 public sealed class AgentClientException(AgentClientError reason, string message, Exception? inner = null) : Exception(message, inner)
 {
-    public const string SamplerTooOldText = "Update the sampler to use this.";
+    public const string SamplerTooOldText = "This host needs a newer sampler for this.";
     public const string UnavailableText = "The host did not answer.";
 
     public AgentClientError Reason { get; } = reason;

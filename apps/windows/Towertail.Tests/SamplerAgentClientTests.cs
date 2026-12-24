@@ -82,8 +82,8 @@ public sealed class SamplerAgentClientTests
         var act = () => Client().DetailAsync(Key, default);
         var ex = (await act.Should().ThrowAsync<AgentClientException>()).Which;
         ex.Reason.Should().Be(AgentClientError.SamplerTooOld);
-        ex.Message.Should().Be("Update the sampler to use this.");
-        (await StopFailure()).Should().Be("Update the sampler to use this.");
+        ex.Message.Should().Be(AgentClientException.SamplerTooOldText);
+        (await StopFailure()).Should().Be(AgentClientException.SamplerTooOldText);
     }
 
     [Fact]

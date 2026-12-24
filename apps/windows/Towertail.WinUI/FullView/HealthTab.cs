@@ -676,7 +676,10 @@ public sealed class HealthTab : UserControl
         if (h.MemPressure is int mp)
         {
             var label = mp switch { 4 => "critical", 2 => "warn", _ => "normal" };
-            Row("Memory pressure", h.MemPressurePct is int pct ? $"{pct}% used  ·  kernel {label}" : $"{label} (update the sampler for a number)", status.TintOf(HealthSignal.MemPressure));
+            Row("Memory pressure", h.MemPressurePct is int pct ? $"{pct}% used  ·  kernel {label}" : label, status.TintOf(HealthSignal.MemPressure));
+            // An old sampler sends the level with no number.
+            if (h.MemPressurePct is null && _vm.Node.Kind != NodeKind.Local)
+                _signals.Children.Add(HostActionDialog.NewerSampler(_vm.Node));
         }
         foreach (var d in status.Disks ?? Array.Empty<DiskSample>())
             if (d.InodesUsed is long iu && d.InodesTotal is long it && it > 0)

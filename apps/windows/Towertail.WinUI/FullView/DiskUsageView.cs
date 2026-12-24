@@ -56,6 +56,9 @@ public sealed class DiskUsageView : UserControl
     private readonly StackPanel _jobStrip = new() { Orientation = Orientation.Horizontal, Spacing = 10 };
     private readonly Border _jobCard;
     private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false };
+    private readonly Button _allowScans = new() { Content = "Allow disk scans" };
+    private readonly AppEnvironment _env;
+    private bool _asking;
     private readonly InfoBar _stale = new() { Severity = InfoBarSeverity.Warning, IsClosable = false };
     private readonly Grid _tiles = new() { ColumnSpacing = 12 };
     private readonly StackPanel _progress = new() { Spacing = 8 };
@@ -101,6 +104,7 @@ public sealed class DiskUsageView : UserControl
     public DiskUsageView(ServerViewModel vm, AppEnvironment env)
     {
         _vm = vm;
+        _env = env;
         _model = new DiskUsageModel(vm.Node, env.DiskScanners.Create(vm.Node), env.DiskScans,
             env.Collector.UiMarshaller, scope: DiskUsageModel.DefaultScope(vm.HostOs));
 
@@ -126,6 +130,8 @@ public sealed class DiskUsageView : UserControl
         };
         _rescan.Click += (_, _) => _ = _model.StartAsync();
         _cancel.Click += (_, _) => _model.Cancel();
+        _error.ActionButton = _allowScans;
+        _allowScans.Click += (_, _) => _ = AllowScansAsync();
         _refreshFolder.Click += (_, _) => _ = _model.RefreshAsync(_focus.ToList());
         _copy.Click += OnCopy;
 
@@ -244,7 +250,25 @@ public sealed class DiskUsageView : UserControl
                 while (_focus.Count > 0 && _model.Result?.Tree.NodeAt(_focus) is null) _focus.RemoveAt(_focus.Count - 1);
             if (e.PropertyName == nameof(DiskUsageModel.Notice)) ShowNotice();
             Refresh();
+            if (e.PropertyName == nameof(DiskUsageModel.ScansOff) && _model.ScansOff) _ = AllowScansAsync();
         });
+    }
+
+    /// <summary>One approval sets the server switch and the sampler switch, then the scan starts.</summary>
+    private async Task AllowScansAsync()
+    {
+        if (_asking || XamlRoot is null || _model.Server is not { } server) return;
+        _asking = true;
+        try
+        {
+            var action = new HostActionModel(_vm.Node, HostActionCopy.AllowScans(_vm.Node), async node =>
+            {
+                await server.AllowAsync(node, _env.Connect);
+                _ = _model.StartAsync();
+            }, _env.UpdateSamplerAsync);
+            await HostActionDialog.ShowAsync(XamlRoot, action);
+        }
+        finally { _asking = false; }
     }
 
     private void Refresh()
@@ -261,6 +285,7 @@ public sealed class DiskUsageView : UserControl
         _error.IsOpen = _model.Phase == DiskUsagePhase.Failed && !string.IsNullOrEmpty(_model.Error);
         _error.Title = "The scan failed";
         _error.Message = _model.Error ?? "";
+        _allowScans.Visibility = _model.ScansOff ? Visibility.Visible : Visibility.Collapsed;
         _stale.IsOpen = !running && _model.StaleText != null;
         _stale.Message = _model.StaleText ?? "";
 

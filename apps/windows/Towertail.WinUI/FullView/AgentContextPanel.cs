@@ -16,6 +16,9 @@ public sealed class AgentContextPanel : UserControl
     private bool _canStop;
     private bool _dark;
 
+    /// <summary>The host of the sessions.</summary>
+    public Node? Host { get; set; }
+
     /// <summary>The user pressed stop. The tab asks and runs it.</summary>
     public event Action<AgentRowId>? StopRequested;
     /// <summary>A path link or the "Heaviest" link. The tab selects the row and opens its parents.</summary>
@@ -162,6 +165,8 @@ public sealed class AgentContextPanel : UserControl
         var key = n.Item?.Key ?? n.IdleItem?.Key;
         if (key is not AgentKey k) return null;
         var state = _model!.Details.GetValueOrDefault(k);
+        if (state is AgentDetailState.Failed { Message: AgentClientException.SamplerTooOldText } && Host is { } host)
+            return HostActionDialog.NewerSampler(host);
         string? text = state switch
         {
             AgentDetailState.Failed f => "The full process tree is not available: " + f.Message,

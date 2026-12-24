@@ -117,14 +117,39 @@ public sealed class RemoteDiskScannerTests : IAsyncLifetime
         events[^1].Should().BeOfType<DiskScanEvent.Result>().Which.Value.Os.Should().Be("windows");
     }
 
-    [Fact]
-    public async Task ForbiddenMeansOptInIsOff()
+    [Theory]
+    [InlineData(403, "forbidden")]
+    [InlineData(409, "sampler_scan_off")]
+    public async Task ARefusedScanMeansScansAreOff(int status, string code)
     {
         _server.Handlers[$"POST /v1/nodes/{_node.Id}/disk-scans"] =
-            ctx => WriteJson(ctx, new { error = new { code = "forbidden", message = "disk scans are off for this node" } }, 403);
+            ctx => WriteJson(ctx, new { error = new { code, message = "no scans" } }, status);
         var scanner = new RemoteDiskScanner(_client, _updates);
         var events = await Collect(scanner.ScanAsync(_node, new DiskScanRequest(), TestContext.Current.CancellationToken));
-        events.Should().ContainSingle().Which.Should().Be(new DiskScanEvent.Error(RemoteDiskScanner.OptInOffMessage));
+        events.Should().ContainSingle().Which.Should().Be(new DiskScanEvent.ScansOff());
+    }
+
+    [Fact]
+    public async Task AllowSetsTheServerSwitchThenTheSamplerSwitch()
+    {
+        var reads = 0;
+        // The second read is the first one after the restart: the server does not know the switch yet.
+        _server.Handlers["GET /v1/nodes"] = ctx => WriteJson(ctx, new object[]
+        {
+            new { id = _node.Id, displayName = "web-1", kind = "ssh", sshUser = "u", enabled = true,
+                samplerAllows = Interlocked.Increment(ref reads) < 3 ? Array.Empty<string>() : new[] { "disk_scan" } },
+        });
+        _server.Handlers[$"PUT /v1/nodes/{_node.Id}"] = ctx =>
+            WriteJson(ctx, new { id = _node.Id, displayName = "web-1", kind = "ssh", enabled = true });
+        var session = new FakeSamplerSession();
+
+        await new RemoteDiskScanner(_client, _updates).AllowAsync(_node, _ => session, TestContext.Current.CancellationToken);
+
+        var put = JsonDocument.Parse(_server.Requests.Single(r => r.Method == "PUT").Body).RootElement;
+        put.GetProperty("allowDiskScan").GetBoolean().Should().BeTrue();
+        put.GetProperty("sshUser").GetString().Should().Be("u");
+        session.Commands.Should().Equal("~/.towertail/towertail-sampler start --allow-disk-scan");
+        reads.Should().Be(3);
     }
 
     [Fact]

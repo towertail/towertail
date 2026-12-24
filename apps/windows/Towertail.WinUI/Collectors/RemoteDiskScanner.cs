@@ -19,10 +19,6 @@ public interface IDiskScanUpdates
 /// </summary>
 public sealed class RemoteDiskScanner : IDiskScanner
 {
-    public const string OptInOffMessage =
-        "Disk scans are off for this node. Turn on \"Allow disk scans\" for the node on the server, " +
-        "and run the sampler with --allow-disk-scan.";
-
     private readonly RemoteClient _client;
     private readonly IDiskScanUpdates? _updates;
     private readonly TimeSpan _poll;
@@ -43,7 +39,7 @@ public sealed class RemoteDiskScanner : IDiskScanner
         DiskScanJob? job = null;
         DiskScanEvent? failure = null;
         try { job = await _client.StartDiskScanAsync(node.Id, request, ct).ConfigureAwait(false); }
-        catch (RemoteException ex) when (ex.Status == 403) { failure = new DiskScanEvent.Error(OptInOffMessage); }
+        catch (RemoteException ex) when (ex.Status == 403 || ex.Code == "sampler_scan_off") { failure = new DiskScanEvent.ScansOff(); }
         catch (OperationCanceledException) { failure = new DiskScanEvent.Cancelled(); }
         catch (Exception ex) { failure = new DiskScanEvent.Error($"Could not start the scan: {ex.Message}"); }
         if (job is null)
@@ -53,6 +49,21 @@ public sealed class RemoteDiskScanner : IDiskScanner
         }
         await foreach (var ev in FollowAsync(job, ct).ConfigureAwait(false))
             yield return ev;
+    }
+
+    /// <summary>Turns on disk scans: the server switch, then the sampler switch over SSH.</summary>
+    public async Task AllowAsync(Node node, Func<Node, ISamplerSession> open, CancellationToken ct = default)
+    {
+        await _client.SetAllowDiskScanAsync(node.Id, true, ct).ConfigureAwait(false);
+        await using var session = open(node);
+        await new SamplerLifecycle(session).AllowDiskScanAsync(true, ct).ConfigureAwait(false);
+        // The sampler restarted. A scan fails until the server knows the new switch.
+        for (var i = 0; i < 20; i++)
+        {
+            var now = (await _client.ListNodesAsync(ct).ConfigureAwait(false)).FirstOrDefault(n => n.Id == node.Id);
+            if (now?.SamplerAllows is not { } allows || allows.Contains("disk_scan")) return;
+            await Task.Delay(500, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The newest job of the node, or null. Use it to show a scan that started on another device.</summary>

@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -110,6 +111,28 @@ internal static class HostActionDialog
             await dialog.ShowAsync();
         }
         while (next is not null);
+    }
+
+    /// <summary>The message and the button for a sampler that is too old.</summary>
+    public static StackPanel NewerSampler(Node node)
+    {
+        var copy = HostActionCopy.UpdateSampler(node);
+        var panel = new StackPanel { Spacing = 8 };
+        var title = Text(copy.Title);
+        title.FontWeight = FontWeights.SemiBold;
+        panel.Children.Add(title);
+        panel.Children.Add(Text(copy.Text));
+        var button = new Button { Content = copy.Approve, Style = Accent };
+        button.Click += (_, _) =>
+        {
+            if (button.XamlRoot is not { } root) return;
+            var action = new HostActionModel(node, copy, App.Current.Environment.UpdateSamplerAsync);
+            // The button is the approval.
+            _ = action.ApproveAsync();
+            _ = ShowAsync(root, action);
+        };
+        panel.Children.Add(button);
+        return panel;
     }
 
     public static Style Accent => (Style)Application.Current.Resources["AccentButtonStyle"];

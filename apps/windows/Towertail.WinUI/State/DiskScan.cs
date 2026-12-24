@@ -140,11 +140,13 @@ public abstract record DiskScanEvent
     public sealed record Result(DiskScanResult Value) : DiskScanEvent;
     public sealed record Error(string Message) : DiskScanEvent;
     public sealed record Cancelled : DiskScanEvent;
+    /// <summary>Remote mode only: the server or the sampler does not allow scans.</summary>
+    public sealed record ScansOff : DiskScanEvent;
     /// <summary>Remote mode only: the server job changed.</summary>
     public sealed record Job(DiskScanJob Value) : DiskScanEvent;
 
     /// <summary>True for the last event of a scan.</summary>
-    public bool IsFinal => this is Result or Error or Cancelled;
+    public bool IsFinal => this is Result or Error or Cancelled or ScansOff;
 }
 
 /// <summary>Server job of a remote scan (docs/wire.md §3.1).</summary>

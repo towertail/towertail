@@ -60,6 +60,8 @@ public sealed partial class DiskUsageModel : ObservableObject
     [ObservableProperty] private DiskScanResult? _result;
     [ObservableProperty] private DiskScanJob? _job;
     [ObservableProperty] private string? _error;
+    /// <summary>The server or the sampler refused the last scan.</summary>
+    [ObservableProperty] private bool _scansOff;
     [ObservableProperty] private string _scope;
     [ObservableProperty] private DateTime? _scanStartedAt;
     /// <summary>A short message for the toast.</summary>
@@ -86,7 +88,9 @@ public sealed partial class DiskUsageModel : ObservableObject
         => new[] { HomeScope }.Concat(mounts.Where(m => !string.IsNullOrEmpty(m))).Distinct().ToList();
 
     public Node Node => _node;
-    public bool IsRemote => _scanner is RemoteDiskScanner;
+    /// <summary>The server scanner in remote mode, else null.</summary>
+    public RemoteDiskScanner? Server => _scanner as RemoteDiskScanner;
+    public bool IsRemote => Server != null;
     public IReadOnlySet<string> Selected => _selected;
     /// <summary>The cleanup picks of the scope, the oldest first.</summary>
     public IReadOnlyList<CleanupPick> Picks => _picks;
@@ -135,6 +139,7 @@ public sealed partial class DiskUsageModel : ObservableObject
             Progress = null;
             Job = null;
             Error = null;
+            ScansOff = false;
             ScanStartedAt = _now();
         }).ConfigureAwait(false);
 
@@ -193,8 +198,13 @@ public sealed partial class DiskUsageModel : ObservableObject
             case DiskScanEvent.Cancelled:
                 await OnUi(() => Phase = DiskUsagePhase.Cancelled).ConfigureAwait(false);
                 break;
+            case DiskScanEvent.ScansOff:
+                await OnUi(() => { Phase = DiskUsagePhase.Failed; Error = ScansOffText; ScansOff = true; }).ConfigureAwait(false);
+                break;
         }
     }
+
+    private string ScansOffText => $"Disk scans are off on {_node.DisplayName}.";
 
     private Task OnUi(Action a)
     {
@@ -221,7 +231,7 @@ public sealed partial class DiskUsageModel : ObservableObject
         var cts = new CancellationTokenSource();
         _refreshCts = cts;
         var scope = Scope;
-        await OnUi(() => Refreshing = names).ConfigureAwait(false);
+        await OnUi(() => { Refreshing = names; ScansOff = false; }).ConfigureAwait(false);
         var full = false;
         DiskScanResult? sub = null;
         string? failure = "The refresh stopped without a result.";
@@ -260,6 +270,10 @@ public sealed partial class DiskUsageModel : ObservableObject
                         break;
                     case DiskScanEvent.Cancelled:
                         failure = null;
+                        break;
+                    case DiskScanEvent.ScansOff:
+                        failure = ScansOffText;
+                        await OnUi(() => ScansOff = true).ConfigureAwait(false);
                         break;
                 }
                 if (ev.IsFinal) break;
