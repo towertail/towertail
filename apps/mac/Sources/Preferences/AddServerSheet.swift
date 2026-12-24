@@ -44,7 +44,11 @@ struct AddServerSheet: View {
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
         .sheet(isPresented: $showKeyHelp) {
-            SshKeySetupSheet(user: address.user, host: address.host) { showKeyHelp = false }
+            let name = displayName.isEmpty ? address.host : displayName
+            SshKeySetupSheet(node: address.applied(to: Node(displayName: name, kind: .ssh))) { next in
+                showKeyHelp = false
+                if next != nil { address.authMethod = .key }
+            }
         }
     }
 

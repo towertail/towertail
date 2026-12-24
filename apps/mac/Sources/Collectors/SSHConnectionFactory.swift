@@ -91,10 +91,8 @@ enum SSHConnectionFactory {
                 let ecdsaPresent = FileManager.default.fileExists(
                     atPath: sshDir.appendingPathComponent("id_ecdsa").path
                 )
-                let hint = ecdsaPresent
-                    ? "Only an ECDSA key was found; ECDSA OpenSSH keys aren't supported yet — use ed25519, RSA, or password auth."
-                    : "No usable SSH keys found in \(sshDir.path) (checked id_ed25519, id_rsa). Encrypted keys are not yet supported — use an agent or password auth."
-                throw NoCredential(reason: hint)
+                let hint = ecdsaPresent ? "Towertail cannot use an ECDSA key." : "This Mac has no SSH key that Towertail can use."
+                throw NoCredential(reason: "\(hint) Set up a key, or sign in with a password.")
             }
             return methods
         }
@@ -228,14 +226,9 @@ enum SSHConnectionFactory {
             switch node.authMethod {
             case .key:
                 throw NoCredential(reason:
-                    "\(host): all SSH keys rejected. Citadel's RSA auth uses SHA-1, " +
-                    "which modern OpenSSH servers disable. Fix options: " +
-                    "(1) generate an ed25519 key — `ssh-keygen -t ed25519` + add to server's authorized_keys, " +
-                    "(2) switch this host to password auth, or " +
-                    "(3) re-enable legacy RSA on the server (PubkeyAcceptedAlgorithms +ssh-rsa).")
+                    "\(host) does not accept your SSH key. Set up a new key, or sign in with a password.")
             case .password:
-                throw NoCredential(reason:
-                    "\(host): password rejected. Update the password in Preferences and hit Test.")
+                throw NoCredential(reason: "\(host) does not accept the password.")
             }
         }
         throw lastError ?? NoCredential(reason: "SSH authentication failed")

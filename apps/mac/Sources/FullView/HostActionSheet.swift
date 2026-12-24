@@ -62,7 +62,12 @@ struct HostActionSheet: View {
             ConnectSSHSheet(model: m) { node in Task { await model.connected(node) } }
         }
         .sheet(isPresented: $keySetup) {
-            SshKeySetupSheet(user: model.node.sshUser ?? "", host: model.node.sshHost ?? "") { keySetup = false }
+            SshKeySetupSheet(node: model.node) { next in
+                keySetup = false
+                guard let next else { return }
+                nodes?.update(next)
+                Task { await model.connected(next) }
+            }
         }
     }
 

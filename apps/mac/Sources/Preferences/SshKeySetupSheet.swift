@@ -1,108 +1,114 @@
 import SwiftUI
-import AppKit
 
-/// "Need help setting up SSH keys?" sheet — copy-pasteable commands only, the
-/// app never executes anything. Detects whether `~/.ssh/id_ed25519` already
-/// exists and skips the generation step when it does. Steps use `ssh-copy-id`
-/// on macOS for the pubkey install.
+/// The approval to make an SSH key and to add it to a host.
 struct SshKeySetupSheet: View {
-    let user: String
-    let host: String
-    let onDone: () -> Void
+    let node: Node
+    var installer = SSHKeyInstaller()
+    /// The host that signs in with the key. Nil when the user cancels.
+    let onDone: (Node?) -> Void
 
-    private var hasEd25519: Bool {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return FileManager.default.fileExists(
-            atPath: home.appendingPathComponent(".ssh/id_ed25519").path
-        )
+    private enum Phase {
+        case ask, running, done(Node), failed(String)
     }
 
-    private var userAtHost: String {
-        let u = user.trimmingCharacters(in: .whitespaces)
-        let h = host.trimmingCharacters(in: .whitespaces)
-        if u.isEmpty || h.isEmpty { return "USER@HOST" }
-        return "\(u)@\(h)"
-    }
+    @State private var phase = Phase.ask
+    @State private var password = ""
 
-    private var steps: [(label: String, command: String)] {
-        var out: [(String, String)] = []
-        if !hasEd25519 {
-            out.append((
-                "Generate a new ed25519 key (press Enter to accept defaults).",
-                "ssh-keygen -t ed25519"
-            ))
-        }
-        out.append((
-            "Copy the public key to the remote host's authorized_keys.",
-            "ssh-copy-id -i ~/.ssh/id_ed25519.pub \(userAtHost)"
-        ))
-        out.append((
-            "Verify: this should log in without a password prompt.",
-            "ssh \(userAtHost) \"echo ok\""
-        ))
-        return out
-    }
+    private var host: String { node.displayName }
+    private var user: String { node.sshUser ?? "" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("SSH key setup")
-                .font(.headline)
-
-            Text(hasEd25519
-                 ? "You already have an ed25519 key. Use the command below to install it on the remote host."
-                 : "Towertail couldn't find an ed25519 key. Run these commands in Terminal — Towertail will pick up the key automatically next time it connects.")
-                .fixedSize(horizontal: false, vertical: true)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
-                        stepView(number: idx + 1, label: step.label, command: step.command)
-                    }
-                    if hasEd25519 {
-                        Text("If that host still rejects the key, verify the user has write access to ~/.ssh and that sshd_config allows pubkey auth.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            switch phase {
+            case .ask: ask
+            case .running:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    title("Setting up the key on \(host)")
                 }
-                .padding(.vertical, 4)
-            }
-            .frame(minHeight: 240)
-
-            HStack {
-                Spacer()
-                Button("Done", action: onDone)
-                    .keyboardShortcut(.defaultAction)
+            case .done(let next):
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
+                    title("\(host) accepts your key")
+                }
+                HStack {
+                    Spacer()
+                    Button("Close") { onDone(next) }
+                        .buttonStyle(UsageSecondaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
+            case .failed(let reason):
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(UsagePalette.dangerFG)
+                    title("Towertail could not set up the key")
+                }
+                message(reason)
+                HStack(spacing: 8) {
+                    Button("Try again") { phase = .ask }.buttonStyle(UsageAccentButtonStyle())
+                    Spacer()
+                    Button("Close") { onDone(nil) }
+                        .buttonStyle(UsageSecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                }
             }
         }
         .padding(20)
-        .frame(width: 560)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .interactiveDismissDisabled(isRunning)
     }
 
-    @ViewBuilder
-    private func stepView(number: Int, label: String, command: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Step \(number). \(label)")
-                .font(.subheadline.weight(.semibold))
-            HStack(spacing: 8) {
-                Text(command)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-                    )
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(command, forType: .string)
-                }
+    private var isRunning: Bool {
+        if case .running = phase { return true }
+        return false
+    }
+
+    @ViewBuilder private var ask: some View {
+        title("Set up an SSH key for \(host)?")
+        message("Towertail makes a key on this Mac, adds it to \(host) and tests the connection. Your password is necessary one time.")
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Password of \(user) on \(host)").font(.system(size: 13))
+                Text("Towertail does not keep it.").font(.system(size: 12)).foregroundStyle(WB.muted)
+            }
+            Spacer()
+            SecureField("", text: $password)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 220)
+                .accessibilityLabel("Password of \(user) on \(host)")
+                .onSubmit(setUp)
+        }
+        HostDetails(text: "ssh-keygen -t ed25519\nssh-copy-id -i ~/.ssh/id_ed25519.pub \(user)@\(node.sshHost ?? "")")
+        HStack(spacing: 8) {
+            Spacer()
+            Button("Cancel") { onDone(nil) }
+                .buttonStyle(UsageSecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
+            Button("Set up key", action: setUp)
+                .buttonStyle(UsageAccentButtonStyle())
+                .disabled(password.isEmpty)
+        }
+    }
+
+    private func setUp() {
+        guard !password.isEmpty else { return }
+        let secret = password
+        password = ""
+        phase = .running
+        Task {
+            do {
+                phase = .done(try await installer.setUp(node, password: secret))
+            } catch {
+                phase = .failed(HostActionError(error, node: node).reason)
             }
         }
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -25,7 +25,7 @@ struct SSHAddressFields: View {
                 .help("Stored in macOS Keychain, not in settings.json.")
         } else if let onKeyHelp {
             LabeledContent("") {
-                Button("Key setup help", action: onKeyHelp).buttonStyle(.link)
+                Button("Set up key", action: onKeyHelp).buttonStyle(.link).disabled(!address.isValid)
             }
         }
     }

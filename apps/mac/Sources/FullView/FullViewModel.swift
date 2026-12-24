@@ -215,11 +215,13 @@ final class FullViewModel {
     /// window shows another host.
     @ObservationIgnored private var usageModels: [UUID: Bound<DiskUsageModel>] = [:]
 
-    /// A model made before the host got or lost its Cloud link, or before a new sign-in, is made again.
+    /// A model made before the host got or lost its Cloud link, or before a new sign-in of the
+    /// account or the host, is made again.
     func usageModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskUsageModel {
         let client = backend.diskCloud(for: node).map { ObjectIdentifier($0.client) }
         let old = usageModels[node.id]
-        if let old, old.client == client, old.model.node.isCloud == node.isCloud { return old.model }
+        if let old, old.client == client, old.model.node.isCloud == node.isCloud,
+           old.model.node.authMethod == node.authMethod { return old.model }
         let m = DiskUsageModel(
             node: node, store: backend.diskScans,
             scanner: backend.diskScanner(for: node), scope: old?.model.scope ?? defaultScope,

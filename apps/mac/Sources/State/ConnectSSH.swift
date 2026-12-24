@@ -133,7 +133,7 @@ final class ConnectSSHModel: Identifiable {
     }
 
     /// The host key that the connect accepted. The SSH library writes it from its thread.
-    private final class Fingerprint: @unchecked Sendable {
+    final class Fingerprint: @unchecked Sendable {
         private let lock = NSLock()
         private var stored: String?
         var value: String? {

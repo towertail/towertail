@@ -77,7 +77,14 @@ struct ServerDetailView: View {
             }
         }
         .sheet(isPresented: $showKeyHelp) {
-            SshKeySetupSheet(user: draft.sshUser ?? "", host: draft.sshHost ?? "") { showKeyHelp = false }
+            SshKeySetupSheet(node: draft) { next in
+                showKeyHelp = false
+                guard let next else { return }
+                draft.authMethod = next.authMethod
+                draft.knownHostFingerprint = next.knownHostFingerprint
+                password = ""
+                commit()
+            }
         }
         .confirmationDialog(ServerTester.turnOffTitle(draft), isPresented: $confirmTurnOff) {
             Button("Turn Off", role: .destructive) {
@@ -191,7 +198,7 @@ struct ServerDetailView: View {
                             .help("Stored in macOS Keychain, not in settings.json.")
                     } else {
                         LabeledContent("") {
-                            Button("Key setup help") { showKeyHelp = true }
+                            Button("Set up key") { showKeyHelp = true }
                                 .buttonStyle(.link)
                         }
                     }

@@ -18,6 +18,7 @@ struct CleanupPanel: View {
     /// Non-nil shows the run sheet.
     @State private var runPlan: CleanupRunPlan?
     @State private var keySetup = false
+    @Environment(NodeStore.self) private var nodes: NodeStore?
     private var runHost: String { via == .local ? "this Mac" : hostLabel }
 
     var body: some View {
@@ -55,7 +56,10 @@ struct CleanupPanel: View {
             CleanupRunSheet(model: model, plan: plan) { runPlan = nil }
         }
         .sheet(isPresented: $keySetup) {
-            SshKeySetupSheet(user: model.node.sshUser ?? "", host: model.node.sshHost ?? "") { keySetup = false }
+            SshKeySetupSheet(node: model.node) { next in
+                keySetup = false
+                if let next { nodes?.update(next) }
+            }
         }
     }
 
