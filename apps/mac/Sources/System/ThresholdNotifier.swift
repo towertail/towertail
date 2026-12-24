@@ -254,7 +254,7 @@ final class ThresholdNotifier: CloudAlertPoster {
     /// "1,402 resets/h and 1,408 mounts/h. Restart OrbStack. This resets its NFS server."
     static func nfsBody(_ a: NFSAlertTracker.Open) -> String {
         var s = "\(HealthStatus.count(a.resetsPerH)) resets/h and \(HealthStatus.count(a.mountsPerH)) mounts/h."
-        if let step = NFSSteps.steps(for: a.source).first { s += " \(step.text)" }
+        if let step = NFSSteps.steps(for: a.source).first { s += " \(step)" }
         return s
     }
 

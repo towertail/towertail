@@ -8,7 +8,7 @@ struct CleanupSetupSheet: View {
     private var host: String { model.action.node.displayName }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let pairing = model.pairing {
                 card { step2(pairing) }
             } else if model.goal == .cleanup, model.action.phase == .ask {

@@ -15,25 +15,18 @@ struct NFSAlertRow: Identifiable, Equatable {
 }
 
 /// The alert "NFS server drops connections" with the steps for the source.
-/// "Restart OrbStack" shows only on this Mac.
+/// The OrbStack steps have a button. Each one asks first.
 struct NFSAlertCard: View {
     let alert: NFSAlertRow
-    /// True when the host is this Mac.
-    var canRestart = false
+    /// The host that the buttons change. Nil shows no button.
+    var node: Node? = nil
     var canSnooze = true
-    var control = OrbStackControl()
     var onSnooze: () -> Void = {}
 
-    @State private var confirming = false
-    @State private var restarting = false
-    @State private var restarted = false
-    @State private var copied = false
-    @State private var error: String?
+    @State private var action: HostActionModel?
 
-    private var steps: [NFSStep] { NFSSteps.steps(for: alert.source) }
+    private var steps: [String] { NFSSteps.steps(for: alert.source) }
     private var isOrbStack: Bool { alert.source == "OrbStack" }
-    private var showRestart: Bool { canRestart && isOrbStack && control.isInstalled }
-    private var commands: String { NFSSteps.commands(for: alert.source) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -52,82 +45,30 @@ struct NFSAlertCard: View {
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
                 HStack(spacing: 10) {
                     Text("\(i + 1)").font(.system(size: 13, weight: .semibold)).frame(width: 18, alignment: .leading)
-                    Text(step.text).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
-                    if let command = step.command {
-                        Text(verbatim: command).font(.system(size: 12, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(WB.bg, in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(WB.border, lineWidth: 1))
+                    Text(step).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                    if isOrbStack, let node {
+                        if i == 0 {
+                            Button("Restart OrbStack") { action = .restartOrbStack(on: node) }
+                                .buttonStyle(UsagePrimaryButtonStyle())
+                        } else {
+                            Button("Update OrbStack") { action = .updateOrbStack(on: node) }
+                                .buttonStyle(UsageSecondaryButtonStyle())
+                        }
                     }
                 }
                 .healthRow()
             }
-            actions.healthRow()
+            if canSnooze {
+                HStack {
+                    Button(alert.snoozed ? "Snoozed" : "Snooze 1 h", action: onSnooze).disabled(alert.snoozed)
+                    Spacer()
+                }
+                .controlSize(.regular)
+                .healthRow()
+            }
         }
         .wbCard()
-        .confirmationDialog("Restart OrbStack?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Restart OrbStack", role: .destructive) { restart() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This stops all containers and machines in OrbStack for a short time. Save your work first.")
-        }
-    }
-
-    private var actions: some View {
-        HStack(spacing: 8) {
-            if showRestart {
-                Button {
-                    confirming = true
-                } label: {
-                    HStack(spacing: 6) {
-                        if restarting { ProgressView().controlSize(.small) }
-                        Text(restarting ? "Restarting OrbStack" : "Restart OrbStack")
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(light: 0xffffff, dark: 0x1c1c1e))
-                .padding(.horizontal, 10).padding(.vertical, 3)
-                .background(Color(light: 0x1c1c1e, dark: 0xf2f2f7).opacity(restarting ? 0.6 : 1), in: RoundedRectangle(cornerRadius: 6))
-                .disabled(restarting)
-            }
-            if !commands.isEmpty {
-                Button(copied ? "Copied" : "Copy commands") {
-                    Pasteboard.copy(commands)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
-                    }
-                }
-            }
-            if canSnooze {
-                Button(alert.snoozed ? "Snoozed" : "Snooze 1 h", action: onSnooze).disabled(alert.snoozed)
-            }
-            Spacer(minLength: 8)
-            if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(ThresholdTint.critical.color).lineLimit(2)
-            } else if restarted {
-                Text("OrbStack restarted. The alert closes when the resets stop.")
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(WB.faint)
-            }
-        }
-        .controlSize(.regular)
-    }
-
-    private func restart() {
-        restarting = true
-        restarted = false
-        error = nil
-        Task {
-            do {
-                try await control.restart()
-                restarted = true
-            } catch {
-                self.error = "Restart failed: \(error.localizedDescription)"
-            }
-            restarting = false
-        }
+        .sheet(item: $action) { HostActionSheet(model: $0) }
     }
 
     private var description: String {
