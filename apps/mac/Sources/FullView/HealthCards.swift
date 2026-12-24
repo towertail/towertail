@@ -66,6 +66,10 @@ struct DockerCard: View {
     let limits: HealthLimits
     /// The last good read. It shows the counts while the engine is down.
     var lastRead: DockerInfo? = nil
+    /// The host that "Free up space" prunes. Nil shows no button.
+    var node: Node? = nil
+
+    @State private var freeing = false
 
     private var counts: DockerInfo? { info.isRead ? info : lastRead }
 
@@ -87,6 +91,9 @@ struct DockerCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .wbCard()
+        .sheet(isPresented: $freeing) {
+            if let node, let counts { DockerCleanupSheet(node: node, cleanup: DockerCleanup(reclaimable: counts.reclaimable)) }
+        }
     }
 
     private func runtimeRows(_ r: DockerRuntime) -> some View {
@@ -125,15 +132,13 @@ struct DockerCard: View {
                  d.reclaimable.containers)
             item("Build cache", d.buildCache, "—", .nominal, d.reclaimable.buildCache)
             HStack(spacing: 10) {
-                Text("A prune frees \(ByteFormat.gigabytes(d.reclaimable.total))")
+                Text("\(ByteFormat.gigabytes(d.reclaimable.total)) is not in use")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
-                Text(verbatim: "docker system prune --volumes")
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(WB.bg, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(WB.border, lineWidth: 1))
+                if node != nil, info.isRead, d.reclaimable.total > 0 {
+                    Button("Free up space") { freeing = true }
+                        .buttonStyle(UsagePrimaryButtonStyle())
+                }
             }
             .healthRow()
         }

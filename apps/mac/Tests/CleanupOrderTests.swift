@@ -109,16 +109,16 @@ final class CleanupOrderTests: XCTestCase {
         {"reported":true,"allow_cleanup":true,"updated_ts":"2026-12-11T09:00:00Z",
          "policy":{"v":1,"enabled":true,"os":"darwin","runs_as_root":false,"allow":["/Users/dev/Library/Caches"],
            "actions":["delete_tree"],"max_bytes_per_order":100000000000,"min_approvers":1,
-           "approvers":[{"name":"fritz MacBook","fingerprint":"SHA256:Qm4x"}]}}
+           "approvers":[{"name":"fritz MacBook","fingerprint":"SHA256:Qm4x"}],"stop_enabled":true}}
         """#
         let p = try SampleCodec.decoder().decode(CleanupPolicy.self, from: Data(json.utf8))
         XCTAssertTrue(p.allowCleanup)
         XCTAssertEqual(p.policy?.approvers.first?.fingerprint, "SHA256:Qm4x")
         XCTAssertNil(p.block)
+        XCTAssertEqual(p.policy?.stopEnabled, true)
 
         let none = try SampleCodec.decoder().decode(CleanupPolicy.self, from: Data(#"{"reported":false,"allow_cleanup":false}"#.utf8))
-        XCTAssertEqual(none.block, CleanupPolicyBlock(hostReason: "the host sent no cleanup policy",
-                                                      command: CleanupPolicy.initCommand, needsAdmin: true))
+        XCTAssertEqual(none.block, CleanupPolicyBlock(hostReason: "the host sent no cleanup policy", needsAdmin: true))
     }
 
     func testPolicyBlocks() {
@@ -126,15 +126,15 @@ final class CleanupOrderTests: XCTestCase {
             CleanupPolicy(reported: true, allowCleanup: allow, policy: report).block
         }
         let fp = [CleanupPolicyReport.Approver(name: "mac", fingerprint: "SHA256:x")]
-        XCTAssertEqual(block(.init(enabled: false, approvers: fp))?.command, CleanupPolicy.initCommand)
         XCTAssertEqual(block(.init(enabled: false, approvers: fp))?.hostReason, "cleanup is off in the host file")
-        XCTAssertEqual(block(.init(enabled: true, error: "mode 0644", approvers: fp))?.command, CleanupPolicy.initCommand)
+        XCTAssertEqual(block(.init(enabled: false, approvers: fp))?.canSetUp, true)
+        XCTAssertEqual(block(.init(enabled: true, error: "mode 0644", approvers: fp))?.canSetUp, true)
         let root = block(.init(enabled: true, runsAsRoot: true, approvers: fp))
         XCTAssertNotNil(root?.hostReason)
-        XCTAssertNil(root?.command, "no command helps a sampler that runs as root")
-        XCTAssertEqual(block(.init(enabled: true))?.command, CleanupPolicy.trustCommand)
+        XCTAssertEqual(root?.canSetUp, false, "the setup cannot repair a sampler that runs as root")
+        XCTAssertEqual(block(.init(enabled: true))?.hostReason, "the host trusts no approver key")
         let admin = block(.init(enabled: true, approvers: fp), allow: false)
-        XCTAssertEqual(admin, CleanupPolicyBlock(hostReason: nil, command: nil, needsAdmin: true))
+        XCTAssertEqual(admin, CleanupPolicyBlock(hostReason: nil, needsAdmin: true))
         XCTAssertEqual(admin?.headline, "Cleanup is off for this host.")
         XCTAssertNil(block(.init(enabled: true, approvers: fp)))
     }

@@ -17,19 +17,21 @@ struct DisksTab: View {
             let m = model.usageModel(for: node, backend: backend, defaultScope: vm.hostOS == "linux" ? "/" : "~")
             let server = backend.diskCloud(for: node)
             let current = nodeStore.node(withId: node.id) ?? node
-            let flow = server.map { s in
-                model.scanAllowFlow(for: current, api: s.client, switches: installer) { on in
-                    try await setScans(node: node, server: s, backend: backend, allow: on)
-                }
+            let daily = server.map { model.dailyScanModel(for: node, api: $0.client) }
+            let scans = server.map { s in
+                DiskScanAccess(
+                    node: current, switches: installer,
+                    setServer: { try await setScans(node: node, server: s, backend: backend, allow: $0) },
+                    serverAllows: { try await s.client.getNode(id: node.id).samplerAllows })
             }
             DiskUsageView(
                 model: m, vm: vm, via: scanVia(node: node, server: server),
                 scopeChoices: ["~"] + vm.disksPerMount.mounts.sorted(),
-                allowScan: server == nil || current.allowDiskScan,
-                hostAllows: current.samplerAllows(.diskScan),
-                scanFlow: flow,
-                onAllowScans: flow.map { f -> () async throws -> Void in { try await f.allow() } },
-                daily: server.map { model.dailyScanModel(for: node, api: $0.client) },
+                scans: scans,
+                scanAction: scans.flatMap { s in
+                    server.map { model.scanAction(for: s, client: $0.client, usage: m, daily: daily) }
+                },
+                daily: daily,
                 plans: server.map { model.cleanupPlansModel(for: node, api: $0.client, feed: $0.planFeed, webURL: $0.webURL) }
             ) {
                 subTabPicker

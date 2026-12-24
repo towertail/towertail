@@ -66,15 +66,6 @@ final class CloudAgentRoutesTests: XCTestCase {
         XCTAssertEqual(j.nodeID, node)
     }
 
-    func testKillProcessTreeQuery() async throws {
-        server.on("POST", "/v1/nodes/\(node.uuidString)/kill-process") { _ in .empty(202) }
-        try await client.killProcess(nodeID: node, pid: 62092, start: start, tree: true, graceS: 5)
-        let q = items(try XCTUnwrap(server.captured.last).path)
-        XCTAssertEqual(q.first { $0.name == "tree" }?.value, "1")
-        XCTAssertEqual(q.first { $0.name == "grace_s" }?.value, "5")
-        XCTAssertEqual(q.first { $0.name == "start_ts" }?.value, "2026-12-01T14:40:08.000Z")
-    }
-
     func testSamplerTooOld409() async throws {
         server.on("POST", "/v1/nodes/\(node.uuidString)/agents/detail") { _ in
             .json(409, Data(#"{"error":{"code":"sampler_too_old","message":"Update the sampler to use this."}}"#.utf8))
@@ -88,11 +79,11 @@ final class CloudAgentRoutesTests: XCTestCase {
     }
 
     func testOtherConflictStaysHTTPError() async throws {
-        server.on("POST", "/v1/nodes/\(node.uuidString)/kill-process") { _ in
+        server.on("POST", "/v1/nodes/\(node.uuidString)/agents/detail") { _ in
             .json(409, Data(#"{"error":{"code":"conflict","message":"busy"}}"#.utf8))
         }
         do {
-            try await client.killProcess(nodeID: node, pid: 1, start: start, tree: true, graceS: 5)
+            _ = try await client.requestAgentDetail(nodeID: node, pid: 1, start: start)
             XCTFail("expected an error")
         } catch RemoteClient.RemoteError.http(let code, _) {
             XCTAssertEqual(code, 409)
@@ -100,11 +91,11 @@ final class CloudAgentRoutesTests: XCTestCase {
     }
 
     func testForbiddenGivesServerText() async throws {
-        server.on("POST", "/v1/nodes/\(node.uuidString)/kill-process") { _ in
+        server.on("POST", "/v1/nodes/\(node.uuidString)/agents/detail") { _ in
             .json(403, Data(#"{"error":{"code":"forbidden","message":"admin role required"}}"#.utf8))
         }
         do {
-            try await client.killProcess(nodeID: node, pid: 1, start: start, tree: true, graceS: 5)
+            _ = try await client.requestAgentDetail(nodeID: node, pid: 1, start: start)
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error as? AgentClientError, .notAllowed("admin role required"))
@@ -173,25 +164,33 @@ final class CloudAgentClientTests: XCTestCase {
     private let key = AgentKey(pid: 62092, start: SampleCodec.parseRFC3339UTC("2026-12-01T14:40:08.000Z")!)
     private var target: TreeStopTarget { TreeStopTarget(pid: key.pid, start: key.start, name: "claude", count: 4) }
 
-    func testStopGivesSent() async {
+    func testDetailComesFromCloudAndTheStopGoesOverSSH() async throws {
         let loader = FakeCloudLoader()
-        let outcome = await CloudAgentClient(host: host, loader: loader).stop(target)
-        XCTAssertEqual(outcome, .sent(4))
-        XCTAssertEqual(loader.stopRequests, [target])
+        loader.agentDetailResult = .success(try AgentFixtures.detail())
+        let session = FakeSamplerSession()
+        session.reply("'kill'", String(decoding: try AgentFixtures.fixture("kill-result"), as: UTF8.self))
+        let linked = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
+        let ssh = SamplerAgentClient(node: linked, runner: SSHSamplerCommandRunner(connect: { _ in session }))
+        let c = CloudAgentClient(host: host, loader: loader, ssh: ssh)
+
+        _ = try await c.detail(of: key)
+        XCTAssertTrue(session.commands.isEmpty)
+
+        let outcome = await c.stop(target)
+        XCTAssertEqual(outcome, .stopped(4))
+        XCTAssertEqual(session.commands, [
+            "~/.towertail/bin/towertail-sampler 'kill' '--pid' '62092' '--start' '2026-12-01T14:40:08.000Z' '--tree' '--grace' '5'",
+        ])
+        XCTAssertEqual(
+            c.stopPreview(target),
+            "ssh u@h\n~/.towertail/bin/towertail-sampler kill --pid 62092 --start 2026-12-01T14:40:08.000Z --tree --grace 5"
+        )
     }
 
-    func testStopForbiddenMessage() async {
-        let loader = FakeCloudLoader()
-        loader.stopError = AgentClientError.notAllowed("admin role required")
-        let outcome = await CloudAgentClient(host: host, loader: loader).stop(target)
-        XCTAssertEqual(outcome, .failure("admin role required"))
-    }
-
-    func testStopOldSamplerText() async {
-        let loader = FakeCloudLoader()
-        loader.stopError = AgentClientError.samplerTooOld
-        let outcome = await CloudAgentClient(host: host, loader: loader).stop(target)
-        XCTAssertEqual(outcome, .failure("Update the sampler to use this."))
+    func testStopWithoutSSHAsksToConnect() async {
+        let outcome = await CloudAgentClient(host: host, loader: FakeCloudLoader()).stop(target)
+        guard case .failure(let error) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(error.fix, .connect)
     }
 
     func testDetailPassesThrough() async throws {
@@ -209,14 +208,8 @@ final class CloudAgentClientTests: XCTestCase {
             _ = try await CloudAgentClient(host: host, loader: loader).detail(of: key)
             XCTFail("expected an error")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Update the sampler to use this.")
+            XCTAssertEqual(error.localizedDescription, "This host needs a newer sampler for this.")
         }
-    }
-
-    func testStopPreviewText() {
-        let c = CloudAgentClient(host: host, loader: FakeCloudLoader())
-        XCTAssertEqual(c.stopPreview(TreeStopTarget(pid: 62337, start: key.start, name: "x", count: 2)),
-                       "Cloud asks the sampler to stop pid 62337 and its children.")
     }
 
     func testFactoryGivesCloudClientForCloudNode() {
@@ -228,7 +221,7 @@ final class CloudAgentClientTests: XCTestCase {
     func testFactoryGivesCloudClientForLinkedSSHHost() {
         let node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
         XCTAssertTrue(makeAgentHostClient(for: node, cloud: FakeCloudLoader()) is CloudAgentClient)
-        XCTAssertNil(makeAgentHostClient(for: node, cloud: nil), "a linked host never falls back to SSH")
+        XCTAssertNil(makeAgentHostClient(for: node, cloud: nil), "the detail of a linked host comes from Cloud")
         let plain = Node(displayName: "db", kind: .ssh, sshUser: "u", sshHost: "d")
         XCTAssertTrue(makeAgentHostClient(for: plain, cloud: FakeCloudLoader()) is SamplerAgentClient)
     }

@@ -34,6 +34,10 @@ final class FakeCleanupPlanAPI: CleanupPlanAPI {
         return p
     }
 
+    func setAllowCleanup(nodeID: UUID, allow: Bool) async throws {
+        policy?.allowCleanup = allow
+    }
+
     func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan {
         draftCalls.append((jobID, itemIDs, review))
         if let draftError { throw draftError }

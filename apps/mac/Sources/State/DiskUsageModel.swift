@@ -32,11 +32,10 @@ final class DiskUsageModel {
     private(set) var startedAt: Date?
     /// Remote scans: the last server job.
     private(set) var job: DiskScanJob?
-    /// Set when the server or host does not allow scans.
-    private(set) var scansOff: String?
-    /// True when the sampler refused the scan (409 `sampler_scan_off`, or the
-    /// error of the sampler), not the server switch.
-    private(set) var samplerOff = false
+    /// The server or the sampler refused the last scan.
+    private(set) var scansOff = false
+    /// The sampler of the host is too old to scan.
+    private(set) var needsNewSampler = false
     /// During a scan: show the previous result in place of the progress.
     var showPrevious = false
     /// The cleanup picks of the scope, oldest first.
@@ -101,14 +100,9 @@ final class DiskUsageModel {
     /// Reloads the last result of the scope: from the store, or the one
     /// that the model got from the server.
     func load() {
-        if inCloud {
-            record = cloudRecords[scope]
-            picks = []
-        } else {
-            record = store.latest(nodeID: node.id, scope: scope)
-            picks = store.picks(nodeID: node.id, scope: scope)
-            prunePicks()
-        }
+        record = inCloud ? cloudRecords[scope] : store.latest(nodeID: node.id, scope: scope)
+        picks = canPick ? store.picks(nodeID: node.id, scope: scope) : []
+        prunePicks()
         selected = defaultSelection
         focus = []
     }
@@ -118,8 +112,8 @@ final class DiskUsageModel {
         let request = DiskScanRequest(root: scope == "~" ? nil : scope)
         refreshQueue = []
         job = nil
-        scansOff = nil
-        samplerOff = false
+        scansOff = false
+        needsNewSampler = false
         run(scanner.scan(node: node, request: request), progress: nil, startedAt: now())
     }
 
@@ -139,11 +133,9 @@ final class DiskUsageModel {
             } catch {
                 guard let self, !Task.isCancelled, self.isRunning else { return }
                 switch error as? DiskScanError {
-                case .scansOff(let msg): self.scansOff = msg
-                case .samplerScanOff(let msg):
-                    self.scansOff = msg
-                    self.samplerOff = true
-                default: break
+                case .scansOff, .samplerScanOff: self.scansOff = true
+                case let e?: self.needsNewSampler = e.needsNewSampler
+                case nil: break
                 }
                 self.phase = .failed(error.localizedDescription)
             }
@@ -161,8 +153,7 @@ final class DiskUsageModel {
 
     /// After the user turned on the switch: hides the scan-off message.
     func clearScansOff() {
-        scansOff = nil
-        samplerOff = false
+        scansOff = false
         dismissFailure()
     }
 
@@ -342,7 +333,7 @@ final class DiskUsageModel {
         }
         let ids = Set(merged.recs.map(\.id))
         let added = visibleRecs.filter { $0.group == .safe && !oldIDs.contains($0.id) }.map(\.id)
-        selected = selected.intersection(ids).union(inCloud ? [] : added)
+        selected = selected.intersection(ids).union(canPick ? added : [])
         while !focus.isEmpty, merged.tree.node(at: focus[...]) == nil { focus.removeLast() }
 
         let name = names.last.map { $0.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? $0 } ?? ""
@@ -379,10 +370,6 @@ final class DiskUsageModel {
             if scope == self.scope { load() }
             phase = .done
         case .error(let msg):
-            if msg.contains(SamplerSwitch.diskScan.flag) {
-                scansOff = msg
-                samplerOff = true
-            }
             phase = .failed(msg)
         case .cancelled:
             phase = .idle
@@ -391,9 +378,13 @@ final class DiskUsageModel {
 
     // MARK: Selection
 
-    /// The safe recommendations. Empty for `inCloud`: the plan sheet picks the items.
+    /// A Cloud host deletes only through a signed order. On each other host
+    /// the user picks the items, and the app runs the script.
+    var canPick: Bool { !node.isCloud }
+
+    /// The safe recommendations. Empty for a Cloud host: the plan sheet picks the items.
     var defaultSelection: Set<String> {
-        inCloud ? [] : Set(visibleRecs.filter { $0.group == .safe }.map(\.id))
+        canPick ? Set(visibleRecs.filter { $0.group == .safe }.map(\.id)) : []
     }
 
     /// The recommendations that the user did not hide.
@@ -429,7 +420,7 @@ final class DiskUsageModel {
     var selectedNodeIDs: Set<String> { Set(selectedRecs.flatMap(\.nodeIDs)) }
 
     func toggle(_ id: String) {
-        guard !inCloud else { return }
+        guard canPick else { return }
         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
     }
 
@@ -440,10 +431,10 @@ final class DiskUsageModel {
         for p in picks where p.kind == .mine && p.on { setMine(p.key, on: false) }
     }
 
-    func script(mode: CleanupScript.Mode = .copy, now: Date = Date()) -> CleanupScript? {
+    func script(local: Bool) -> CleanupScript? {
         result.map {
             CleanupScript(result: $0, selected: Set(selectedRecs.map(\.id)), mine: selectedMine.map(\.path),
-                          mode: mode, now: now)
+                          local: local, isRoot: !local && node.sshUser == "root")
         }
     }
 
@@ -452,7 +443,7 @@ final class DiskUsageModel {
     /// The plan that the confirm sheet shows and the runner runs.
     func runPlan(via: ScanVia, hostLabel: String) throws -> CleanupRunPlan {
         guard !isBusy else { throw CleanupRunError.busy }
-        guard let script = script(mode: .run(local: via == .local), now: now()) else {
+        guard let script = script(local: via == .local) else {
             throw CleanupRunError.nothingToRun
         }
         return try CleanupRunPlan(script: script, node: node, via: via, hostLabel: hostLabel)
@@ -460,16 +451,16 @@ final class DiskUsageModel {
 
     /// Runs the plan. When an item started on the host, the folders of
     /// the cleaned items refresh, or the scope scans again.
-    func runCleanup(_ plan: CleanupRunPlan) {
+    func runCleanup(_ plan: CleanupRunPlan, password: String? = nil) {
         guard !isBusy else { return }
-        cleanup.start(plan) { [weak self] outcome in
+        cleanup.start(plan, password: password) { [weak self] outcome in
             self?.cleanupEnded(plan, outcome)
         }
     }
 
     /// The folders that refresh after the plan ran. nil means a full scan.
     func cleanupFolders(for plan: CleanupRunPlan) -> [[String]]? {
-        (result ?? plan.script.result).cleanupFolders(recs: plan.script.runnable, mine: plan.script.mine.map(\.path))
+        (result ?? plan.script.result).cleanupFolders(recs: plan.script.chosen, mine: plan.script.mine.map(\.path))
     }
 
     private func cleanupEnded(_ plan: CleanupRunPlan, _ outcome: CleanupRunOutcome) {
@@ -548,7 +539,7 @@ final class DiskUsageModel {
     /// Puts the tile in the list, checked. A recommendation of the tile is
     /// shown again and selected. Items of the user below it leave the list.
     func add(_ names: [String]) {
-        guard !inCloud, let result, !names.isEmpty, coveredBy(names) == nil else { return }
+        guard canPick, let result, !names.isEmpty, coveredBy(names) == nil else { return }
         if let r = rec(at: names) {
             if isHidden(r) { unhide(r) }
             selected.insert(r.id)
@@ -604,7 +595,7 @@ final class DiskUsageModel {
     }
 
     private func savePick(_ p: CleanupPick) {
-        guard !inCloud else { return }
+        guard canPick else { return }
         store.savePick(p, nodeID: node.id, scope: scope)
         if let i = picks.firstIndex(where: { $0.kind == p.kind && $0.key == p.key }) {
             picks[i] = p

@@ -681,26 +681,35 @@ enum DiskScanError: LocalizedError, Equatable {
     case misconfigured(String)
     case scansOff(String)
     /// 409 `sampler_scan_off`: the server allows the scan, the sampler does not.
-    case samplerScanOff(String)
+    case samplerScanOff
     case alreadyRunning(DiskScanJob?)
     case remote(String)
 
+    /// The sampler of the host is too old to scan.
+    var needsNewSampler: Bool {
+        switch self {
+        case .noScanCommand: return true
+        case .exited(_, let stderr):
+            return stderr.contains("No help topic for 'scan'") || stderr.contains("flag provided but not defined")
+        default: return false
+        }
+    }
+
     var errorDescription: String? {
+        if needsNewSampler { return "This host needs a newer sampler for this." }
         switch self {
         case .binaryMissing: return "The bundled sampler was not found."
-        case .noScanCommand: return "The sampler on this host has no scan command. Update the sampler."
+        case .noScanCommand: return nil
         case .unsupportedVersion(let v): return "The sampler sent scan version \(v). Update Towertail."
         case .unknownLine(let t): return "The sampler sent an unknown line \"\(t)\"."
         case .failed(let msg): return msg
         case .exited(let code, let stderr):
             let s = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            if s.contains("No help topic for 'scan'") || s.contains("flag provided but not defined") {
-                return "The sampler on this host has no scan command. Update the sampler."
-            }
             return "The sampler stopped with exit code \(code)\(s.isEmpty ? "" : ": \(s)")."
         case .noOutput(let s): return "The sampler sent no data for \(s) s."
         case .misconfigured(let msg): return msg
-        case .scansOff(let msg), .samplerScanOff(let msg): return msg
+        case .scansOff(let msg): return msg
+        case .samplerScanOff: return "Disk scans are off on this host."
         case .alreadyRunning: return "A scan already runs on this node."
         case .remote(let msg): return msg
         }

@@ -40,18 +40,13 @@ struct CloudLink: Codable, Equatable, Sendable {
 
 /// A host switch of the sampler. Only the host can turn it on.
 enum SamplerSwitch: String, Sendable, CaseIterable {
-    case control
     case diskScan = "disk_scan"
 
     var flag: String {
         switch self {
-        case .control: return "--allow-control"
         case .diskScan: return "--allow-disk-scan"
         }
     }
-
-    /// The command for a host that the app cannot reach over SSH.
-    var command: String { "towertail-sampler start \(flag)" }
 }
 
 /// How we authenticate to an SSH host. "Key" covers both on-disk private
@@ -330,6 +325,12 @@ struct Node: Codable, Identifiable, Equatable, Sendable {
         case .cloud:
             return "cloud"
         }
+    }
+
+    /// A command as the app runs it, for "Show details".
+    func sshDetails(_ command: String) -> String {
+        guard hasSSH else { return command }
+        return "ssh \(sshPort.map { "-p \($0) " } ?? "")\(userAtHost)\n\(command)"
     }
 
     /// `ssh://[user@]host[:port]`. The port is set only when `sshPort` has a value.

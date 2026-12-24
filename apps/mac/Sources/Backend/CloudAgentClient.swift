@@ -1,14 +1,17 @@
 import Foundation
 
-/// The detail and the tree stop of a Cloud host, through the server API.
+/// The detail of a Cloud host comes through the server API. The tree stop goes over SSH.
 @MainActor
 final class CloudAgentClient: AgentHostClient {
     private let host: UUID
     private let loader: any CloudHistoryLoader
+    /// Nil when this Mac has no SSH connection to the host.
+    private let ssh: SamplerAgentClient?
 
-    init(host: UUID, loader: any CloudHistoryLoader) {
+    init(host: UUID, loader: any CloudHistoryLoader, ssh: SamplerAgentClient? = nil) {
         self.host = host
         self.loader = loader
+        self.ssh = ssh
     }
 
     func detail(of key: AgentKey) async throws -> AgentDetail {
@@ -26,17 +29,14 @@ final class CloudAgentClient: AgentHostClient {
     }
 
     func stop(_ target: TreeStopTarget) async -> TreeStopOutcome {
-        do {
-            try await loader.stopTree(host: host, target: target)
-            return .sent(target.count)
-        } catch let error as AgentClientError {
-            return .failure(error.localizedDescription)
-        } catch {
-            return .failure(CloudHistoryError.message(error))
+        guard let ssh else {
+            return .failure(HostActionError(reason: "This Mac has no SSH connection to the host.", fix: .connect))
         }
+        return await ssh.stop(target)
     }
 
     nonisolated func stopPreview(_ target: TreeStopTarget) -> String {
-        "Cloud asks the sampler to stop pid \(target.pid) and its children."
+        ssh?.stopPreview(target)
+            ?? "towertail-sampler \(SamplerAgentClient.killArguments(target).joined(separator: " "))"
     }
 }

@@ -84,30 +84,42 @@ struct CleanupOrderStateChip: View {
 /// for the host, and the admin switch of the web.
 struct CleanupPolicyLine: View {
     let block: CleanupPolicyBlock
+    let host: String
+    /// Opens the setup. Nil: the line offers no setup.
+    var setUp: (() -> Void)?
+
+    private var offersSetup: Bool { block.canSetUp && setUp != nil }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11)).foregroundStyle(UsagePalette.warnFG)
-                .padding(.top, 1)
+        HStack(alignment: .center, spacing: 8) {
+            if !offersSetup {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(UsagePalette.warnFG)
+            }
             text
                 .font(.system(size: 11))
-                .foregroundStyle(UsagePalette.warnText)
+                .foregroundStyle(offersSetup ? UsagePalette.infoFG : UsagePalette.warnText)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
+            if offersSetup, let setUp {
+                Button("Set up cleanup", action: setUp)
+                    .buttonStyle(UsageAccentButtonStyle(height: 26))
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(UsagePalette.warnBG, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(UsagePalette.warnBorder))
+        .background(offersSetup ? UsagePalette.infoBG : UsagePalette.warnBG, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7)
+            .stroke(offersSetup ? UsagePalette.infoBorder : UsagePalette.warnBorder))
     }
 
     private var text: Text {
-        var t = Text(block.headline).fontWeight(.semibold)
-        if let command = block.command {
-            t = t + Text(" Run ") + Text(command).font(.system(size: 11, design: .monospaced)).foregroundStyle(UsagePalette.warnFG)
-                + Text(" on the host.")
+        if offersSetup {
+            return Text("Cleanup is off on \(host).").fontWeight(.semibold)
+                + Text(" Set it up to approve cleanups from Towertail.")
         }
+        var t = Text(block.headline).fontWeight(.semibold)
         if block.needsAdmin { t = t + Text(" " + CleanupPolicyBlock.adminText) }
         return t
     }

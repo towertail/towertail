@@ -95,8 +95,6 @@ protocol CloudHistoryLoader: AnyObject {
     func process(host: UUID, key: String, window: ClosedRange<Date>, step: Duration) async throws -> RemoteProcessDetail
     /// The detail of one AI session. It asks the sampler through a job and waits for the result.
     func agentDetail(host: UUID, key: AgentKey) async throws -> AgentDetail
-    /// Asks the sampler to stop a session and all processes under it. The server gives no result.
-    func stopTree(host: UUID, target: TreeStopTarget) async throws
 }
 
 /// SwiftUI environment key for the active backend. Views that mutate

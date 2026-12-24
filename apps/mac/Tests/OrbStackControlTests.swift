@@ -2,63 +2,54 @@ import XCTest
 @testable import Towertail
 
 final class OrbStackControlTests: XCTestCase {
-    private func control(
-        present: Set<String>, run: @escaping OrbStackControl.Runner = { _, _, _ in (Data(), Data(), 0) }
-    ) -> OrbStackControl {
-        OrbStackControl(home: "/Users/test", isExecutable: { present.contains($0) }, runner: run)
+    private let session = FakeSamplerSession()
+
+    private var control: OrbStackControl {
+        let session = session
+        let node = Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini")
+        return OrbStackControl(shell: .ssh(SSHSamplerCommandRunner(connect: { _ in session }), on: node))
     }
 
-    func testOrbPath() {
-        XCTAssertEqual(
-            control(present: ["/opt/homebrew/bin/orb", "/Users/test/.orbstack/bin/orb"]).orbPath(),
-            "/Users/test/.orbstack/bin/orb")
-        XCTAssertEqual(control(present: ["/opt/homebrew/bin/orb"]).orbPath(), "/opt/homebrew/bin/orb")
-        XCTAssertEqual(
-            control(present: ["/Applications/OrbStack.app/Contents/MacOS/bin/orb"]).orbPath(),
-            "/Applications/OrbStack.app/Contents/MacOS/bin/orb")
-        XCTAssertNil(control(present: []).orbPath())
-        XCTAssertFalse(control(present: []).isInstalled)
-    }
-
-    func testRestartWithoutOrbThrows() async {
-        do {
-            try await control(present: []).restart()
-            XCTFail("expected a throw")
-        } catch {
-            XCTAssertEqual(error as? OrbStackControl.Failure, .notInstalled)
+    /// The program and its arguments of each command that went over SSH.
+    private var calls: [String] {
+        session.commands.compactMap { line in
+            XCTAssertTrue(line.hasPrefix("sh -c "), line)
+            guard let start = line.range(of: "exec \"$p\" "), let end = line.range(of: "; done") else { return nil }
+            let program = line.contains("/bin/brew") ? "brew" : "orb"
+            return program + " " + line[start.upperBound..<end.lowerBound]
         }
     }
 
     func testRestartRunsStopThenStart() async throws {
-        let calls = Calls()
-        let sut = control(present: ["/opt/homebrew/bin/orb"]) { url, args, _ in
-            await calls.add(url.path + " " + args.joined(separator: " "))
-            return (Data(), Data(), 0)
-        }
-        try await sut.restart()
-        let seen = await calls.list
-        XCTAssertEqual(seen, ["/opt/homebrew/bin/orb stop", "/opt/homebrew/bin/orb start"])
+        try await control.restart()
+        XCTAssertEqual(calls, ["orb stop", "orb start"])
+        XCTAssertTrue(session.commands[0].contains("/opt/homebrew/bin/orb"))
     }
 
     func testFailedStopSkipsStart() async {
-        let calls = Calls()
-        let sut = control(present: ["/opt/homebrew/bin/orb"]) { _, args, _ in
-            await calls.add(args[0])
-            return (Data(), Data("not running\n".utf8), 1)
-        }
+        session.fail(#""$p" stop"#, RemoteCommandFailed(exitCode: 1, stderr: "not running\n"))
         do {
-            try await sut.restart()
+            try await control.restart()
             XCTFail("expected a throw")
         } catch {
-            XCTAssertEqual(error as? OrbStackControl.Failure, .exit(code: 1, stderr: "not running\n"))
-            XCTAssertEqual(error.localizedDescription, "not running")
+            XCTAssertEqual(error.localizedDescription, "not running\n")
         }
-        let seen = await calls.list
-        XCTAssertEqual(seen, ["stop"])
+        XCTAssertEqual(calls, ["orb stop"])
     }
-}
 
-private actor Calls {
-    private(set) var list: [String] = []
-    func add(_ s: String) { list.append(s) }
+    func testUpdateRunsBrew() async throws {
+        try await control.update()
+        XCTAssertEqual(calls, ["brew list --cask orbstack", "brew upgrade --cask orbstack"])
+    }
+
+    func testUpdateWithoutHomebrewInstall() async {
+        session.fail(#""$p" list"#, RemoteCommandFailed(exitCode: 1, stderr: "Error: Cask 'orbstack' is not installed.\n"))
+        do {
+            try await control.update()
+            XCTFail("expected a throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Update OrbStack in the OrbStack app.")
+        }
+        XCTAssertEqual(calls, ["brew list --cask orbstack"])
+    }
 }

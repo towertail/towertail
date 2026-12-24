@@ -2,8 +2,6 @@ import XCTest
 @testable import Towertail
 
 final class CleanupScriptTests: XCTestCase {
-    private let now = Date(timeIntervalSince1970: 1_792_000_000)
-
     private func sample(os: String = "linux", host: String = "web-1") -> DiskScanResult {
         DiskScanResult(
             root: "/", os: os, hostname: host, startedTs: "2026-10-15T09:12:00Z",
@@ -20,60 +18,59 @@ final class CleanupScriptTests: XCTestCase {
     }
 
     func testBashScriptHasGuardAndSelectedCommandsInOrder() throws {
-        let s = CleanupScript(result: sample(), selected: ["b", "a"], now: now)
+        let s = CleanupScript(result: sample(), selected: ["b", "a"])
         let text = s.text
         XCTAssertEqual(s.totalBytes, 3_000_000_000)
-        XCTAssertEqual(s.shellLabel, "bash · Linux")
-        XCTAssertTrue(text.hasPrefix("# Towertail cleanup for web-1"))
-        XCTAssertTrue(text.contains("set -u\n"))
-        XCTAssertTrue(text.contains(#"[ "$(hostname)" = 'web-1' ] || { echo 'wrong host: this script is for web-1'; exit 1; }"#))
-        XCTAssertTrue(text.contains("# sudo lines ask for your password."))
-        let a = try XCTUnwrap(text.range(of: "rm -rf ~/.npm/_cacache"))
-        let b = try XCTUnwrap(text.range(of: "sudo journalctl"))
-        let guardLine = try XCTUnwrap(text.range(of: "hostname"))
-        XCTAssertLessThan(guardLine.lowerBound, a.lowerBound)
-        XCTAssertLessThan(a.lowerBound, b.lowerBound)
+        XCTAssertTrue(s.needsPassword)
+        XCTAssertEqual(s.interpreter, #"sh -c 'IFS= read -r TT_PW; eval "$(cat)"'"#)
+        XCTAssertTrue(text.hasPrefix("# Towertail runs this script on web-1 over SSH.\n# 2 items, 3.0 GB. Scanned "))
+        XCTAssertTrue(text.contains("set -u\n" + #"[ "$(hostname)" = 'web-1' ] || { echo 'wrong host: this script is for web-1'; exit 1; }"#))
+        XCTAssertTrue(text.contains("sudo true || exit 77\nrc=0\necho '[1/2] npm cache'\nrm -rf ~/.npm/_cacache || rc=1\n"))
+        XCTAssertTrue(text.contains("echo '[2/2] journal'\nsudo journalctl --vacuum-size=200M || rc=1\n"))
+        XCTAssertTrue(text.hasSuffix("exit \"$rc\"\n"))
         XCTAssertFalse(text.contains("Remove-Item"))
         try assertBashParses(text)
+    }
+
+    func testNoPasswordWithoutAdminItemsOrAsRoot() {
+        for s in [CleanupScript(result: sample(), selected: ["a"], local: true),
+                  CleanupScript(result: sample(), selected: ["a", "b"], isRoot: true)] {
+            XCTAssertFalse(s.needsPassword)
+            XCTAssertEqual(s.interpreter, "sh -s")
+            XCTAssertFalse(s.text.contains("TT_PW"))
+        }
+        XCTAssertTrue(CleanupScript(result: sample(), selected: ["a"], local: true)
+            .text.hasPrefix("# Towertail runs this script on this Mac.\n"))
     }
 
     func testBashSyntaxOfFixtureScripts() throws {
         for os in ["linux", "darwin"] {
             let r = try ScanFixtures.result(os)
-            let s = CleanupScript(result: r, selected: Set(r.recs.map(\.id)), now: now)
+            let s = CleanupScript(result: r, selected: Set(r.recs.map(\.id)))
             XCTAssertEqual(s.chosen.count, r.recs.count)
             try assertBashParses(s.text)
         }
     }
 
-    func testPowerShellScript() {
-        let s = CleanupScript(result: sample(os: "windows", host: "DESKTOP-7"), selected: ["a", "b"], now: now)
+    func testPowerShellScript() throws {
+        let s = CleanupScript(result: sample(os: "windows", host: "DESKTOP-7"), selected: ["a", "b"])
         let text = s.text
-        XCTAssertEqual(s.shellLabel, "PowerShell · Windows")
-        XCTAssertTrue(text.contains("if ([System.Net.Dns]::GetHostName() -ne 'DESKTOP-7') { Write-Host 'wrong host: this script is for DESKTOP-7'; return }"))
+        XCTAssertFalse(s.needsPassword)
+        XCTAssertEqual(s.count, 2)
+        XCTAssertEqual(s.interpreter, #"powershell -NoProfile -NonInteractive -Command "[Console]::In.ReadToEnd() | Invoke-Expression""#)
+        XCTAssertFalse(s.interpreter.contains("$"))
         XCTAssertTrue(text.contains("# Lines marked admin need an elevated PowerShell."))
-        XCTAssertTrue(text.contains("  Remove-Item -Recurse -Force"))
-        XCTAssertFalse(text.contains("set -u"))
+        XCTAssertTrue(text.contains("  if ([System.Net.Dns]::GetHostName() -ne 'DESKTOP-7') { Write-Host 'wrong host: this script is for DESKTOP-7'; exit 1 }\n  $Error.Clear()\n"))
+        XCTAssertTrue(text.contains("  Write-Output '[1/2] npm cache'\n  Remove-Item -Recurse -Force"))
+        XCTAssertTrue(text.contains("  Write-Output '[2/2] journal'\n  Clear-RecycleBin -Force\n"))
+        XCTAssertTrue(text.hasSuffix("  if ($Error.Count -gt 0) { exit 1 }; exit 0\n}\n"))
         XCTAssertFalse(text.contains("rm -rf"))
-        XCTAssertTrue(text.hasSuffix("}\n"))
-    }
-
-    func testNoElevationNoteWithoutElevatedItems() {
-        let text = CleanupScript(result: sample(), selected: ["a"], now: now).text
-        XCTAssertFalse(text.contains("sudo lines"))
-        XCTAssertTrue(text.contains("# 1 item · 1.0 GB."))
-    }
-
-    func testEmptySelection() throws {
-        let s = CleanupScript(result: sample(), selected: [], now: now)
-        XCTAssertEqual(s.totalBytes, 0)
-        XCTAssertTrue(s.text.contains("# Select items above to build the script."))
-        XCTAssertFalse(s.text.contains("hostname"))
-        try assertBashParses(s.text)
+        let block = try XCTUnwrap(text.range(of: "& {")).lowerBound
+        XCTAssertFalse(text[block...].contains("\n\n"))
     }
 
     func testQuotesHostWithQuote() throws {
-        let text = CleanupScript(result: sample(host: "o'brien"), selected: ["a"], now: now).text
+        let text = CleanupScript(result: sample(host: "o'brien"), selected: ["a"]).text
         XCTAssertTrue(text.contains(#"= 'o'\''brien' ]"#))
         try assertBashParses(text)
     }
@@ -94,91 +91,20 @@ final class CleanupScriptTests: XCTestCase {
     }
 
     func testUserItemsInBash() throws {
-        let s = CleanupScript(result: home(os: "linux"), selected: [],
-                              mine: ["/home/dev/it's mine", "/opt", "/gone"], now: now)
+        let s = CleanupScript(result: home(os: "linux"), selected: [], mine: ["/home/dev/it's mine", "/opt", "/gone"])
         XCTAssertEqual(s.mine.map(\.path), ["/home/dev/it's mine", "/opt"])
         XCTAssertEqual(s.count, 2)
         XCTAssertEqual(s.totalBytes, 3_000)
         let text = s.text
-        XCTAssertTrue(text.contains("# 2 items · "))
-        XCTAssertTrue(text.contains(#"rm -rf -- "$HOME"/'it'\''s mine'"#))
-        XCTAssertTrue(text.contains("# Added by you · 1 KB · may need sudo\nrm -rf -- '/opt'"))
-        XCTAssertTrue(text.contains("# sudo lines ask for your password."))
+        XCTAssertTrue(text.contains("echo '[1/2] ~/it'\\''s mine'\nrm -rf -- \"$HOME\"/'it'\\''s mine' || rc=1\n"))
+        XCTAssertTrue(text.contains("echo '[2/2] /opt'\nrm -rf -- '/opt' || rc=1\n"))
         try assertBashParses(text)
     }
 
     func testUserItemsInPowerShell() {
-        let text = CleanupScript(result: home(os: "windows"), selected: [],
-                                 mine: ["C:\\Users\\dev\\it's mine"], now: now).text
+        let text = CleanupScript(result: home(os: "windows"), selected: [], mine: ["C:\\Users\\dev\\it's mine"]).text
         XCTAssertTrue(text.contains("  Remove-Item -LiteralPath 'C:\\Users\\dev\\it''s mine' -Recurse -Force"))
         XCTAssertFalse(text.contains("admin"))
-    }
-
-    // MARK: Run mode
-
-    func testCopyModeUnchanged() throws {
-        var fixtures = [sample(), sample(os: "windows"), home(os: "linux"), home(os: "windows")]
-        for os in ["linux", "darwin", "windows"] { fixtures.append(try ScanFixtures.result(os)) }
-        for r in fixtures {
-            let ids = Set(r.recs.map(\.id))
-            let mine = r.isWindows ? ["C:\\Users\\dev\\it's mine"] : ["/home/dev/it's mine", "/opt"]
-            XCTAssertEqual(CleanupScript(result: r, selected: ids, mine: mine, mode: .copy, now: now).text,
-                           CleanupScript(result: r, selected: ids, mine: mine, now: now).text)
-        }
-    }
-
-    func testRunModeBashSkipsSudoAndReportsExit() throws {
-        let s = CleanupScript(result: sample(), selected: ["a", "b"], mode: .run(local: false), now: now)
-        XCTAssertEqual(s.skipped.map(\.id), ["b"])
-        XCTAssertEqual(s.runnable.map(\.id), ["a"])
-        let text = s.text
-        XCTAssertTrue(text.hasPrefix("# Towertail runs this script on web-1 over SSH.\n"))
-        XCTAssertTrue(text.contains("# Skipped, needs sudo: journal · 2.0 GB\n"))
-        XCTAssertFalse(text.contains("sudo journalctl"))
-        XCTAssertTrue(text.contains("set -u\n" + #"[ "$(hostname)" = 'web-1' ] || { echo 'wrong host: this script is for web-1'; exit 1; }"#))
-        XCTAssertTrue(text.contains("rc=0\necho '[1/1] npm cache'\nrm -rf ~/.npm/_cacache || rc=1\n"))
-        XCTAssertTrue(text.hasSuffix("exit \"$rc\"\n"))
-        try assertBashParses(text)
-        XCTAssertTrue(CleanupScript(result: sample(), selected: ["a"], mode: .run(local: true), now: now)
-            .text.hasPrefix("# Towertail runs this script on this Mac.\n"))
-    }
-
-    func testRunModeBashCountsOnlyRunnable() {
-        let run = CleanupScript(result: sample(), selected: ["a", "b"], mode: .run(local: false), now: now)
-        XCTAssertEqual(run.count, 1)
-        XCTAssertEqual(run.totalBytes, 1_000_000_000)
-        let copy = CleanupScript(result: sample(), selected: ["a", "b"], now: now)
-        XCTAssertEqual(copy.count, 2)
-        XCTAssertEqual(copy.totalBytes, 3_000_000_000)
-        XCTAssertTrue(copy.skipped.isEmpty)
-    }
-
-    func testRunModePowerShellKeepsAdminAndExitsOnWrongHost() throws {
-        let s = CleanupScript(result: sample(os: "windows", host: "DESKTOP-7"), selected: ["a", "b"],
-                              mode: .run(local: false), now: now)
-        XCTAssertTrue(s.skipped.isEmpty)
-        XCTAssertEqual(s.count, 2)
-        let text = s.text
-        XCTAssertTrue(text.contains("  if ([System.Net.Dns]::GetHostName() -ne 'DESKTOP-7') { Write-Host 'wrong host: this script is for DESKTOP-7'; exit 1 }\n  $Error.Clear()\n"))
-        XCTAssertFalse(text.contains("return"))
-        XCTAssertTrue(text.contains("  Write-Output '[1/2] npm cache'\n"))
-        XCTAssertTrue(text.contains("  Write-Output '[2/2] journal'\n  Clear-RecycleBin -Force\n"))
-        XCTAssertTrue(text.hasSuffix("  if ($Error.Count -gt 0) { exit 1 }; exit 0\n}\n"))
-        let block = try XCTUnwrap(text.range(of: "& {")).lowerBound
-        XCTAssertFalse(text[block...].contains("\n\n"))
-        XCTAssertEqual(s.interpreter, #"powershell -NoProfile -NonInteractive -Command "[Console]::In.ReadToEnd() | Invoke-Expression""#)
-        XCTAssertFalse(s.interpreter.contains("$"))
-        XCTAssertEqual(CleanupScript(result: sample(), selected: ["a"], mode: .run(local: false)).interpreter, "sh -s")
-    }
-
-    func testRunModeUserItems() throws {
-        let s = CleanupScript(result: home(os: "linux"), selected: [], mine: ["/home/dev/it's mine", "/opt"],
-                              mode: .run(local: false), now: now)
-        XCTAssertEqual(s.count, 2)
-        let text = s.text
-        XCTAssertTrue(text.contains("echo '[1/2] ~/it'\\''s mine'\nrm -rf -- \"$HOME\"/'it'\\''s mine' || rc=1\n"))
-        XCTAssertTrue(text.contains("echo '[2/2] /opt'\nrm -rf -- '/opt' || rc=1\n"))
-        try assertBashParses(text)
     }
 
     func testProgressMarkerParse() {
@@ -190,39 +116,67 @@ final class CleanupScriptTests: XCTestCase {
         XCTAssertNil(CleanupScript.progress(in: "[2/5]"))
     }
 
+    /// Real files in a temporary folder. `sudo` is a fake that reads the
+    /// password from stdin and writes its arguments to `sudo.log`.
     func testRunScriptRunsLocally() throws {
-        let host = try Self.sh("/bin/hostname", input: "").out.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = try Self.sh(["-c", "/bin/hostname"], input: "").out.trimmingCharacters(in: .whitespacesAndNewlines)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-run-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let files = ["a", "b"].map { dir.appendingPathComponent($0) }
-        for f in files { try Data("x".utf8).write(to: f) }
-        func result(_ hostname: String) -> DiskScanResult {
-            DiskScanResult(root: "/", os: "darwin", hostname: hostname, startedTs: "2026-10-15T09:12:00Z",
-                           scannedBytes: 2, tree: DiskNode(n: "/", b: 2),
-                           recs: files.enumerated().map { i, f in
-                               DiskRec(id: "r\(i)", group: .safe, label: f.lastPathComponent, path: f.path, bytes: 1,
-                                       cmd: DiskRecCmd(sh: ["rm -rf -- " + CleanupScript.shQuote(f.path)]))
-                           })
+        let sudo = dir.appendingPathComponent("sudo")
+        try Data("""
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(dir.path)/sudo.log'
+        shift 4
+        IFS= read -r pw
+        [ "$pw" = "s3cr't \\$x" ] || exit 1
+        exec "$@"
+        """.utf8).write(to: sudo)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sudo.path)
+        let plain = dir.appendingPathComponent("plain"), admin = dir.appendingPathComponent("admin")
+        let read = dir.appendingPathComponent("stdin")
+        for f in [plain, admin] { try Data("x".utf8).write(to: f) }
+        let exists = { FileManager.default.fileExists(atPath: $0) }
+        func script(_ hostname: String) -> CleanupScript {
+            let q = CleanupScript.shQuote
+            let result = DiskScanResult(
+                root: "/", os: "darwin", hostname: hostname, startedTs: "2026-10-15T09:12:00Z",
+                scannedBytes: 2, tree: DiskNode(n: "/", b: 2),
+                recs: [
+                    DiskRec(id: "a", group: .safe, label: "plain", path: plain.path, bytes: 1,
+                            cmd: DiskRecCmd(sh: ["rm -rf -- " + q(plain.path)])),
+                    DiskRec(id: "b", group: .safe, label: "admin", path: admin.path, bytes: 1, elevated: true,
+                            cmd: DiskRecCmd(sh: ["sudo rm -rf -- " + q(admin.path), "sudo cat > " + q(read.path)])),
+                ])
+            return CleanupScript(result: result, selected: ["a", "b"], local: true)
+        }
+        func run(_ s: CleanupScript, password: String) throws -> (code: Int32, out: String) {
+            try Self.sh(["-c", CleanupScript.passwordShell], input: "\(password)\n\(s.text)",
+                        path: "\(dir.path):/usr/bin:/bin")
         }
 
-        let wrong = CleanupScript(result: result(host + "-other"), selected: ["r0", "r1"], mode: .run(local: true))
-        let w = try Self.sh("/bin/sh", ["-s"], input: wrong.text)
-        XCTAssertEqual(w.code, 1)
-        XCTAssertTrue(w.out.contains("wrong host: this script is for"))
-        XCTAssertTrue(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        let wrongHost = try run(script(host + "-other"), password: "s3cr't $x")
+        XCTAssertEqual(wrongHost.code, 1)
+        XCTAssertTrue(wrongHost.out.contains("wrong host: this script is for"))
 
-        let right = CleanupScript(result: result(host), selected: ["r0", "r1"], mode: .run(local: true))
-        let r = try Self.sh("/bin/sh", ["-s"], input: right.text)
-        XCTAssertEqual(r.code, 0, r.out)
-        XCTAssertTrue(r.out.contains("[1/2] a\n[2/2] b"))
-        XCTAssertFalse(files.contains { FileManager.default.fileExists(atPath: $0.path) })
+        let bad = try run(script(host), password: "nope")
+        XCTAssertEqual(bad.code, 77)
+        XCTAssertTrue(exists(plain.path) && exists(admin.path), "a bad password deletes nothing")
+
+        let good = try run(script(host), password: "s3cr't $x")
+        XCTAssertEqual(good.code, 0, good.out)
+        XCTAssertTrue(good.out.contains("[1/2] plain\n[2/2] admin"))
+        XCTAssertFalse(exists(plain.path) || exists(admin.path))
+        XCTAssertEqual(try Data(contentsOf: read), Data(), "the deleted command gets no stdin")
+        XCTAssertFalse(try String(contentsOf: dir.appendingPathComponent("sudo.log"), encoding: .utf8).contains("s3cr"))
     }
 
-    private static func sh(_ exe: String, _ args: [String] = [], input: String) throws -> (code: Int32, out: String) {
+    private static func sh(_ args: [String], input: String, path: String = "/usr/bin:/bin") throws
+        -> (code: Int32, out: String) {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: exe)
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = args
+        p.environment = ["PATH": path]
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe

@@ -215,11 +215,13 @@ final class FullViewModel {
     /// window shows another host.
     @ObservationIgnored private var usageModels: [UUID: Bound<DiskUsageModel>] = [:]
 
-    /// A model made before the host got or lost its Cloud link, or before a new sign-in, is made again.
+    /// A model made before the host got or lost its Cloud link, or before a new sign-in of the
+    /// account or the host, is made again.
     func usageModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskUsageModel {
         let client = backend.diskCloud(for: node).map { ObjectIdentifier($0.client) }
         let old = usageModels[node.id]
-        if let old, old.client == client, old.model.node.isCloud == node.isCloud { return old.model }
+        if let old, old.client == client, old.model.node.isCloud == node.isCloud,
+           old.model.node.authMethod == node.authMethod { return old.model }
         let m = DiskUsageModel(
             node: node, store: backend.diskScans,
             scanner: backend.diskScanner(for: node), scope: old?.model.scope ?? defaultScope,
@@ -229,20 +231,24 @@ final class FullViewModel {
         return m
     }
 
-    @ObservationIgnored private var scanFlows: [UUID: (key: String, flow: ScanAllowFlow)] = [:]
+    @ObservationIgnored private var scanActions: [UUID: Bound<HostActionModel>] = [:]
 
-    /// One opt-in flow per node. A new client, switch setter or SSH target makes a new flow.
-    func scanAllowFlow(for node: Node, api: AnyObject, switches: (any SamplerSwitchSetter)?,
-                       setServer: @escaping (Bool) async throws -> Void) -> ScanAllowFlow {
-        let key = [
-            "\(ObjectIdentifier(api).hashValue)", switches.map { "\(ObjectIdentifier($0).hashValue)" } ?? "-",
-            node.displayName, node.kind.rawValue, "\(node.isCloud)",
-            node.sshUser ?? "", node.sshHost ?? "", "\(node.sshPort ?? 0)",
-        ].joined(separator: "|")
-        if let old = scanFlows[node.id], old.key == key { return old.flow }
-        let flow = ScanAllowFlow(node: node, switches: switches, setServer: setServer)
-        scanFlows[node.id] = (key, flow)
-        return flow
+    /// One scan approval per node and client. A change of the node before the
+    /// approval, or the end of the scan after it, makes a new one.
+    func scanAction(for access: DiskScanAccess, client: AnyObject, usage: DiskUsageModel,
+                    daily: DailyScanModel?) -> HostActionModel {
+        let id = access.node.id
+        if let old = scanActions[id], old.client == ObjectIdentifier(client) {
+            let m = old.model
+            let stale = (m.phase == .ask && m.node != access.node) || (m.phase == .done && !usage.isRunning)
+            if !stale { return m }
+        }
+        let m = access.allowAction(daily: daily) {
+            usage.clearScansOff()
+            usage.start()
+        }
+        scanActions[id] = Bound(client: ObjectIdentifier(client), model: m)
+        return m
     }
 
     @ObservationIgnored private var dailyModels: [UUID: Bound<DailyScanModel>] = [:]
@@ -418,13 +424,9 @@ final class FullViewModel {
         }
     }
 
-    /// Esc closes the stop confirm first, then the process panel, then the pin.
+    /// Esc closes the process panel first, then the pin.
     /// Returns false when it did nothing.
     func handleEscape() -> Bool {
-        if agents.confirmStop != nil {
-            agents.confirmStop = nil
-            return true
-        }
         if openProcess != nil {
             openProcess = nil
             return true

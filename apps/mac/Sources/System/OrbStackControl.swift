@@ -1,48 +1,74 @@
 import Foundation
 
-/// Restarts OrbStack on this Mac with `orb stop` and `orb start`.
+/// Restarts and updates OrbStack on a Mac, this one or one over SSH.
 struct OrbStackControl: Sendable {
-    enum Failure: LocalizedError, Equatable {
-        case notInstalled
-        case exit(code: Int32, stderr: String)
+    /// The Mac has no OrbStack from Homebrew.
+    struct NotFromHomebrew: LocalizedError {
+        var errorDescription: String? { "Update OrbStack in the OrbStack app." }
+    }
 
-        var errorDescription: String? {
-            switch self {
-            case .notInstalled: return "The orb command is not installed."
-            case .exit(let code, let stderr):
-                let text = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text.isEmpty ? "orb stopped with code \(code)." : text
-            }
+    private static let orb = [
+        "\"$HOME/.orbstack/bin/orb\"", "/opt/homebrew/bin/orb", "/usr/local/bin/orb",
+        "/Applications/OrbStack.app/Contents/MacOS/bin/orb",
+    ]
+    private static let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+
+    let shell: HostShell
+
+    func restart() async throws {
+        for verb in ["stop", "start"] {
+            try await shell.run(firstOf: Self.orb, verb, missing: "The orb command is not installed.")
         }
     }
 
-    typealias Runner = @Sendable (URL, [String], TimeInterval) async throws -> (stdout: Data, stderr: Data, exitCode: Int32)
-
-    var home = NSHomeDirectory()
-    var isExecutable: @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
-    var runner: Runner = { try await ProcessRunner.run(executable: $0, arguments: $1, timeout: $2) }
-
-    /// The first executable `orb`, in the order of the sampler.
-    func orbPath() -> String? {
-        [
-            "\(home)/.orbstack/bin/orb",
-            "/opt/homebrew/bin/orb",
-            "/usr/local/bin/orb",
-            "/Applications/OrbStack.app/Contents/MacOS/bin/orb",
-        ].first(where: isExecutable)
+    func update() async throws {
+        do {
+            try await brew("list --cask orbstack")
+        } catch is RemoteCommandFailed {
+            throw NotFromHomebrew()
+        }
+        try await brew("upgrade --cask orbstack")
     }
 
-    var isInstalled: Bool { orbPath() != nil }
+    private func brew(_ arguments: String) async throws {
+        try await shell.run(firstOf: Self.brew, arguments, missing: "Homebrew is not installed.")
+    }
+}
 
-    /// Runs `orb stop`, then `orb start`. `timeout` applies to each command.
-    func restart(timeout: TimeInterval = 60) async throws {
-        guard let path = orbPath() else { throw Failure.notInstalled }
-        let url = URL(fileURLWithPath: path)
-        for verb in ["stop", "start"] {
-            let r = try await runner(url, [verb], timeout)
-            guard r.exitCode == 0 else {
-                throw Failure.exit(code: r.exitCode, stderr: String(decoding: r.stderr, as: UTF8.self))
-            }
+extension HostActionModel {
+    static func restartOrbStack(on node: Node) -> HostActionModel {
+        let host = node.displayName
+        let copy = HostActionCopy(
+            title: "Restart OrbStack on \(host)?",
+            text: "This stops all containers and machines in OrbStack for a short time. Save your work first.",
+            approve: "Restart OrbStack",
+            cancel: "Cancel",
+            details: "orb stop\norb start",
+            running: "Restarting OrbStack on \(host)",
+            done: "OrbStack restarted",
+            doneText: "The alert closes when the resets stop.",
+            failed: "Towertail could not restart OrbStack",
+            destructive: true)
+        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { action in
+            try await OrbStackControl(shell: .on(action.node)).restart()
+        }
+    }
+
+    static func updateOrbStack(on node: Node) -> HostActionModel {
+        let host = node.displayName
+        let copy = HostActionCopy(
+            title: "Update OrbStack on \(host)?",
+            text: "The update can stop all containers and machines in OrbStack. Save your work first.",
+            approve: "Update OrbStack",
+            cancel: "Cancel",
+            details: "brew upgrade --cask orbstack",
+            running: "Updating OrbStack on \(host)",
+            runningText: "This can take a few minutes.",
+            done: "OrbStack is up to date",
+            failed: "Towertail could not update OrbStack",
+            destructive: true)
+        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { action in
+            try await OrbStackControl(shell: .on(action.node)).update()
         }
     }
 }

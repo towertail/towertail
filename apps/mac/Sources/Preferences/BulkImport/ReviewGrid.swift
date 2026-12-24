@@ -11,8 +11,7 @@ struct ReviewGrid: View {
     @State private var applyScope: ApplyScope = .emptyOnly
     @State private var bulkAuthMethod: AuthMethod = .key
     @State private var testingAll: Bool = false
-    @State private var showKeyHelp: Bool = false
-    @State private var keyHelpContext: (user: String, host: String) = ("", "")
+    @State private var keySetup: Node?
 
     enum ApplyScope: String, CaseIterable, Identifiable {
         case emptyOnly
@@ -35,9 +34,10 @@ struct ReviewGrid: View {
             footer
         }
         .padding(20)
-        .sheet(isPresented: $showKeyHelp) {
-            SshKeySetupSheet(user: keyHelpContext.user, host: keyHelpContext.host) {
-                showKeyHelp = false
+        .sheet(item: $keySetup) { node in
+            SshKeySetupSheet(node: node) { next in
+                keySetup = nil
+                if next != nil, let i = rows.firstIndex(where: { $0.id == node.id }) { rows[i].authMethod = .key }
             }
         }
     }
@@ -220,13 +220,13 @@ struct ReviewGrid: View {
                 .help("Test")
 
                 Button {
-                    keyHelpContext = (row.sshUser, row.sshHost)
-                    showKeyHelp = true
+                    keySetup = row.toNode()
                 } label: {
-                    Image(systemName: "questionmark.circle")
+                    Image(systemName: "key")
                 }
                 .buttonStyle(.borderless)
-                .help("SSH key setup help")
+                .disabled(row.kind == .local || !row.isValid)
+                .help("Set up an SSH key")
 
                 Button {
                     let id = row.id

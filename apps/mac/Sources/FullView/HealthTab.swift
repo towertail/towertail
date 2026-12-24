@@ -14,15 +14,14 @@ struct HealthTab: View {
     var canAct = true
     /// The span of NFS mount churn before a time, for the panic link of a local or SSH host.
     var nfsSpan: ((_ before: Date, _ warn: Double) -> DateInterval?)? = nil
-    var orb = OrbStackControl()
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
                 ForEach(nfsRows) { row in
                     NFSAlertCard(
-                        alert: row, canRestart: node?.kind == .local, canSnooze: !isCloudHost || (cloud != nil && canAct),
-                        control: orb, onSnooze: { snooze(row) }
+                        alert: row, node: node, canSnooze: !isCloudHost || (cloud != nil && canAct),
+                        onSnooze: { snooze(row) }
                     )
                 }
                 HStack(alignment: .top, spacing: 12) {
@@ -46,7 +45,7 @@ struct HealthTab: View {
                 if info?.docker != nil || info?.crashes != nil {
                     HStack(alignment: .top, spacing: 12) {
                         if let docker = info?.docker {
-                            DockerCard(info: docker, limits: vm.thresholds.health, lastRead: vm.lastReadDocker)
+                            DockerCard(info: docker, limits: vm.thresholds.health, lastRead: vm.lastReadDocker, node: node)
                         }
                         if let crashes = info?.crashes {
                             CrashesCard(

@@ -32,13 +32,17 @@ struct SSHSamplerCommandRunner: SamplerCommandRunner {
     }
 
     func run(_ arguments: [String], on node: Node, timeout: TimeInterval) async throws -> (stdout: Data, stderr: Data, exitCode: Int32) {
+        try await exec(Self.shellCommand(arguments), on: node, timeout: timeout)
+    }
+
+    /// Runs one command line in the login shell of the host.
+    func exec(_ command: String, on node: Node, timeout: TimeInterval) async throws -> (stdout: Data, stderr: Data, exitCode: Int32) {
         guard node.kind == .ssh else {
             throw SamplerInvokeError.misconfigured("SSHSamplerCommandRunner called for non-ssh node")
         }
         guard node.sshUser?.isEmpty == false, node.sshHost?.isEmpty == false else {
             throw SamplerInvokeError.misconfigured("SSH node missing user or host")
         }
-        let command = Self.shellCommand(arguments)
         let connect = self.connect
         let slot = SessionSlot()
         // Unstructured on purpose: a hung connect must not block the caller.

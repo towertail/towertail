@@ -9,10 +9,12 @@ struct PortsTable: View {
     let ports: PortList?
     let available: Bool
     let isRootSampler: Bool
-    /// Node the table is bound to. Drives the kill flow's transport
-    /// (local /bin/kill vs. ssh kill). Optional: previews / older call
+    /// Node the table is bound to. Drives the transport of a stop
+    /// (local /bin/kill or SSH). Optional: previews / older call
     /// sites can pass nil and the kill button hides.
     let node: Node?
+    /// The start time of a pid from the process list. A port row has none.
+    let startTime: (Int32) -> Date?
 
     @State private var sort: [KeyPathComparator<PortRow>] = [
         KeyPathComparator(\PortRow.estOut, order: .reverse),
@@ -38,7 +40,7 @@ struct PortsTable: View {
                                 pid: r.pid,
                                 name: r.name,
                                 canKill: node != nil,
-                                onKill: { killCandidate = KillTarget(pid: r.pid, name: r.name) }
+                                onKill: { killCandidate = KillTarget(pid: r.pid, name: r.name, start: startTime(r.pid)) }
                             )
                         }
                         .width(min: 72, ideal: 88)
@@ -96,7 +98,7 @@ struct PortsTable: View {
             }
         }
         .padding(.horizontal, 16)
-        .processKillFlow(node: node, target: $killCandidate)
+        .stopProcessSheet(node: node, target: $killCandidate)
     }
 
     private var header: some View {

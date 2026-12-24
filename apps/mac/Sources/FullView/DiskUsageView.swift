@@ -15,20 +15,29 @@ struct DiskUsageView<Leading: View>: View {
     let via: ScanVia
     /// "~" and the mounts of the host.
     let scopeChoices: [String]
-    /// Server scans: the `allowDiskScan` flag of the node.
-    var allowScan = true
-    /// Server scans: the sampler switch. Nil when unknown.
-    var hostAllows: Bool?
-    /// Server scans: sets the server switch and, over SSH, the sampler switch.
-    var scanFlow: ScanAllowFlow?
-    /// Server scans: sets `allowDiskScan` on the node.
-    var onAllowScans: (() async throws -> Void)?
+    /// Server scans: the switches of the node.
+    var scans: DiskScanAccess?
+    /// Server scans: the approval that turns scans on.
+    var scanAction: HostActionModel?
     /// The daily scan of a node that the server keeps (remote mode or a Cloud host).
     var daily: DailyScanModel?
     /// The cleanup plans of a node that the server keeps (remote mode or a Cloud host).
     var plans: CleanupPlansModel?
     /// The sub-tab picker, at the start of the toolbar row.
     @ViewBuilder var leading: () -> Leading
+
+    @State private var turnOff: HostActionModel?
+
+    private var allowScan: Bool { scans?.node.allowDiskScan ?? true }
+
+    /// The daily scan card and menu turn scans on only when no SSH connection is missing.
+    private var onAllowScans: (() async throws -> Void)? {
+        guard let scans, !scans.needsSSH || scans.node.hasSSH else { return nil }
+        return {
+            try await scans.set(true, node: scans.node)
+            model.clearScansOff()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -48,6 +57,7 @@ struct DiskUsageView<Leading: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
         .overlay(alignment: .bottom) { toast }
+        .sheet(item: $turnOff) { HostActionSheet(model: $0) }
         .task(id: ObjectIdentifier(model)) { await model.attach() }
         .task(id: dailyReloadKey) {
             if via == .server { await daily?.load() }
@@ -84,16 +94,19 @@ struct DiskUsageView<Leading: View>: View {
         }
     }
 
-    /// Remote mode: the server or the sampler does not allow scans.
+    private var scansOff: Bool { via == .server && (model.scansOff || scans?.isOff == true) }
+
+    /// The approval shows while scans are off, and until it has a result.
     private var showOptIn: Bool {
-        via == .server && !model.isRunning && (!allowScan || model.scansOff != nil || hostOff)
+        guard !model.isRunning, let scanAction else { return false }
+        switch scanAction.phase {
+        case .ask, .done: return scansOff
+        case .connect, .running, .failed: return true
+        }
     }
 
-    /// The sampler switch is off. For a host that the app reaches over SSH,
-    /// unknown counts as off until the app sets the switch.
-    private var hostOff: Bool {
-        hostAllows == false || (scanFlow?.viaSSH == true && hostAllows != true)
-    }
+    /// The approval is done, and the first scan sent no progress yet.
+    private var scanStarts: Bool { scanAction?.phase == .done && model.progress == nil }
 
     // MARK: Toolbar
 
@@ -112,28 +125,23 @@ struct DiskUsageView<Leading: View>: View {
             } else {
                 Button(model.record == nil ? "Scan" : "Rescan") { model.start() }
                     .buttonStyle(UsagePrimaryButtonStyle())
-                    .disabled(via == .server && (!allowScan || hostOff) || model.refreshing != nil)
+                    .disabled(via == .server && scans?.isOff == true || model.refreshing != nil)
             }
-            if via == .server, allowScan, let scanFlow { scanMenu(scanFlow) }
+            if via == .server, allowScan, let scans { scanMenu(scans) }
         }
         .frame(height: 36)
     }
 
-    private func scanMenu(_ flow: ScanAllowFlow) -> some View {
+    private func scanMenu(_ scans: DiskScanAccess) -> some View {
         Menu {
-            Button("Turn off disk scans") {
-                Task {
-                    do { try await flow.disallow() } catch { model.notice = flow.error }
-                }
-            }
+            Button("Turn off disk scans…") { turnOff = scans.turnOffAction() }
         } label: {
             Image(systemName: "ellipsis")
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(flow.busy || model.isRunning)
-        .help(flow.viaSSH ? "Turn off disk scans in the server and in the sampler" : "Turn off disk scans in the server")
+        .disabled(model.isRunning)
     }
 
     private var scopeMenu: some View {
@@ -231,7 +239,7 @@ struct DiskUsageView<Leading: View>: View {
         let gray = Color(.sRGB, red: 142 / 255, green: 142 / 255, blue: 147 / 255)
         let orange = Color(.sRGB, red: 1, green: 159 / 255, blue: 10 / 255)
         let blue = DiskCategory.cache.color(1)
-        let pick = model.inCloud ? "Safe to remove" : "Selected"
+        let pick = model.canPick ? "Selected" : "Safe to remove"
         if model.isRunning && !model.showPrevious {
             let p = model.progress
             return [
@@ -263,8 +271,8 @@ struct DiskUsageView<Leading: View>: View {
             fourth = Stat(label: "Not scanned", dot: blue, value: DiskSize.text(rest), sub: "outside ~ · system & apps")
         }
         let safe = model.visibleRecs.filter { $0.group == .safe }
-        let n = model.inCloud ? safe.count : model.selectedCount
-        let bytes = model.inCloud ? safe.reduce(0) { $0 + $1.bytes } : model.selectedBytes
+        let n = model.canPick ? model.selectedCount : safe.count
+        let bytes = model.canPick ? model.selectedBytes : safe.reduce(0) { $0 + $1.bytes }
         return [
             Stat(label: "Scanned", dot: gray, value: DiskSize.text(r.scannedBytes), sub: "\(DiskSize.count(r.files)) files"),
             Stat(label: pick, dot: TreemapView.selectedGreen, value: DiskSize.text(bytes),
@@ -321,12 +329,17 @@ struct DiskUsageView<Leading: View>: View {
 
     private var leftCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.isRunning && !model.showPrevious {
+            if model.isRunning && !model.showPrevious && !scanStarts {
                 ScanningPanel(model: model, host: vm.hostname, via: via, scopeLabel: scopeLabel(model.scope))
-            } else if showOptIn {
-                ScanOptInPanel(nodeAllows: allowScan, hostAllows: hostAllows, samplerOff: model.samplerOff,
-                               host: vm.hostname, message: model.scansOff, flow: scanFlow,
-                               onAllowed: { model.clearScansOff() }, onScan: { model.start() })
+            } else if let scanAction, showOptIn || (model.isRunning && !model.showPrevious) {
+                HostActionSheet(model: scanAction)
+                    .padding(18)
+                    .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(UsagePalette.border))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.needsNewSampler, case .failed = model.phase {
+                UpdateSamplerCard(node: scans?.node ?? model.node) { model.start() }
+                    .padding(4)
             } else if case .failed(let msg) = model.phase {
                 message(title: "The scan failed", text: msg, danger: true)
             } else if model.result != nil {
@@ -387,7 +400,7 @@ struct DiskUsageView<Leading: View>: View {
                     if nodes.indices.contains(i) { model.open(nodes[i].name) }
                 },
                 onToggle: { model.toggleTile($0) },
-                canSelect: !model.inCloud,
+                canSelect: model.canPick,
                 menu: { names, node in AnyView(tileMenu(names, node)) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -396,7 +409,7 @@ struct DiskUsageView<Leading: View>: View {
     }
 
     private func tileState(_ names: [String]) -> TreemapTileState {
-        if model.inCloud { return .plain }
+        if !model.canPick { return .plain }
         switch model.mark(names) {
         case .covered: return .covered
         case .rule(_, let on), .mine(let on):
@@ -414,7 +427,7 @@ struct DiskUsageView<Leading: View>: View {
         if !node.children.isEmpty {
             Button("Open") { for n in names.dropFirst(model.focus.count) { model.open(n) } }
         }
-        if TreemapView.selectable(node), !model.inCloud {
+        if TreemapView.selectable(node), model.canPick {
             switch model.mark(names) {
             case .covered(let by):
                 Button("In the list through \(by)") {}.disabled(true)
@@ -483,7 +496,7 @@ struct DiskUsageView<Leading: View>: View {
                 }
                 .fixedSize()
             }
-            if !model.inCloud { selectedKey }
+            if model.canPick { selectedKey }
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -726,7 +739,7 @@ enum UsagePalette {
     static let accent = dyn(light: hex(0x0066D6), dark: hex(0x0A84FF))
 }
 
-/// White (dark mode) button: Rescan, Copy script.
+/// White (dark mode) button: Rescan, Clean up.
 struct UsagePrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
@@ -757,7 +770,7 @@ struct UsageAccentButtonStyle: ButtonStyle {
     }
 }
 
-/// Bordered button: Copy script next to Run, Copy output.
+/// Bordered button: Cancel, Copy output.
 struct UsageSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 

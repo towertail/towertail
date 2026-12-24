@@ -5,6 +5,13 @@ import SwiftUI
 struct CleanupPlansList: View {
     @Bindable var model: CleanupPlansModel
     let hostLabel: String
+    let node: Node
+    /// Scans again, after a sampler update.
+    let rescan: @MainActor () -> Void
+    /// The recommendations of the last scan, for the folders of the setup.
+    let recs: [DiskRec]
+    @Environment(CloudInstaller.self) private var installer: CloudInstaller?
+    @State private var setup: CleanupSetupModel?
 
     /// Rows that show before "Show all".
     static let shortCount = 2
@@ -16,11 +23,19 @@ struct CleanupPlansList: View {
                 content
             }
         }
+        .sheet(item: $setup, onDismiss: { Task { await model.loadPolicy() } }) { CleanupSetupSheet(model: $0) }
         .task(id: model.nodeID) { await model.load() }
         .task(id: model.nodeID) { await model.watch() }
         .sheet(isPresented: Binding(get: { model.review != nil }, set: { if !$0 { model.close() } })) {
-            CleanupPlanSheet(model: model, hostLabel: hostLabel)
+            CleanupPlanSheet(model: model, hostLabel: hostLabel, setUp: setUp.map { start in
+                { model.close(); start() }
+            })
         }
+    }
+
+    private var setUp: (() -> Void)? {
+        guard let installer else { return nil }
+        return { setup = model.cleanupSetup(node: node, recs: recs, installer: installer) }
     }
 
     private var content: some View {
@@ -45,7 +60,7 @@ struct CleanupPlansList: View {
                 }
             }
             if let block = model.policy?.block, !model.planLimit {
-                CleanupPolicyLine(block: block)
+                CleanupPolicyLine(block: block, host: hostLabel, setUp: setUp)
             }
             if model.planLimit {
                 Text(CleanupPlanError.planLimit.errorDescription ?? "")
@@ -70,6 +85,9 @@ struct CleanupPlansList: View {
             }
             if let error = model.error, model.review == nil {
                 Text(error).font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
+            }
+            if model.needsNewSampler {
+                UpdateSamplerCard(node: node) { rescan() }
             }
         }
     }
@@ -102,6 +120,7 @@ struct CleanupPlansList: View {
 struct CleanupPlanSheet: View {
     @Bindable var model: CleanupPlansModel
     let hostLabel: String
+    var setUp: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -228,7 +247,7 @@ struct CleanupPlanSheet: View {
                 CleanupOrderStatus(order: order, now: model.now())
             }
             if let block {
-                CleanupPolicyLine(block: block)
+                CleanupPolicyLine(block: block, host: hostLabel, setUp: setUp)
             }
             if canApprove, let url = model.approveURL(r.plan) {
                 Button {

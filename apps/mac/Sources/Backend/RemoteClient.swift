@@ -75,6 +75,14 @@ final class RemoteClient {
         _ = try await updateNode(node)
     }
 
+    /// Sets "Allow cleanup" on the server node. Only an admin can.
+    func setAllowCleanup(nodeID: UUID, allow: Bool) async throws {
+        var node = try await getNode(id: nodeID)
+        node.allowCleanup = allow
+        node.rulesOrigin = nil
+        _ = try await updateNode(node)
+    }
+
     /// Sets "Send working folders" on the server node. The sampler of a push
     /// host gets the value in the reply of its next push. It reads the node
     /// first because `PUT` replaces the other fields.
@@ -272,8 +280,7 @@ final class RemoteClient {
     // MARK: - Disk scans (docs/wire.md §3.1)
 
     /// Starts a scan job. 403 gives `scansOff`, 409 gives `alreadyRunning`
-    /// with the job that runs. 402 `plan_limit` and 409 `sampler_old` give
-    /// the text of the server.
+    /// with the job that runs. 402 `plan_limit` gives the text of the server.
     func startDiskScan(nodeId: UUID, request: DiskScanRequest) async throws -> DiskScanJob {
         let (data, http) = try await response("POST", "/v1/nodes/\(nodeId.uuidString)/disk-scans",
                                               body: try encoder.encode(request))
@@ -286,9 +293,9 @@ final class RemoteClient {
             let msg = Self.errorMessage(data) ?? "disk scans are off for this node"
             throw DiskScanError.scansOff(Self.sentence(msg))
         case 409 where Self.errorCode(data) == "sampler_old":
-            throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "update the sampler of the host"))
+            throw DiskScanError.noScanCommand
         case 409 where Self.errorCode(data) == "sampler_scan_off":
-            throw DiskScanError.samplerScanOff(Self.sentence(Self.errorMessage(data) ?? "the sampler of the host does not allow disk scans"))
+            throw DiskScanError.samplerScanOff
         case 409:
             struct Conflict: Decodable { let job: DiskScanJob? }
             throw DiskScanError.alreadyRunning(try? decoder.decode(Conflict.self, from: data).job)
@@ -561,17 +568,6 @@ final class RemoteClient {
         try decodeJob(try await agentCall("GET", "/v1/agents/details/\(id.uuidString)"))
     }
 
-    /// Asks the sampler to stop a process. With `tree`, it stops the children too.
-    /// The start time guards against a reused pid. The server gives no result (202).
-    func killProcess(nodeID: UUID, pid: Int32, start: Date?, tree: Bool, graceS: Int) async throws {
-        var query = [URLQueryItem(name: "pid", value: String(pid))]
-        if let start { query.append(URLQueryItem(name: "start_ts", value: SampleCodec.formatRFC3339UTC(start))) }
-        if tree {
-            query += [URLQueryItem(name: "tree", value: "1"), URLQueryItem(name: "grace_s", value: String(graceS))]
-        }
-        _ = try await agentCall("POST", "/v1/nodes/\(nodeID.uuidString)/kill-process", query: query)
-    }
-
     private static func agentQuery(_ pid: Int32, _ start: Date) -> [URLQueryItem] {
         [
             URLQueryItem(name: "pid", value: String(pid)),
@@ -584,8 +580,7 @@ final class RemoteClient {
     }
 
     /// A 403 gives `AgentClientError.notAllowed` with the text of the server.
-    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`,
-    /// a 409 `sampler_control_off` gives `AgentClientError.controlOff`.
+    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`.
     private func agentCall(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var full = path
         if !query.isEmpty {
@@ -601,8 +596,6 @@ final class RemoteClient {
             throw AgentClientError.notAllowed(Self.errorMessage(data) ?? "Your role does not allow this.")
         case 409 where Self.errorCode(data) == "sampler_too_old":
             throw AgentClientError.samplerTooOld
-        case 409 where Self.errorCode(data) == "sampler_control_off":
-            throw AgentClientError.controlOff
         default:
             throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
         }
@@ -903,6 +896,8 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     var favorite: Bool
     /// Nil when the server is older than disk scans.
     var allowDiskScan: Bool?
+    /// Only `setAllowCleanup` sends it. A request without it keeps the value of the server.
+    var allowCleanup: Bool?
     /// True keeps the process folders on the host. Nil when the server is
     /// older than the switch; an update with nil keeps the stored value.
     var hideProcFolders: Bool?
@@ -917,14 +912,16 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     /// The orders that the sampler accepts ("control", "disk_scan",
     /// "cleanup"). Nil when unknown. A request never sends it.
     var samplerAllows: [String]?
+    /// The machine id that the sampler sent. A request never sends it.
+    var machineId: String?
 
     enum CodingKeys: String, CodingKey {
         case id, displayName, kind, sshUser, sshHost, tags, enabled
         case iconOnWarn, iconOnCritical, notifyOnWarn, notifyOnCritical
-        case customThresholds, snoozedUntil, favorite, allowDiskScan, hideProcFolders
+        case customThresholds, snoozedUntil, favorite, allowDiskScan, allowCleanup, hideProcFolders
         case customLongProc, ignoredProcs
         case thresholdOverrides, alertOverrides, mutedSignals, rulesOrigin
-        case samplerAllows
+        case samplerAllows, machineId
     }
 
     /// An unset `thresholdOverrides` goes out as `null`: the server keeps
@@ -946,6 +943,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
         try c.encodeIfPresent(snoozedUntil, forKey: .snoozedUntil)
         try c.encode(favorite, forKey: .favorite)
         try c.encodeIfPresent(allowDiskScan, forKey: .allowDiskScan)
+        try c.encodeIfPresent(allowCleanup, forKey: .allowCleanup)
         try c.encodeIfPresent(hideProcFolders, forKey: .hideProcFolders)
         try c.encodeIfPresent(customLongProc, forKey: .customLongProc)
         try c.encodeIfPresent(ignoredProcs, forKey: .ignoredProcs)
@@ -981,6 +979,7 @@ extension RemoteNode {
             ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         allowDiskScan = try c.decodeIfPresent(Bool.self, forKey: .allowDiskScan)
+        allowCleanup = try c.decodeIfPresent(Bool.self, forKey: .allowCleanup)
         hideProcFolders = try c.decodeIfPresent(Bool.self, forKey: .hideProcFolders)
         customLongProc = try c.decodeIfPresent(LongProcRule.self, forKey: .customLongProc)
         ignoredProcs = try c.decodeIfPresent([String].self, forKey: .ignoredProcs)
@@ -989,6 +988,7 @@ extension RemoteNode {
         mutedSignals = try c.decodeIfPresent(MutedSignals.self, forKey: .mutedSignals)
         rulesOrigin = try c.decodeIfPresent(RemoteRulesOrigin.self, forKey: .rulesOrigin)
         samplerAllows = try? c.decodeIfPresent([String].self, forKey: .samplerAllows)
+        machineId = try? c.decodeIfPresent(String.self, forKey: .machineId)
     }
 }
 

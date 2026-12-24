@@ -43,7 +43,8 @@ struct ProcessesTab: View {
             case .ports:
                 PortsTable(
                     ports: vm.ports, available: vm.portsAvailable,
-                    isRootSampler: vm.ports?.root ?? vm.procsRoot, node: node
+                    isRootSampler: vm.ports?.root ?? vm.procsRoot, node: node,
+                    startTime: { pid in vm.procs.latest?.items.first { $0.pid == pid }?.startTS }
                 )
                 .frame(maxHeight: .infinity, alignment: .top)
             }

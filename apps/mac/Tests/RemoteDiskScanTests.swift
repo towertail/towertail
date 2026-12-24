@@ -239,7 +239,7 @@ final class RemoteDiskScanTests: XCTestCase {
         let msg = "disk scans are off on this host: run the sampler with --allow-disk-scan"
         push(job(.failed, error: msg))
         try await waitFor { c.finished }
-        XCTAssertEqual(c.events.last, .error(msg))
+        XCTAssertEqual(c.error as? DiskScanError, .samplerScanOff)
     }
 
     func testForbiddenGivesScansOff() async throws {
@@ -335,8 +335,9 @@ final class RemoteDiskScanTests: XCTestCase {
         state.with { $0.startStatus = 4091 }
         m.start()
         try await waitFor { !m.isRunning }
-        XCTAssertEqual(m.phase, .failed("Incremental scans need sampler 1.11.0 or newer: update the sampler of the host."))
-        XCTAssertNil(m.scansOff)
+        XCTAssertEqual(m.phase, .failed("This host needs a newer sampler for this."))
+        XCTAssertTrue(m.needsNewSampler)
+        XCTAssertFalse(m.scansOff)
     }
 
     func testModelSeesNewJobWhileOpen() async throws {
@@ -358,17 +359,17 @@ final class RemoteDiskScanTests: XCTestCase {
         state.with { $0.startStatus = 403 }
         m.start()
         try await waitFor { !m.isRunning }
-        XCTAssertEqual(m.scansOff, "Disk scans are off for this node.")
+        XCTAssertTrue(m.scansOff)
 
         state.with { $0.startStatus = 202 }
         state.job = job(.queued)
         m.start()
         try await waitFor { m.job != nil && m.isRunning }
-        XCTAssertNil(m.scansOff)
+        XCTAssertFalse(m.scansOff)
         let msg = "disk scans are off on this host: run the sampler with --allow-disk-scan"
         push(job(.failed, error: msg))
-        try await waitFor { m.phase == .failed(msg) }
-        XCTAssertEqual(m.scansOff, msg)
+        try await waitFor { m.phase == .failed("Disk scans are off on this host.") }
+        XCTAssertTrue(m.scansOff)
     }
 
     // MARK: Wire

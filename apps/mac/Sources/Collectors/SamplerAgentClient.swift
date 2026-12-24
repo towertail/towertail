@@ -2,8 +2,6 @@ import Foundation
 
 enum AgentClientError: LocalizedError, Equatable {
     case samplerTooOld
-    /// 409 `sampler_control_off`: the sampler does not accept kills.
-    case controlOff
     /// The server refused the role. The text is the text of the server.
     case notAllowed(String)
     case failed(String)
@@ -11,9 +9,7 @@ enum AgentClientError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .samplerTooOld: return "Update the sampler to use this."
-        case .controlOff:
-            return "The sampler does not let Towertail stop processes. Run this on the host: \(SamplerSwitch.control.command)"
+        case .samplerTooOld: return "This host needs a newer sampler for this."
         case .notAllowed(let text), .failed(let text): return text
         case .unavailable: return "The host did not answer."
         }
@@ -51,33 +47,36 @@ final class SamplerAgentClient: AgentHostClient {
 
     func stop(_ target: TreeStopTarget) async -> TreeStopOutcome {
         do {
-            let out = try await runner.run(Self.killArguments(target), on: node, timeout: timeout)
-            guard out.exitCode == 0 else { return .failure(Self.failure(out).localizedDescription) }
-            guard let result = try? SampleCodec.decoder().decode(KillResult.self, from: out.stdout) else {
-                return .failure("The sampler gave no result.")
-            }
-            if let error = result.error, !error.isEmpty { return .failure(error) }
-            return .stopped(result.stopped)
+            return .stopped(try await kill(Self.killArguments(target)).stopped)
         } catch {
-            return .failure(SamplerInvokeError.shortDescription(for: error))
+            return .failure(HostActionError(error, node: node))
         }
+    }
+
+    /// Runs the sampler `kill`. A result with an error line throws.
+    func kill(_ arguments: [String]) async throws -> KillResult {
+        let out = try await runner.run(arguments, on: node, timeout: timeout)
+        guard out.exitCode == 0 else { throw Self.failure(out) }
+        guard let result = try? SampleCodec.decoder().decode(KillResult.self, from: out.stdout) else {
+            throw AgentClientError.failed("The sampler gave no result.")
+        }
+        if let error = result.error, !error.isEmpty { throw AgentClientError.failed(error) }
+        return result
     }
 
     func stopPreview(_ target: TreeStopTarget) -> String {
         let args = Self.killArguments(target).joined(separator: " ")
-        switch node.kind {
-        case .ssh:
-            return "ssh \(node.sshUser ?? "?")@\(node.sshHost ?? "?") '\(SSHSamplerInvoker.remoteSamplerPath) \(args)'"
-        case .local, .cloud:
-            return "towertail-sampler \(args)"
-        }
+        return node.kind == .local ? "towertail-sampler \(args)"
+            : node.sshDetails("\(SSHSamplerInvoker.remoteSamplerPath) \(args)")
     }
 
     static func killArguments(_ t: TreeStopTarget) -> [String] {
-        [
-            "kill", "--pid", String(t.pid), "--start", SampleCodec.formatRFC3339UTC(t.start),
-            "--tree", "--grace", String(Int(t.grace)),
-        ]
+        killArguments(pid: t.pid, start: t.start, tree: true, grace: Int(t.grace))
+    }
+
+    static func killArguments(pid: Int32, start: Date, tree: Bool, grace: Int) -> [String] {
+        ["kill", "--pid", String(pid), "--start", SampleCodec.formatRFC3339UTC(start)]
+            + (tree ? ["--tree"] : []) + ["--grace", String(grace)]
     }
 
     // MARK: Errors
@@ -102,11 +101,11 @@ final class SamplerAgentClient: AgentHostClient {
 }
 
 /// The client of a host, or nil when the app cannot stop or inspect on it.
-/// A Cloud host (also an SSH host with a Cloud link) never uses SSH.
+/// A Cloud host reads the detail from Cloud and stops over SSH.
 @MainActor
 func makeAgentHostClient(for node: Node?, cloud: (any CloudHistoryLoader)?) -> (any AgentHostClient)? {
     guard let node else { return nil }
-    if node.isCloud { return cloud.map { CloudAgentClient(host: node.id, loader: $0) } }
-    guard let runner = makeSamplerCommandRunner(for: node) else { return nil }
-    return SamplerAgentClient(node: node, runner: runner)
+    let direct = makeSamplerCommandRunner(for: node).map { SamplerAgentClient(node: node, runner: $0) }
+    guard node.isCloud else { return direct }
+    return cloud.map { CloudAgentClient(host: node.id, loader: $0, ssh: node.hasSSH ? direct : nil) }
 }

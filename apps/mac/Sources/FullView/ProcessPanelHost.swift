@@ -72,7 +72,7 @@ struct ProcessPanelHost: View {
             onKill: { if let p = liveProc { killTarget = KillTarget(pid: p.pid, name: ref.name, start: p.startTS) } },
             onClose: { model.openProcess = nil }
         )
-        .processKillFlow(node: node, target: $killTarget)
+        .stopProcessSheet(node: node, target: $killTarget)
         .task(id: key) { await panel.load(window: frame.window) }
         .task { await breakdown?.run() }
     }

@@ -27,13 +27,12 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     func render(_ model: DiskUsageModel, vm: ServerViewModel, via: ScanVia, scopes: [String], name: String,
-                allowScan: Bool = true, hostAllows: Bool? = nil, scanFlow: ScanAllowFlow? = nil,
+                allowScan: Bool = true, scanAction: HostActionModel? = nil,
                 daily: DailyScanModel? = nil, plans: CleanupPlansModel? = nil) throws {
-        let flow = scanFlow ?? (via == .server ? ScanAllowFlow(node: model.node, switches: nil) { _ in } : nil)
+        let scans = via == .server ? access(model.node, allow: allowScan) : nil
         let view = VStack(spacing: 14) {
-            DiskUsageView(model: model, vm: vm, via: via, scopeChoices: scopes, allowScan: allowScan,
-                          hostAllows: hostAllows, scanFlow: flow,
-                          onAllowScans: via == .server ? {} : nil, daily: daily, plans: plans) {
+            DiskUsageView(model: model, vm: vm, via: via, scopeChoices: scopes, scans: scans,
+                          scanAction: scanAction ?? scans?.allowAction(daily: nil) {}, daily: daily, plans: plans) {
                 Picker("Disk view", selection: .constant(DiskSubTab.usage)) {
                     ForEach(DiskSubTab.allCases) { Text($0.displayName).tag($0) }
                 }
@@ -43,6 +42,12 @@ final class UsageScreenshotTests: XCTestCase {
             }
         }
         try write(view, name: name)
+    }
+
+    private func access(_ node: Node, allow: Bool, switches: FakeSwitchSetter? = nil) -> DiskScanAccess {
+        var node = node
+        node.allowDiskScan = allow
+        return DiskScanAccess(node: node, switches: switches, setServer: { _ in }, serverAllows: { nil })
     }
 
     func write(_ content: some View, name: String) throws {
@@ -263,11 +268,8 @@ final class UsageScreenshotTests: XCTestCase {
         let m = DiskUsageModel(node: node, store: store, scanner: fake, scope: "/")
         m.start()
         try await waitFor { fake.current != nil }
-        var j = serverJob(node, .failed)
-        j.error = "disk scans are off on this host: run the sampler with --allow-disk-scan"
-        fake.send(.job(j))
-        fake.send(.error(j.error))
-        try await waitFor { m.scansOff != nil }
+        fake.finish(throwing: DiskScanError.samplerScanOff)
+        try await waitFor { m.scansOff }
         let vm = ServerViewModel(id: node.id, hostname: "web-1", dnsName: "", osArch: "Ubuntu", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-sampler-off")
     }
@@ -283,12 +285,12 @@ final class UsageScreenshotTests: XCTestCase {
         let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
         let setter = FakeSwitchSetter()
         setter.delay = 30
-        let flow = ScanAllowFlow(node: node, switches: setter) { _ in }
-        let task = Task { try? await flow.allow() }
-        try await waitFor { flow.step == .host(on: true) }
+        let action = access(node, allow: false, switches: setter).allowAction(daily: nil) {}
+        let task = Task { await action.approve() }
+        try await waitFor { !setter.calls.isEmpty }
         let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-allowing",
-                   allowScan: false, scanFlow: flow)
+                   allowScan: false, scanAction: action)
         task.cancel()
     }
 
@@ -297,11 +299,10 @@ final class UsageScreenshotTests: XCTestCase {
         let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
         let setter = FakeSwitchSetter()
         setter.error = LifecycleError.startFailed("open /home/fritz/.towertail/sampler.json: permission denied")
-        let flow = ScanAllowFlow(node: node, switches: setter) { _ in }
-        try? await flow.allow()
+        let action = access(node, allow: false, switches: setter).allowAction(daily: nil) {}
+        await action.approve()
         let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
-        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-error",
-                   allowScan: true, scanFlow: flow)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-error", scanAction: action)
     }
 
     func testOptInSSHScanOffFromServer() async throws {
@@ -310,21 +311,20 @@ final class UsageScreenshotTests: XCTestCase {
         let m = DiskUsageModel(node: node, store: store, scanner: fake, scope: "/")
         m.start()
         try await waitFor { fake.current != nil }
-        fake.finish(throwing: DiskScanError.samplerScanOff("The sampler of the host does not allow disk scans."))
-        try await waitFor { m.samplerOff }
-        let flow = ScanAllowFlow(node: node, switches: FakeSwitchSetter()) { _ in }
+        fake.finish(throwing: DiskScanError.samplerScanOff)
+        try await waitFor { m.scansOff }
         let vm = ServerViewModel(id: node.id, hostname: "mini", dnsName: "", osArch: "macOS", kind: .ssh)
-        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-scan-off",
-                   allowScan: true, scanFlow: flow)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-ssh-scan-off")
     }
 
-    func testOptInCloudOnlyStepTwo() throws {
-        let node = Node(displayName: "edge-1", kind: .cloud, allowDiskScan: true, cloud: CloudLink(enrolledAt: Date()))
+    func testOptInCloudOnlyAsksToConnect() async throws {
+        let node = Node(displayName: "edge-1", kind: .cloud, cloud: CloudLink(enrolledAt: Date()))
         let m = DiskUsageModel(node: node, store: store, scanner: FakeDiskScanner(), scope: "/")
-        let flow = ScanAllowFlow(node: node, switches: FakeSwitchSetter()) { _ in }
+        let action = access(node, allow: false).allowAction(daily: nil) {}
+        await action.approve()
+        XCTAssertEqual(action.phase, .connect)
         let vm = ServerViewModel(id: node.id, hostname: "edge-1", dnsName: "", osArch: "Ubuntu", kind: .cloud)
-        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-cloud-only",
-                   allowScan: true, hostAllows: false, scanFlow: flow)
+        try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-optin-cloud-only", scanAction: action)
     }
 
     // MARK: Daily scan
@@ -397,7 +397,7 @@ final class UsageScreenshotTests: XCTestCase {
         window.close()
     }
 
-    /// Linux host on port 2222: three items run, one sudo item is skipped.
+    /// Linux host on port 2222: three items and one admin item.
     private func runModel(_ process: FakeCleanupProcess) throws -> (DiskUsageModel, CleanupRunPlan) {
         let node = Node(displayName: "web-1", kind: .ssh, sshUser: "ops", sshHost: "web-1", sshPort: 2222)
         let r = try ScanFixtures.result("linux")
@@ -412,18 +412,18 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     private func markers(_ plan: CleanupRunPlan, upTo n: Int) -> String {
-        plan.script.runnable.prefix(n).enumerated()
+        plan.script.chosen.prefix(n).enumerated()
             .map { "[\($0.offset + 1)/\(plan.script.count)] \($0.element.label)\n" }.joined()
     }
 
     func testCleanupRunSheetStates() async throws {
         let (confirm, confirmPlan) = try runModel(FakeCleanupProcess())
-        XCTAssertFalse(confirmPlan.script.skipped.isEmpty)
+        XCTAssertTrue(confirmPlan.script.needsPassword)
         try renderSheet(confirm, plan: confirmPlan, name: "cleanup-run-confirm")
 
         let live = FakeCleanupProcess()
         let (running, runPlan) = try runModel(live)
-        running.runCleanup(runPlan)
+        running.runCleanup(runPlan, password: "pw")
         try await waitFor { live.runCount == 1 }
         live.out(markers(runPlan, upTo: 2))
         live.err("rm: cannot remove '/home/ops/.cache/pip/http/7/a': Permission denied\n")
@@ -433,7 +433,7 @@ final class UsageScreenshotTests: XCTestCase {
 
         let okProcess = FakeCleanupProcess()
         let (done, donePlan) = try runModel(okProcess)
-        done.runCleanup(donePlan)
+        done.runCleanup(donePlan, password: "pw")
         try await waitFor { okProcess.runCount == 1 }
         okProcess.out(markers(donePlan, upTo: 3))
         okProcess.exit(0)
@@ -443,7 +443,7 @@ final class UsageScreenshotTests: XCTestCase {
         let (failed, failedPlan) = try runModel(FakeCleanupProcess(preset: [
             .stderr(Data("ops@web-1: Permission denied (publickey).\n".utf8)), .exit(255),
         ]))
-        failed.runCleanup(failedPlan)
+        failed.runCleanup(failedPlan, password: "pw")
         try await waitFor { failed.cleanup.outcome != nil }
         try renderSheet(failed, plan: failedPlan, name: "cleanup-run-ssh-failed")
     }
@@ -478,14 +478,16 @@ final class UsageScreenshotTests: XCTestCase {
         try render(m, vm: vm, via: .server, scopes: ["~", "/"], name: "usage-cleanup-plans", plans: plans)
     }
 
+    private let host = Node(displayName: "mbp", kind: .ssh)
+
     func testCleanupPlanListStates() async throws {
         let free = FakeCleanupPlanAPI()
         free.listError = CleanupPlanError.planLimit
         let none = await plansModel(FakeCleanupPlanAPI())
         let limit = await plansModel(free)
         let view = VStack(alignment: .leading, spacing: 18) {
-            CleanupPlansList(model: none, hostLabel: "mbp")
-            CleanupPlansList(model: limit, hostLabel: "mbp")
+            CleanupPlansList(model: none, hostLabel: "mbp", node: host, rescan: {}, recs: [])
+            CleanupPlansList(model: limit, hostLabel: "mbp", node: host, rescan: {}, recs: [])
         }
         .frame(width: 388)
         .padding(16)
@@ -546,14 +548,112 @@ final class UsageScreenshotTests: XCTestCase {
         admin.policy = CleanupPolicy(reported: true, allowCleanup: false, policy: FakeCleanupPlanAPI.readyPolicy.policy)
         let adminOnly = await plansModel(admin)
         let view = VStack(alignment: .leading, spacing: 18) {
-            CleanupPlansList(model: off, hostLabel: "mbp")
-            CleanupPlansList(model: adminOnly, hostLabel: "mbp")
+            CleanupPlansList(model: off, hostLabel: "mbp", node: host, rescan: {}, recs: [])
+            CleanupPlansList(model: adminOnly, hostLabel: "mbp", node: host, rescan: {}, recs: [])
         }
         .frame(width: 388)
         .padding(16)
         try renderFitting(view, name: "cleanup-off-list")
         off.show(pending)
         try renderFitting(CleanupPlanSheet(model: off, hostLabel: "mbp"), name: "cleanup-off-sheet")
+    }
+
+    // MARK: Host actions (TOWERTAIL-445)
+
+    /// The new sheets and cards. The hosts are fakes, and nothing connects.
+    func testHostActionSheets() async throws {
+        let mini = Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini",
+                        cloud: CloudLink(enrolledAt: Date()))
+        let build = Node(displayName: "build-7", kind: .cloud)
+        let sizes = DockerBytes(volumes: 18_400_000_000, images: 22_100_000_000, containers: 300_000_000,
+                                buildCache: 9_600_000_000, total: 50_400_000_000)
+        func sheet(_ model: HostActionModel, _ name: String) throws {
+            try renderFitting(HostActionSheet(model: model), name: "action-\(name)")
+        }
+
+        try sheet(.restartOrbStack(on: mini), "ask-restart")
+        try sheet(.updateSampler(node: mini, update: { _ in }, then: {}), "ask-update-sampler")
+        let connect = HostActionModel.restartOrbStack(on: build)
+        await connect.approve()
+        try sheet(connect, "needs-connection")
+
+        let copy = DockerCleanup(reclaimable: sizes).action(for: mini).copy
+        let running = HostActionModel(node: mini, copy: copy, needsSSH: false) { _ in
+            try await Task.sleep(for: .seconds(60))
+        }
+        let task = Task { await running.approve() }
+        try await waitFor { running.phase == .running }
+        try sheet(running, "running")
+        task.cancel()
+        let ends: [(String, Error?)] = [
+            ("done", nil),
+            ("failed-key", SSHConnectionFactory.NoCredential(reason: "rejected")),
+            ("failed-old-sampler", AgentClientError.samplerTooOld),
+            ("failed-docker", RemoteCommandFailed(exitCode: 1, stderr: "Docker is not installed.")),
+        ]
+        for (name, error) in ends {
+            let model = HostActionModel(node: mini, copy: copy, needsSSH: false) { _ in if let error { throw error } }
+            await model.approve()
+            try sheet(model, name)
+        }
+
+        let nodes = ConnectSSHModel(node: build, cloudMachineID: nil, save: { _, _ in })
+        try renderFitting(ConnectSSHSheet(model: nodes, onConnected: { _ in }), name: "connect-ssh")
+        try renderFitting(DockerCleanupSheet(node: mini, cleanup: DockerCleanup(reclaimable: sizes)), name: "docker-sheet")
+        try renderFitting(SshKeySetupSheet(node: mini, onDone: { _ in }), name: "ssh-key")
+
+        let docker = DockerInfo(volumes: 212, volumesUnused: 204, images: 64, imagesUnused: 41, containers: 19,
+                                containersStopped: 12, buildCache: 310, reclaimable: sizes)
+        let cards = VStack(spacing: 14) {
+            DockerCard(info: docker, limits: ServerSettings(url: dbURL.appendingPathExtension("json")).thresholds.health,
+                       node: mini)
+            NFSAlertCard(alert: NFSAlertRow(source: "OrbStack", tint: .warn, mountsPerH: 140, resetsPerH: 32),
+                         node: mini)
+            Form { WebStopRow(node: mini) }.formStyle(.grouped)
+        }
+        .frame(width: 820)
+        .padding(16)
+        try renderFitting(cards, name: "host-cards")
+    }
+
+    func testCleanupSetupSheetSteps() async throws {
+        let node = Node(displayName: "mini", kind: .ssh, sshUser: "fritz", sshHost: "mini",
+                        cloud: CloudLink(enrolledAt: Date()))
+        let url = dbURL.appendingPathExtension("json")
+        let report = #"{"v":1,"enabled":true,"approvers":[]}"#
+        let session = FakeSamplerSession()
+        session.reply("cleanup set", report)
+        session.reply("cleanup pair accept", report)
+        session.reply("cleanup pair start", #"{"code":"ABC234","expires_ts":"2026-12-24T12:00:00Z"}"#)
+        session.reply("cleanup pair wait", #"{"state":"ready","name":"mac","user":"f","fingerprint":"SHA256:Qm4xR0v9c2Yw1kT7pLh3"}"#)
+        session.reply("cleanup pair drop", "{}")
+        let installer = CloudInstaller(
+            client: { nil }, nodes: NodeStore(nodes: [node], url: url), settings: ServerSettings(url: url),
+            firstSample: { _, _ in nil }, connect: { _ in session })
+        defer { try? FileManager.default.removeItem(at: url) }
+        func setup() -> CleanupSetupModel {
+            CleanupSetupModel(
+                node: node, goal: .cleanup, recs: (try? ScanFixtures.result("darwin"))?.recs ?? [],
+                policy: CleanupPolicyReport(enabled: false, allow: []), installer: installer,
+                webURL: URL(string: "https://app.towertail.com")!, allowOnServer: {}, open: { _ in })
+        }
+        func render(_ model: CleanupSetupModel, _ name: String) throws {
+            try renderFitting(CleanupSetupSheet(model: model), name: "setup-\(name)")
+        }
+
+        let trusted = setup()
+        try render(trusted, "folders")
+        await trusted.action.approve()
+        await trusted.waitForKey()
+        try render(trusted, "compare")
+        await trusted.accept()
+        try render(trusted, "done")
+
+        let other = setup()
+        await other.action.approve()
+        await other.waitForKey()
+        await other.reject()
+        try render(other, "rejected")
     }
 
     // MARK: Cloud host in normal mode

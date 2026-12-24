@@ -267,18 +267,17 @@ final class WorkbenchScreenshotTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-processes-session.png").path))
     }
 
-    /// The context panel of a session, with the stop confirm open.
-    func testAgentsStopConfirmRenders() throws {
+    /// The stop question of a session.
+    func testAgentsStopQuestionRenders() throws {
         let node = Node.localMac()
         let vm = try agentsVM(node: node)
         let alpha = try XCTUnwrap(vm.agents.latest?.list.items[0])
         let client = FakeAgentHostClient()
-        client.detailResult = .success(try AgentFixtures.detail())
-        try render(window(node, vm: vm, tab: .agents) {
-            $0.agents.attach(client, host: node.id)
-            $0.agents.select(.session(alpha.key), reveal: true, in: AgentTree(list: vm.agents.latest!.list, procs: [], grouping: .driver))
-            $0.agents.confirmStop = .session(alpha.key)
-        }, size: CGSize(width: 1280, height: 1100), name: "mac-agents-stop", dark: false)
+        let agents = AgentsModel()
+        agents.attach(client, host: node.id)
+        let tree = AgentTree(list: vm.agents.latest!.list, procs: [], grouping: .driver)
+        let action = try XCTUnwrap(agents.stopAction(.session(alpha.key), in: tree, node: node, cloud: nil))
+        try render(HostActionSheet(model: action), size: CGSize(width: 340, height: 260), name: "mac-agents-stop", dark: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mac-agents-stop.png").path))
     }
 

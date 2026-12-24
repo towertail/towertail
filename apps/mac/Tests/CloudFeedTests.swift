@@ -561,7 +561,7 @@ final class CloudFeedTests: XCTestCase {
         XCTAssertNil(nodes.node(withId: plain.id)?.cloud, "a plain SSH host gets no link")
 
         feed.handle(nodeUpdatedFrame(linked, #","samplerAllows":[]"#))
-        XCTAssertEqual(nodes.node(withId: linked.id)?.samplerAllows(.control), false)
+        XCTAssertEqual(nodes.node(withId: linked.id)?.samplerAllows(.diskScan), false)
         feed.handle(nodeUpdatedFrame(linked, ""))
         XCTAssertNil(nodes.node(withId: linked.id)?.cloud?.samplerAllows, "no field: unknown")
     }

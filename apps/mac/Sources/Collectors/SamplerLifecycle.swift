@@ -166,8 +166,8 @@ struct SamplerLifecycle: Sendable {
     }
 
     /// Writes the token as a file, so that it is never in argv. A new config
-    /// sets each switch that is not given to off, so give the switches that are on.
-    func start(enrollment: Enrollment, allowDiskScan: Bool = false, allowControl: Bool = false) async throws -> String {
+    /// sets the disk scan switch to off when it is not given.
+    func start(enrollment: Enrollment, allowDiskScan: Bool = false) async throws -> String {
         let home = try await SamplerLifecycle.home(session)
         _ = try await session.run("mkdir -p ~/.towertail")
         try await session.put(
@@ -178,7 +178,7 @@ struct SamplerLifecycle: Sendable {
         let endpoint = DiskScanRequest.shellQuote(enrollment.endpoint)
         let file = "~/\(Self.tokenInPath)"
         return try await startCommand(
-            "\(bin) start --endpoint \(endpoint) --token-file - --boot none\(Self.switchFlags(allowDiskScan, allowControl)) < \(file); rc=$?; rm -f \(file); exit $rc"
+            "\(bin) start --endpoint \(endpoint) --token-file - --boot none\(allowDiskScan ? " --allow-disk-scan" : "") < \(file); rc=$?; rm -f \(file); exit $rc"
         )
     }
 
@@ -217,38 +217,65 @@ struct SamplerLifecycle: Sendable {
         _ = try await restart()
     }
 
-    /// Sets the host switches of the sampler and restarts it when they change.
-    /// Nil keeps a switch. An older sampler gets the bundled binary first.
-    func allow(diskScan: Bool?, control: Bool?) async throws -> String {
-        let command = Self.allowCommand(bin: bin, diskScan: diskScan, control: control)
-        guard command != "\(bin) start" else { return "" }
+    /// Puts the bundled sampler on the host and starts it again.
+    func updateToBundled() async throws {
+        let triple = try await triple()
+        guard let file = binary(triple) else {
+            throw LifecycleError.unsupportedHost("no bundled sampler for \(triple)")
+        }
+        try await update(binary: file)
+    }
+
+    /// Sets the disk scan switch and restarts the sampler when it changes.
+    /// An older sampler gets the bundled binary first.
+    func allowDiskScan(_ on: Bool) async throws -> String {
         if Self.lacksSwitches(try? await status().version) {
-            let triple = try await triple()
-            guard let file = binary(triple) else {
-                throw LifecycleError.unsupportedHost("no bundled sampler for \(triple)")
-            }
-            try await update(binary: file)
+            try await updateToBundled()
             let have = try? await status().version
             if Self.lacksSwitches(have) { throw LifecycleError.samplerTooOld(have) }
         }
-        return try await startCommand(command)
-    }
-
-    private static func switchFlags(_ diskScan: Bool, _ control: Bool) -> String {
-        (diskScan ? " --allow-disk-scan" : "") + (control ? " --allow-control" : "")
-    }
-
-    static func allowCommand(bin: String, diskScan: Bool?, control: Bool?) -> String {
-        var command = "\(bin) start"
-        if let diskScan { command += diskScan ? " --allow-disk-scan" : " --allow-disk-scan=false" }
-        if let control { command += control ? " --allow-control" : " --allow-control=false" }
-        return command
+        return try await startCommand("\(bin) start --allow-disk-scan\(on ? "" : "=false")")
     }
 
     /// An unknown version counts as too old.
     private static func lacksSwitches(_ version: String?) -> Bool {
         guard let version, !version.isEmpty else { return true }
         return SamplerKeeper.isOlder(version, than: switchVersion)
+    }
+
+    /// Writes the host file of cleanup and restarts the sampler. With no
+    /// value it only reads the file.
+    func cleanupSet(_ change: CleanupChange) async throws -> CleanupPolicyReport {
+        let report: CleanupPolicyReport = try await reply(change.command)
+        if !change.isEmpty { try await applyHostFile() }
+        return report
+    }
+
+    func pairStart() async throws -> PairCode { try await reply("cleanup pair start") }
+
+    /// Waits up to 15 s for the passkey of the browser.
+    func pairWait() async throws -> PairState { try await reply("cleanup pair wait") }
+
+    /// Pins the received key, when its fingerprint is equal.
+    func pairAccept(_ fingerprint: String) async throws -> CleanupPolicyReport {
+        let report: CleanupPolicyReport = try await reply(
+            "cleanup pair accept \(DiskScanRequest.shellQuote(fingerprint))")
+        try await applyHostFile()
+        return report
+    }
+
+    func pairDrop() async throws {
+        _ = try await session.run("\(bin) cleanup pair drop")
+    }
+
+    private func reply<T: Decodable>(_ command: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await session.run("\(bin) \(command)"))
+    }
+
+    /// The sampler reads the host file only at start.
+    private func applyHostFile() async throws {
+        _ = try? await session.run("\(bin) stop")
+        _ = try await restart()
     }
 
     func remove() async throws {
