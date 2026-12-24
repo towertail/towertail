@@ -917,6 +917,8 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     /// The orders that the sampler accepts ("control", "disk_scan",
     /// "cleanup"). Nil when unknown. A request never sends it.
     var samplerAllows: [String]?
+    /// The machine id that the sampler sent. A request never sends it.
+    var machineId: String?
 
     enum CodingKeys: String, CodingKey {
         case id, displayName, kind, sshUser, sshHost, tags, enabled
@@ -924,7 +926,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
         case customThresholds, snoozedUntil, favorite, allowDiskScan, hideProcFolders
         case customLongProc, ignoredProcs
         case thresholdOverrides, alertOverrides, mutedSignals, rulesOrigin
-        case samplerAllows
+        case samplerAllows, machineId
     }
 
     /// An unset `thresholdOverrides` goes out as `null`: the server keeps
@@ -989,6 +991,7 @@ extension RemoteNode {
         mutedSignals = try c.decodeIfPresent(MutedSignals.self, forKey: .mutedSignals)
         rulesOrigin = try c.decodeIfPresent(RemoteRulesOrigin.self, forKey: .rulesOrigin)
         samplerAllows = try? c.decodeIfPresent([String].self, forKey: .samplerAllows)
+        machineId = try? c.decodeIfPresent(String.self, forKey: .machineId)
     }
 }
 
