@@ -29,7 +29,7 @@ const defaultAgentsLimit = 50
 var errSamplerTooOld = &codedError{
 	Status:  http.StatusConflict,
 	Code:    "sampler_too_old",
-	Message: "Update the sampler to use this.",
+	Message: "The sampler of this host is too old. Update it in the Towertail app.",
 }
 
 func (s *Server) handleRequestAgentDetail(c echo.Context) error {

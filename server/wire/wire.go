@@ -36,7 +36,6 @@ type (
 	IngestPlanFull           = schema.IngestPlanFull
 	IngestGone               = schema.IngestGone
 	ControlNextResponse      = schema.ControlNextResponse
-	KillProcessPayload       = schema.KillProcessPayload
 	DiskScanPayload          = schema.DiskScanPayload
 	DiskScanProgressResponse = schema.DiskScanProgressResponse
 	DiskScanIncremental      = schema.ScanIncremental
@@ -127,6 +126,8 @@ type WSMessage struct {
 	Plan *CleanupPlan `json:"plan,omitempty"`
 	// Order is the order of a cleanup_order_updated frame.
 	Order *CleanupOrder `json:"order,omitempty"`
+	// Stop is the stop of a stop_order_updated frame.
+	Stop *StopOrder `json:"stop,omitempty"`
 }
 
 // ClientMessage is sent client → server: subscribe (legacy mode), view

@@ -73,7 +73,7 @@ func usable(p StoredPolicy, ok bool) string {
 	r := p.Report
 	switch {
 	case !ok:
-		return "the host did not send a cleanup policy: run towertail-sampler cleanup init"
+		return "cleanup is not set up on this host. Set it up in the Towertail app"
 	case r.Error != "":
 		return "the host file of cleanup is bad: " + r.Error
 	case r.RunsAsRoot:

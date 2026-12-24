@@ -62,19 +62,11 @@ func (s *Server) noteAllows(ctx context.Context, h http.Header, orgID, nodeID uu
 	s.broadcastNode(orgID, *node)
 }
 
-func errSamplerControlOff(host string) error {
-	return &codedError{
-		Status:  http.StatusConflict,
-		Code:    "sampler_control_off",
-		Message: "The sampler of " + host + " does not accept stop orders. Run towertail-sampler start --allow-control on the host.",
-	}
-}
-
 func errSamplerScanOff(host string) error {
 	return &codedError{
 		Status:  http.StatusConflict,
 		Code:    "sampler_scan_off",
-		Message: "The sampler of " + host + " does not accept disk scans. Run towertail-sampler start --allow-disk-scan on the host.",
+		Message: "Disk scans are off on " + host + ". Turn them on in the Towertail app.",
 	}
 }
 

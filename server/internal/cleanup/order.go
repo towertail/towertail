@@ -70,10 +70,14 @@ const (
 	OrderDone     OrderState = "done"
 	OrderRefused  OrderState = "refused"
 	OrderExpired  OrderState = "expired"
+	// OrderFailed is a state of a stop only: a signal gave an error.
+	OrderFailed OrderState = "failed"
 )
 
 // Final is true for a state that does not change.
-func (s OrderState) Final() bool { return s == OrderDone || s == OrderRefused || s == OrderExpired }
+func (s OrderState) Final() bool {
+	return s == OrderDone || s == OrderRefused || s == OrderExpired || s == OrderFailed
+}
 
 // StoredApproval is one approval of an order.
 type StoredApproval struct {
@@ -132,13 +136,14 @@ type NodeReader interface {
 	GetNode(ctx context.Context, orgID, id uuid.UUID) (store.Node, error)
 }
 
-// OrderNotifier tells the apps about a changed order.
+// OrderNotifier tells the apps about a changed order or stop.
 type OrderNotifier interface {
 	PublishCleanupOrder(orgID uuid.UUID, o wire.CleanupOrder)
+	PublishStopOrder(orgID uuid.UUID, o wire.StopOrder)
 }
 
-// Orders makes, checks and carries the signed cleanup orders. It cannot
-// sign: each order needs a passkey assertion of an admin, and the host
+// Orders makes, checks and carries the signed cleanup orders and stops.
+// It cannot sign: each order needs a passkey assertion of an admin, and the host
 // checks it again. No MCP tool or assistant tool reaches Orders.
 type Orders struct {
 	store  *Store
@@ -522,7 +527,8 @@ func (o *Orders) Report(ctx context.Context, orgID, nodeID, orderID uuid.UUID, r
 
 // Sweep expires the orders that wait for a signature past their expiry,
 // and the approved orders with no report ReportWait after their expiry.
-// It deletes the final orders older than FinalTTL.
+// It deletes the final orders older than FinalTTL. It does the same for
+// stops, with StopReportWait.
 func (o *Orders) Sweep(ctx context.Context) error {
 	now := o.now()
 	var list []Order
@@ -533,7 +539,7 @@ func (o *Orders) Sweep(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	var errs []error
+	errs := []error{o.sweepStops()}
 	for _, ord := range list {
 		var err error
 		switch {

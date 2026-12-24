@@ -220,7 +220,7 @@ func scanError(err error) error {
 	case errors.Is(err, scan.ErrPlan):
 		return &codedError{Status: http.StatusPaymentRequired, Code: "plan_limit", Message: "incremental scans need a paid plan"}
 	case errors.Is(err, scan.ErrSamplerOld):
-		return &codedError{Status: http.StatusConflict, Code: "sampler_old", Message: "incremental scans need sampler " + scan.MinIncrementalSampler + " or newer: update the sampler of the host"}
+		return &codedError{Status: http.StatusConflict, Code: "sampler_old", Message: "incremental scans need sampler " + scan.MinIncrementalSampler + " or newer. Update the sampler in the Towertail app."}
 	case errors.Is(err, scan.ErrTooLarge):
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, scan.ErrFinal):

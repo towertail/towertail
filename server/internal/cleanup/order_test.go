@@ -49,9 +49,14 @@ func (q *fakeQueue) EnqueueControl(_ context.Context, m store.ControlMessage) er
 	return nil
 }
 
-type orderFrames struct{ got []wire.CleanupOrder }
+type orderFrames struct {
+	got   []wire.CleanupOrder
+	stops []wire.StopOrder
+}
 
 func (f *orderFrames) PublishCleanupOrder(_ uuid.UUID, o wire.CleanupOrder) { f.got = append(f.got, o) }
+
+func (f *orderFrames) PublishStopOrder(_ uuid.UUID, o wire.StopOrder) { f.stops = append(f.stops, o) }
 
 type orderEnv struct {
 	*env

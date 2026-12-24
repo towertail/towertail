@@ -625,7 +625,7 @@ type User struct {
 
 // Kinds of ControlMessage.
 const (
-	ControlKindKillProcess = schema.ControlKindKillProcess
+	ControlKindSignedStop  = schema.ControlKindSignedStop
 	ControlKindDiskScan    = schema.ControlKindDiskScan
 	ControlKindAgentDetail = schema.ControlKindAgentDetail
 	ControlKindDiskCleanup = schema.ControlKindDiskCleanup
