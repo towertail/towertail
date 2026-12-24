@@ -38,7 +38,7 @@ Six token kinds, all opaque strings with a `tt_` prefix. Raw tokens are only eve
 | `admin` | `towertail-server token issue --kind=admin` (CLI) | everything in `user` + token management |
 | `api` | `POST /v1/api-keys`, or `towertail-server token issue --kind=api` | The read endpoints of §3 and `/mcp`. The key reads as a `viewer`. It gets 403 on the stream, on the write routes and on `/v1/api-keys`. Each key has a budget of 5 requests each second with a burst of 20 (`http.api_key_rate_limit_rps` and `http.api_key_rate_limit_burst`). A call above the budget gets 429 `rate_limited`. The per-IP limit also applies |
 | `oauth` | The authorization server of the cloud, after a user allows an AI client | `/mcp` and `/mcp/v1` only. Each other bearer route gives 403 "token kind not allowed". The token lasts 1 hour. It has `scopes`, an `audience` and a `grantId` (see "Scopes" below). It needs a user, else 401 `invalid token`. The role is the role of the user in the org. The key budget applies to each grant |
-| `sampler` | `POST /v1/sampler/enroll`, `POST /v1/sampler/join` | `/v1/ingest/*`, `/v1/control/next`, `/v1/disk-scans/{job}/progress`, `/v1/disk-scans/{job}/result`, `/v1/agents/{job}/detail` |
+| `sampler` | `POST /v1/sampler/enroll`, `POST /v1/sampler/join` | `/v1/ingest/*`, `/v1/control/next`, `/v1/disk-scans/{job}/progress`, `/v1/disk-scans/{job}/result`, `/v1/agents/{job}/detail`, `/v1/sampler/cleanup-*`, `/v1/cleanup-orders/{order}/report`, `/v1/stop-orders/{order}/report` |
 | `join` | `POST /v1/sampler/join-tokens` | `POST /v1/sampler/join` only (in the body). The token starts with `tt_join_`, works for 1 hour and for one call. Any bearer route gives 403 for it |
 
 Sampler tokens are bound to one `node_id`. Ingest/control endpoints reject tokens without a binding.
@@ -51,7 +51,7 @@ A user has a role in an org. The roles from the highest to the lowest rank are `
 |---|---|
 | `viewer` | Read nodes, history, processes, disks, settings, rules, alerts, disk scans and the stream. Log out. |
 | `member` | Everything of `viewer`, and ack, snooze or unsnooze an alert, snooze a host, mute a metric on a host, and request or cancel a disk scan. |
-| `admin` | Everything of `member`, and change nodes, settings and rules, import and restore rules, ignore a process, mute a metric for the org, use the channels (also read them, because a channel holds a secret URL), kill a process, enroll samplers, and manage sampler tokens and join tokens. |
+| `admin` | Everything of `member`, and change nodes, settings and rules, import and restore rules, ignore a process, mute a metric for the org, use the channels (also read them, because a channel holds a secret URL), stop a process from the web (with a passkey), enroll samplers, and manage sampler tokens and join tokens. |
 | `owner` | Everything of `admin`. An extension (the cloud) uses it for billing and the org. |
 
 Self-hosted mode has no role source. There, each `user` and `admin` token has the `owner` role. A token with no user also has the `owner` role, for example the bootstrap admin token. A server with a role source (the cloud, through `app.WithRoles`) finds the role of the token user in the org of the token. A user with no role in the org gets 403 `no access to this org`. A role that is too low gives 403 "role <role> needed". `sampler` and `join` tokens have no role. An `api` token always has the `viewer` role. When it has a user and the server has a role source, the user must still have a role in the org, else 403.
@@ -100,7 +100,10 @@ Base path `/v1`. Authed unless otherwise marked.
 | GET | `/v1/nodes/{id}/rules` | — | `NodeRules` | viewer |
 | PUT | `/v1/nodes/{id}/rules` | `HostRules` | `Node` | admin |
 | DELETE | `/v1/nodes/{id}` | — | 204 | admin |
-| POST | `/v1/nodes/{id}/kill-process?pid=…&start_ts=…&tree=1&grace_s=5` | — | 202. `start_ts` is an RFC 3339 time or Unix seconds. `tree` (`1` or `true`) stops the children too. `tree` needs `start_ts`, else 400 `start_ts_required`. `grace_s` is the wait between SIGTERM and SIGKILL: 1 to 60, default 5, else 400. A `tree` stop to a sampler below 1.8.0 gives 409 `sampler_too_old` (an old sampler would send SIGKILL to the root at once). When the node has `samplerAllows` without `control`, the reply is 409 `sampler_control_off` and the server does not queue the order (see §3.0.2). The sampler does the subtree walk, the start time check, SIGTERM and SIGKILL. The server gets no result here: the UI says "sent". | admin |
+| POST | `/v1/nodes/{id}/kill-process` | — | Always 410 `app_too_old`: `Update the Towertail app to stop processes. On the web, load the page again.` The server queues nothing. A stop needs a signature (§3.7). | admin |
+| POST | `/v1/nodes/{id}/stop-orders` | `StopOrderRequest` | `StopOrderReply` (201) (§3.7) | admin |
+| POST | `/v1/stop-orders/{order}/approve` | `CleanupApproval` | `StopOrder` (§3.7) | admin |
+| GET | `/v1/stop-orders/{order}` | — | `StopOrder` (§3.7) | viewer |
 | GET | `/v1/nodes/{id}/history?metric=cpu&from=…&to=…&step=1m` | — | `NodeHistoryResponse` | viewer |
 | GET | `/v1/nodes/{id}/history?metrics=cpu,mem&from=…&to=…&step=1m` | — | `NodeHistoryMultiResponse`. `metrics` is a list of 24 names at most. It replaces `metric`. | viewer |
 | GET | `/v1/history?nodes=<ids>&metrics=<names>&from=…&to=…&step=1m` | — | `FleetHistoryResponse`. `nodes` is a list of 200 IDs at most. `metrics` is a list of 8 names at most (the node route takes 24). The default range is 30 min. A range longer than 24 h gives 400. | viewer |
@@ -209,6 +212,7 @@ Base path `/v1`. Authed unless otherwise marked.
 | GET | `/v1/sampler/cleanup-trust/{pairing}` | — | `CleanupTrustPoll` |
 | PUT | `/v1/sampler/cleanup-policy` | `CleanupPolicyReport`, gzip allowed | 204 |
 | PUT | `/v1/cleanup-orders/{order}/report` | `CleanupReport`, gzip allowed | 204 |
+| PUT | `/v1/stop-orders/{order}/report` | `StopReport`, gzip allowed | 204 |
 
 A sampler token can use the disk-scan and agent-detail endpoints only for jobs of its own node. Other jobs give 403.
 
@@ -247,13 +251,12 @@ A join token is for a host that has no user token. A user makes it with `POST /v
 
 ### 3.0.2 Allowed orders
 
-Each `POST /v1/ingest/samples` and each `GET /v1/control/next` of a sampler 1.14.0 or newer has the header `X-Towertail-Allow`. Its value is a comma list of the orders that the sampler accepts: `control` (`--allow-control`, for `kill_process`), `disk_scan` (`--allow-disk-scan`) and `cleanup` (a cleanup policy is loaded). An empty value means none. An older sampler sends no header: the server then does not know.
+Each `POST /v1/ingest/samples` and each `GET /v1/control/next` of a sampler 1.14.0 or newer has the header `X-Towertail-Allow`. Its value is a comma list of the orders that the sampler accepts: `disk_scan` (`--allow-disk-scan`) and `cleanup` (a cleanup policy is loaded). An older sampler can also send `control`, which has no effect. An empty value means none. An older sampler sends no header: the server then does not know.
 
 - The server keeps the last value of each node in memory, with the live state of the node. A request with no header sets the value to unknown. A server restart clears it until the next request of the sampler.
 - `Node` has `samplerAllows` (a list of these strings) when the value is known. It is `[]` when the sampler accepts none. The key is not there when the value is unknown. The server ignores the key in a `PUT /v1/nodes/{id}` body.
 - When the value changes, the server sends `node_updated` with the node.
-- When the value is known and has no `control`, `POST /v1/nodes/{id}/kill-process` gives 409 `sampler_control_off`. The message names the host and the command: `The sampler of <host> does not accept stop orders. Run towertail-sampler start --allow-control on the host.`
-- When the value is known and has no `disk_scan`, `POST /v1/nodes/{id}/disk-scans` and `PUT /v1/nodes/{id}/daily-scan` with `on: true` give 409 `sampler_scan_off`. The message is `The sampler of <host> does not accept disk scans. Run towertail-sampler start --allow-disk-scan on the host.` The MCP tool `start_disk_scan` and the assistant give the same error.
+- When the value is known and has no `disk_scan`, `POST /v1/nodes/{id}/disk-scans` and `PUT /v1/nodes/{id}/daily-scan` with `on: true` give 409 `sampler_scan_off`. The message is `Disk scans are off on <host>. Turn them on in the Towertail app.` The MCP tool `start_disk_scan` and the assistant give the same error.
 - An unknown value keeps the old behavior: the server queues the order, and the sampler refuses it when its switch is off.
 
 ### 3.1 Disk scans
@@ -563,7 +566,7 @@ An order deletes the items of a pending plan on its host. **The server cannot si
 3. `POST /v1/cleanup/pairings/{code}` with a `CleanupApproval` (the assertion) gives `CleanupPairingReply` `{ pairing, approver }`. The person compares `approver.fingerprint` with the terminal of the host.
 4. The sampler polls `GET /v1/sampler/cleanup-trust/{pairing}`: `{ "state": "waiting" }`, then one time `{ "state": "ready", "key": { name, user, credential_id, public_key, rp_id, origins, node_id } }`, then `expired`. `user` is the email of the owner when the server knows it. A pairing of another node gives 404.
 
-**Host policy.** The sampler sends `PUT /v1/sampler/cleanup-policy` (`CleanupPolicyReport`, `v` 1) at start and after each change. `GET /v1/nodes/{id}/cleanup-policy` gives `CleanupPolicy` `{ reported, allow_cleanup, policy?, updated_ts? }`.
+**Host policy.** The sampler sends `PUT /v1/sampler/cleanup-policy` (`CleanupPolicyReport`, `v` 1) at start and after each change. `stop_enabled` tells that the host accepts signed stops (§3.7). It does not depend on `enabled`. `GET /v1/nodes/{id}/cleanup-policy` gives `CleanupPolicy` `{ reported, allow_cleanup, policy?, updated_ts? }`.
 
 **Create.** `POST /v1/cleanup-plans/{plan}/orders` with `{ "item_ids": [..] }` (1 to 500 items of the plan, each one time). The plan must be `pending` (409 `conflict`). The node must have `allowCleanup` and a machine id, and its policy must be there, with `enabled`, no `error` and not `runs_as_root` (409 `cleanup_off` with the reason). Each item must not be blocked by the policy (400). The sum of the item bytes must be at most `max_bytes_per_order` (409 `too_large`). The user must have an approver passkey that the host pinned (a fingerprint in `policy.approvers`), else 409 `no_keys`. The reply is `CleanupOrderReply` `{ order, options }` (201). The order lives 15 min. `options.challenge` is the base64url of `OrderHash(order.order)` and `options.allow_credentials` are the approver credentials of the user that the host pinned.
 
@@ -576,6 +579,24 @@ An order deletes the items of a pending plan on its host. **The server cannot si
 `CleanupOrder` is `{ id, node_id, plan_id, state, reason?, items, total_bytes, hash, nonce, issued_ts, expires_ts, created_by, required, approvals, report?, order }`. `hash` is the lowercase hex of the order hash. `order` is the exact signed object (`v`, `id`, `plan_id`, `node_id`, `machine_id`, `issued_ts`, `expires_ts`, `nonce`, `plan_digest`, `items`; times in Unix seconds). `approvals` are `{ user_id, name, fingerprint, ts }`.
 
 Each create, approve, register, delete and pairing writes an audit line. The server sends `cleanup_order_updated` (§4) on each change of an order.
+
+### 3.7 Signed stop orders
+
+A stop order stops one process, or one process tree, of one host. An admin signs it with an approver passkey, as a cleanup order (§3.6). **The server cannot sign**, and the sampler is the real gate (sampler wire format §3.5). The passkeys, the pairing and the RP setup are those of §3.6. The node switch `allowCleanup` does not apply: the host switch `stop_enabled` turns web stops on. A Windows host does not report `stop_enabled`, so a stop of it gives 409 `stop_off`. The apps also stop processes over SSH or on the local host.
+
+**Create.** `POST /v1/nodes/{id}/stop-orders` with `{ "pid": 4242, "start_ts": "2026-05-01T09:00:00.000Z", "tree": true }`. `pid` is more than 1 and `start_ts` is an RFC 3339 time, else 400 `bad_request`. The policy of the host must have `stop_enabled`, and the node must have a machine id (409 `stop_off`). The user must have an approver passkey that the host pinned (409 `no_keys`). The reply is `StopOrderReply` `{ order, options }` (201). The order lives 2 min. `options.challenge` is the base64url of `StopHash(order.order)`.
+
+**Approve.** The client computes `StopHash` of `order.order` itself (fixture `stop-order-v1.json` of the sampler release). It signs only when the hash is the challenge of the options, and `order.order` is the stop on the screen. It sends the assertion to `POST /v1/stop-orders/{order}/approve`. The server checks the key and the assertion as for a cleanup order (400 `unknown_key`, 400 `bad_request`) and `stop_enabled` again (409 `stop_off`). An expired order gives 409 `expired`. An order that does not wait for a signature gives 409 `conflict`. Then the order is `approved`, and the server puts one `signed_stop` control message on the queue of the node: `{ "order": order.order, "approval": {..} }`.
+
+**Report.** The sampler sends `PUT /v1/stop-orders/{order}/report` (`StopReport`). `done`, `refused` and `failed` set that state. A report of an order of another node gives 404. A report for an order that is not `approved` gives 409, except a late report of an order that the sweep expired. A report with `bad_signature`, `unknown_key` or `wrong_host` writes an audit line at warn level.
+
+**States.** `awaiting_signature`, `approved`, `done`, `refused`, `failed` and `expired`. An order that no one signs in 2 min becomes `expired`. An `approved` order with no report 1 min after its expiry becomes `expired` with the reason `the host did not answer`. The server checks each minute and deletes an ended order after 30 days.
+
+`StopOrder` is `{ id, node_id, state, reason?, order, approved_by?, report?, created_ts, updated_ts }`. `order` is the exact signed object (`v`, `id`, `node_id`, `machine_id`, `pid`, `start_ts`, `tree`, `issued_ts`, `expires_ts`, `nonce`; times of the order in Unix seconds).
+
+**Plan and errors.** The plan of the org must permit DiskCare, else 402 `plan_limit`. A self-hosted server allows it. A server with no RP ID or no cleanup store gives 503, as in §3.6.
+
+Each create and approve writes an audit line. The server sends `stop_order_updated` (§4) on each change of an order.
 
 ## 4. WebSocket messages
 
@@ -630,6 +651,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 { "type": "agent_detail_updated", "nodeId": "uuid", "agentJob": { AgentDetailJob } }
 { "type": "cleanup_plan_updated", "nodeId": "uuid", "plan": { CleanupPlan } }
 { "type": "cleanup_order_updated", "nodeId": "uuid", "order": { CleanupOrder } }
+{ "type": "stop_order_updated", "nodeId": "uuid", "stop": { StopOrder } }
 { "type": "pong" }
 { "type": "hello",   "hello":   { "lease": true, "renew_s": 30, "max_ttl_s": 120 } }
 { "type": "summary", "nodeId": "uuid", "summary": { LiveSummary } }
@@ -639,7 +661,7 @@ Every frame is a `WSMessage` with a `type` discriminator:
 
 `sample` is for legacy mode. `hello`, `summary`, `detail` and `lease` are for lease mode.
 
-Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated`, `cleanup_order_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated` and `cleanup_order_updated` go to the clients that see the node. `cleanup_plan_updated` is a notification only: it approves nothing. `agent_detail_updated` always reaches a lease client too. The server sends `disk_scan_updated` on each state change, and for progress at most once each 2 s for each job.
+Events (`event`, `alert_updated`, `node_updated`, `settings_updated`, `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated`, `cleanup_order_updated`, `stop_order_updated`) always reach a lease client, with or without a lease. A legacy client keeps its `subscribe` filter. `disk_scan_updated`, `agent_detail_updated`, `cleanup_plan_updated`, `cleanup_order_updated` and `stop_order_updated` go to the clients that see the node. `cleanup_plan_updated` is a notification only: it approves nothing. `agent_detail_updated` always reaches a lease client too. The server sends `disk_scan_updated` on each state change, and for progress at most once each 2 s for each job.
 
 **`hello`.** The first frame of a lease connection. `renew_s` is the time between two `view` frames. `max_ttl_s` is the largest `ttl`. A client that asked for lease mode and gets no `hello` knows that the server is old. Then it uses the `sample` frames.
 
