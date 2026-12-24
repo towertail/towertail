@@ -54,6 +54,14 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
     public Task<RemoteNode> UpdateNodeAsync(RemoteNode node, CancellationToken ct = default)
         => SendJsonAsync<RemoteNode, RemoteNode>(HttpMethod.Put, $"/v1/nodes/{node.Id}", node, ct);
 
+    /// <summary>Sets the server switch for disk scans. It reads the node first, because PUT replaces the other fields.</summary>
+    public async Task SetAllowDiskScanAsync(Guid nodeId, bool allow, CancellationToken ct = default)
+    {
+        var node = (await ListNodesAsync(ct).ConfigureAwait(false)).FirstOrDefault(n => n.Id == nodeId)
+            ?? throw new RemoteException(404, "The server does not know this host.");
+        await UpdateNodeAsync(node with { AllowDiskScan = allow }, ct).ConfigureAwait(false);
+    }
+
     public Task DeleteNodeAsync(Guid id, CancellationToken ct = default)
         => SendAsync(HttpMethod.Delete, $"/v1/nodes/{id}", null, ct);
 
@@ -235,13 +243,6 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
     public async Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default)
         => DecodeJob(await AgentCallAsync(HttpMethod.Get, $"/v1/agents/details/{jobId}", ct).ConfigureAwait(false));
 
-    /// <summary>Asks the sampler to stop a process. With <paramref name="tree"/>, it stops the children too. The server gives no result (202).</summary>
-    public async Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default)
-    {
-        var q = AgentQuery(pid, start) + (tree ? $"&tree=1&grace_s={graceS}" : "");
-        await AgentCallAsync(HttpMethod.Post, $"/v1/nodes/{nodeId}/kill-process?{q}", ct).ConfigureAwait(false);
-    }
-
     private static string AgentQuery(int pid, DateTime start)
         => $"pid={pid}&start_ts={Uri.EscapeDataString(SamplerAgentClient.FormatStart(start))}";
 
@@ -265,7 +266,7 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
         throw new RemoteException(status, text);
     }
 
-    private static (string? Code, string? Message) ErrorEnvelope(string body)
+    internal static (string? Code, string? Message) ErrorEnvelope(string body)
     {
         try
         {
@@ -358,6 +359,8 @@ public sealed class RemoteException : Exception
 {
     public int Status { get; }
     public string Body { get; }
+    /// <summary>The <c>error.code</c> of the body, or null.</summary>
+    public string? Code => RemoteClient.ErrorEnvelope(Body).Code;
 
     /// <summary>A short text for the user. It is the message of the exception when nothing better exists.</summary>
     public string UserMessage { get; }

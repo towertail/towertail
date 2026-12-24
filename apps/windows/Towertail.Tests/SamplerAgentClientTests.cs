@@ -20,6 +20,9 @@ public sealed class SamplerAgentClientTests
 
     private SamplerAgentClient Client() => new(Ssh, new SshSamplerCommandRunner(_ => _session));
 
+    private async Task<string> StopFailure()
+        => (await Client().StopAsync(Target, default)).Should().BeOfType<TreeStopOutcome.Failure>().Which.Message;
+
     private void Reply(string subcommand, int code, string stdout = "", string stderr = "")
     {
         var inner = _session.Handler;
@@ -58,7 +61,7 @@ public sealed class SamplerAgentClientTests
     {
         var line = $$"""{"pid":62092,"start_ts":"{{Start}}","termed":[],"killed":[],"gone":[],"error":"pid 62092 has a new start time"}""";
         Reply("kill", 1, line, "kill: pid 62092 has a new start time");
-        (await Client().StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("pid 62092 has a new start time"));
+        (await StopFailure()).Should().Be("pid 62092 has a new start time");
     }
 
     [Fact]
@@ -79,22 +82,22 @@ public sealed class SamplerAgentClientTests
         var act = () => Client().DetailAsync(Key, default);
         var ex = (await act.Should().ThrowAsync<AgentClientException>()).Which;
         ex.Reason.Should().Be(AgentClientError.SamplerTooOld);
-        ex.Message.Should().Be("Update the sampler to use this.");
-        (await Client().StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("Update the sampler to use this."));
+        ex.Message.Should().Be(AgentClientException.SamplerTooOldText);
+        (await StopFailure()).Should().Be(AgentClientException.SamplerTooOldText);
     }
 
     [Fact]
     public async Task StopWithUnreadableOutputFails()
     {
         Reply("kill", 0, "not json");
-        (await Client().StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("The sampler gave no result."));
+        (await StopFailure()).Should().Be("The sampler gave no result.");
     }
 
     [Fact]
     public async Task SshFailureGivesFailureOutcome()
     {
         _session.Handler = _ => throw new IOException("connection lost");
-        (await Client().StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("connection lost"));
+        (await StopFailure()).Should().Be("connection lost");
     }
 
     [Fact]
@@ -125,6 +128,19 @@ public sealed class SamplerAgentClientTests
         r.Stopped.Should().Be(4);
         r.Killed.Should().Equal(69924);
         r.Error.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CloudHostWithSshStopsOverSsh()
+    {
+        Reply("kill", 0, AgentFixtures.Text("kill-result"));
+        var node = Ssh with { Cloud = new CloudLink(DateTime.UtcNow) };
+        var client = AgentHostClientFactory.Create(node, new CloudHistoryCache(new FakeHistorySource()), _ => _session)!;
+
+        (await client.StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Stopped(4));
+
+        client.Should().BeOfType<CloudAgentClient>();
+        _session.Commands.Single().Should().Be($"{Path} kill --pid 62092 --start {Start} --tree --grace 5");
     }
 
     [Fact]

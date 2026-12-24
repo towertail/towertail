@@ -134,7 +134,7 @@
                                     <Button Click="OnTestRow" Tag="{x:Bind}" ToolTipService.ToolTip="Test">
                                         <FontIcon Glyph="&#xE945;" FontSize="14" />
                                     </Button>
-                                    <Button Click="OnKeyHelp" Tag="{x:Bind}" ToolTipService.ToolTip="SSH key setup help">
+                                    <Button Click="OnKeySetup" Tag="{x:Bind}" ToolTipService.ToolTip="Set up an SSH key">
                                         <FontIcon Glyph="&#xE897;" FontSize="14" />
                                     </Button>
                                     <Button Click="OnRemoveRow" Tag="{x:Bind}" ToolTipService.ToolTip="Remove">

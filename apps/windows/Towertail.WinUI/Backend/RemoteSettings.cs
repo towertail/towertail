@@ -32,7 +32,13 @@ public sealed record RemoteNode(
     [property: JsonPropertyName("thresholdOverrides"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     Towertail.WinUI.State.ThresholdOverrides? ThresholdOverrides = null,
     [property: JsonPropertyName("mutedSignals"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Towertail.WinUI.State.MutedSignals? MutedSignals = null);
+    Towertail.WinUI.State.MutedSignals? MutedSignals = null,
+    // The sampler sets it. Null is not sent.
+    [property: JsonPropertyName("machineId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? MachineId = null,
+    // The orders that the sampler accepts. Null is unknown.
+    [property: JsonPropertyName("samplerAllows"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? SamplerAllows = null);
 
 public sealed record RemoteServerSettings(
     [property: JsonPropertyName("thresholds")] RemoteThresholds Thresholds,

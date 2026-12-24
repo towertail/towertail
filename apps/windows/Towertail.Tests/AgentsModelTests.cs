@@ -80,27 +80,6 @@ public sealed class AgentsModelTests
     }
 
     [Fact]
-    public void StopSelectsParentAndSetsResult()
-    {
-        var tree = Tree();
-        var id = Session(Alpha);
-        _model.Select(id);
-        _model.ConfirmStop = id;
-        _model.ApplyStop(id, tree, "Stopped 3 processes", true);
-        _model.Selected.Should().Be(tree.ParentOf(id));
-        _model.StopResult.Should().Be("Stopped 3 processes");
-        _model.StopFailed.Should().BeFalse();
-        _model.ConfirmStop.Should().BeNull();
-        _model.Notice.Should().Be("Stopped 3 processes");
-
-        _model.Select(id);
-        _model.StopResult.Should().BeNull("a new selection clears the text");
-        _model.ApplyStop(id, tree, "The process ended.", false);
-        _model.Selected.Should().Be(id);
-        _model.StopFailed.Should().BeTrue();
-    }
-
-    [Fact]
     public void SelectSessionFromFocus()
     {
         var tree = Tree();
@@ -250,41 +229,35 @@ public sealed class AgentsModelTests
     }
 
     [Fact]
-    public async Task StopRunsClientSelectsParentAndSetsResult()
+    public async Task StopRunsClientSelectsParentAndSetsNotice()
     {
         var client = new FakeAgentHostClient { StopResult = new TreeStopOutcome.Stopped(3) };
         _model.Attach(client);
         var tree = Tree();
         var id = Session(Alpha);
         _model.Select(id);
-        _model.ConfirmStop = id;
-        await _model.StopAsync(id, tree);
+        await _model.StopAsync(id, tree, client);
         client.Stops.Should().ContainSingle().Which.Should().Match<TreeStopTarget>(t => t.Pid == Alpha.Pid && t.Start == Alpha.StartTs);
         _model.Selected.Should().Be(tree.ParentOf(id));
-        _model.StopResult.Should().Be("Stopped 3 processes.");
-        _model.ConfirmStop.Should().BeNull();
         _model.Notice.Should().Be("Stopped 3 processes.");
-        _model.Stopping.Should().BeFalse();
     }
 
     [Fact]
     public async Task StopFailureKeepsSelection()
     {
-        _model.Attach(new FakeAgentHostClient { StopResult = new TreeStopOutcome.Failure("process was reused") });
+        var client = new FakeAgentHostClient { StopResult = new TreeStopOutcome.Failure("process was reused") };
         var id = Session(Alpha);
         _model.Select(id);
-        await _model.StopAsync(id, Tree());
+        var act = () => _model.StopAsync(id, Tree(), client);
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("process was reused");
         _model.Selected.Should().Be(id);
-        _model.StopResult.Should().Be("process was reused");
-        _model.StopFailed.Should().BeTrue();
+        _model.Notice.Should().BeNull();
     }
 
     [Fact]
-    public async Task StopNeedsStartTimeAndClient()
+    public void StopNeedsStartTimeAndClient()
     {
         _model.CanStop.Should().BeFalse();
-        await _model.StopAsync(Session(Alpha), Tree());
-        _model.StopResult.Should().BeNull();
         var tree = Tree();
         AgentsModel.StopTarget(tree.Roots[0].Id, tree).Should().BeNull("a driver row has no stop");
         AgentsModel.StopTarget(Session(Alpha), tree)!.Count.Should().Be(1 + tree.Find(Session(Alpha))!.DescendantCount);
@@ -295,24 +268,15 @@ public sealed class AgentsModelTests
     [InlineData(1, "Stopped 1 process.")]
     [InlineData(3, "Stopped 3 processes.")]
     public void StopTextForStopped(int count, string text)
-        => AgentsModel.StopText("claude", new TreeStopOutcome.Stopped(count)).Should().Be(text);
-
-    [Fact]
-    public void StopTextForSentAndFailure()
-    {
-        AgentsModel.StopText("c", new TreeStopOutcome.Sent(2)).Should().Be("Stop sent to 2 processes.");
-        AgentsModel.StopText("c", new TreeStopOutcome.Failure("no")).Should().Be("no");
-    }
+        => AgentsModel.StopText("claude", count).Should().Be(text);
 
     [Fact]
     public void AttachDropsClientState()
     {
         _model.Attach(new FakeAgentHostClient());
-        _model.ConfirmStop = AgentRowId.Idle;
         _model.SetDetail(Alpha.Key, new AgentDetailState.Loading());
         _model.Attach(null);
         _model.CanStop.Should().BeFalse();
-        _model.ConfirmStop.Should().BeNull();
         _model.Details.Should().BeEmpty();
     }
 }

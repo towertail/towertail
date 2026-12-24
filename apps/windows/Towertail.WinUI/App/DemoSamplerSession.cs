@@ -26,6 +26,14 @@ internal sealed class DemoSamplerSession : ISamplerSession
         };
     }
 
+    public async Task<(int Code, string Out, string Err)> RunAsync(
+        string command, byte[] stdin, Action<string>? onLine = null, CancellationToken ct = default)
+    {
+        onLine?.Invoke("[1/1] Demo item");
+        await Task.Delay(3000, ct);
+        return (0, "[1/1] Demo item\n", "");
+    }
+
     public async Task PutAsync(Stream data, string remotePath, CancellationToken ct = default) => await Task.Delay(1500, ct);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

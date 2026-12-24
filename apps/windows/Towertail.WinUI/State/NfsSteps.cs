@@ -1,7 +1,10 @@
 namespace Towertail.WinUI.State;
 
-/// <summary>One step that the user can do to stop NFS resets.</summary>
-public sealed record NfsStep(string Text, string? Command = null);
+/// <summary>What Towertail can do with OrbStack on a host.</summary>
+public enum OrbStackAction { Restart, Update }
+
+/// <summary>One step that stops NFS resets. A step with an action has a button.</summary>
+public sealed record NfsStep(string Text, OrbStackAction? Action = null);
 
 public static class NfsSteps
 {
@@ -9,12 +12,8 @@ public static class NfsSteps
     public static IReadOnlyList<NfsStep> For(string source) => source == "OrbStack"
         ? new[]
         {
-            new NfsStep("Restart OrbStack. This resets its NFS server.", "orb stop && orb start"),
-            new NfsStep("If the resets come back, update OrbStack and save your work.", "brew upgrade --cask orbstack"),
+            new NfsStep("Restart OrbStack. This resets its NFS server and stops its containers for a short time.", OrbStackAction.Restart),
+            new NfsStep("If the resets come back, update OrbStack. Save your work first.", OrbStackAction.Update),
         }
         : new[] { new NfsStep($"Check the NFS server {source} and the network to it.") };
-
-    /// <summary>The commands of all steps, one line each.</summary>
-    public static string Commands(string source)
-        => string.Join("\n", For(source).Where(s => s.Command is not null).Select(s => s.Command));
 }

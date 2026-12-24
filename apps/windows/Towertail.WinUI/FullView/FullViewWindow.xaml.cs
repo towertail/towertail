@@ -85,8 +85,7 @@ public sealed partial class FullViewWindow : Window
         _series = _cache is null ? null : new WorkbenchSeries(_cache);
         _snapshots = _cache is null ? null : new ProcessSnapshotLoader(vm.Node.Id, _cache, hostLabel: vm.Node.DisplayName);
         _data = new WorkbenchData(vm, env.History, _cursor, _series);
-        _agents.Attach(AgentHostClientFactory.Create(vm.Node, _cache,
-            n => new SshSamplerSession(n, env.HostKeyPrompt, env.OnHostKeyTrust)));
+        _agents.Attach(AgentHostClientFactory.Create(vm.Node, _cache, env.Connect));
         if (_series is not null) _series.Changed += () => DispatcherQueue.TryEnqueue(UpdateHistoryNote);
         Title = $"Towertail — {vm.Node.DisplayName}";
         SubtitleText.Text = vm.Node.DisplayName;
@@ -105,7 +104,10 @@ public sealed partial class FullViewWindow : Window
 
 #if DEBUG
     /// <summary>Renders: opens the stop confirm of the selected AI session.</summary>
-    public void DebugConfirmStop() => _agents.ConfirmStop = _agents.Selected;
+    public void DebugConfirmStop()
+    {
+        if (_built.GetValueOrDefault(HostTab.Agents) is AgentsTab tab && _agents.Selected is { } id) _ = tab.ConfirmStopAsync(id);
+    }
 #endif
 
     /// <summary>Selects the session in the Agents tab as soon as its row exists. Call it before <see cref="SelectTab"/>.</summary>
@@ -144,7 +146,7 @@ public sealed partial class FullViewWindow : Window
                 view = p;
                 break;
             case HostTab.Agents:
-                view = new AgentsTab(vm, _agents, _cursor, vm.Node, _cache);
+                view = new AgentsTab(vm, _agents, _cursor, _cache);
                 break;
             case HostTab.Health:
                 var h = new HealthTab();
@@ -314,15 +316,7 @@ public sealed partial class FullViewWindow : Window
             };
             Root.KeyboardAccelerators.Add(acc);
         }
-        Add(VirtualKey.Escape, () =>
-        {
-            if (_tab == HostTab.Agents && _agents.ConfirmStop is not null)
-            {
-                _agents.ConfirmStop = null;
-                return true;
-            }
-            return _cursor.HandleEscape();
-        });
+        Add(VirtualKey.Escape, () => _cursor.HandleEscape());
         Add(VirtualKey.Left, () => _cursor.StepPin(-1, _cursor.HistoryStep(DateTime.UtcNow), DateTime.UtcNow));
         Add(VirtualKey.Right, () => _cursor.StepPin(1, _cursor.HistoryStep(DateTime.UtcNow), DateTime.UtcNow));
         Add(VirtualKey.Space, () =>

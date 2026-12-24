@@ -140,6 +140,12 @@ public sealed class SamplerLifecycle(ISamplerSession session, IEnroller? enrolle
     /// <summary>Starts the sampler with the saved config.</summary>
     public Task<string> RestartAsync(CancellationToken ct = default) => StartCommandAsync($"{Bin} start", ct);
 
+    /// <summary>The command that sets the disk scan switch. It restarts the sampler.</summary>
+    public static string AllowDiskScanCommand(bool on) => $"{Bin} start --allow-disk-scan{(on ? "" : "=false")}";
+
+    public Task AllowDiskScanAsync(bool on, CancellationToken ct = default)
+        => StartCommandAsync(AllowDiskScanCommand(on), ct);
+
     /// <summary>Sets the reboot entry and returns the mode that works.</summary>
     public async Task<string> EnableBootAsync(CancellationToken ct = default)
     {
@@ -160,9 +166,13 @@ public sealed class SamplerLifecycle(ISamplerSession session, IEnroller? enrolle
         catch (JsonException) { throw SamplerLifecycleException.StatusUnreadable(); }
     }
 
-    public async Task UpdateAsync(string localBinary, CancellationToken ct = default)
+    /// <summary>Puts the bundled sampler for the host there and restarts it.</summary>
+    /// <param name="binary">The bundled sampler of a triple.</param>
+    public async Task UpdateAsync(Func<string, string?> binary, CancellationToken ct = default)
     {
-        await InstallAsync(localBinary, ct).ConfigureAwait(false);
+        var triple = await DetectAsync(ct).ConfigureAwait(false);
+        if (binary(triple) is not { } file) throw SamplerLifecycleException.Unsupported();
+        await InstallAsync(file, ct).ConfigureAwait(false);
         await RestartAsync(ct).ConfigureAwait(false);
     }
 

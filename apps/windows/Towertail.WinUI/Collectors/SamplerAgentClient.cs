@@ -5,7 +5,7 @@ using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Collectors;
 
-/// <summary>The detail and the tree stop of a local or SSH host, through the sampler <c>agents</c> and <c>kill</c> commands.</summary>
+/// <summary>The detail and the stops of a local or SSH host, through the sampler <c>agents</c> and <c>kill</c> commands.</summary>
 public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, TimeSpan? timeout = null) : IAgentHostClient
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
@@ -30,34 +30,48 @@ public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, 
 
     public async Task<TreeStopOutcome> StopAsync(TreeStopTarget target, CancellationToken ct)
     {
-        try
-        {
-            var output = await RunAsync(KillArguments(target), ct).ConfigureAwait(false);
-            if (output.ExitCode != 0) return new TreeStopOutcome.Failure(Failure(output).Message);
-            SamplerKillResult? result;
-            try { result = JsonSerializer.Deserialize<SamplerKillResult>(output.Stdout, SampleCodec.Options); }
-            catch (JsonException) { result = null; }
-            if (result is null) return new TreeStopOutcome.Failure("The sampler gave no result.");
-            return string.IsNullOrEmpty(result.Error)
-                ? new TreeStopOutcome.Stopped(result.Stopped)
-                : new TreeStopOutcome.Failure(result.Error);
-        }
-        catch (AgentClientException ex) { return new TreeStopOutcome.Failure(ex.Message); }
+        try { return new TreeStopOutcome.Stopped((await RunKillAsync(KillArguments(target), ct).ConfigureAwait(false)).Stopped); }
+        catch (AgentClientException ex) { return new TreeStopOutcome.Failure(ex.Message, ex); }
     }
 
-    public string StopPreview(TreeStopTarget target)
+    /// <summary>A hard stop of one process.</summary>
+    /// <exception cref="AgentClientException">The process did not stop.</exception>
+    public Task KillAsync(int pid, DateTime start, CancellationToken ct) => RunKillAsync(KillArguments(pid, start), ct);
+
+    public string StopPreview(TreeStopTarget target) => Preview(KillArguments(target));
+
+    /// <summary>The command of the arguments, for "Show details".</summary>
+    public string Preview(IReadOnlyList<string> args)
     {
-        var args = string.Join(" ", KillArguments(target));
-        return node.Kind == NodeKind.Ssh
-            ? $"ssh {node.UserAtHost} '{SshSamplerInvoker.DefaultRemotePath} {args}'"
-            : $"towertail-sampler {args}";
+        var line = string.Join(" ", args);
+        return node.Kind == NodeKind.Local
+            ? $"towertail-sampler {line}"
+            : $"ssh {node.UserAtHost} '{SshSamplerInvoker.DefaultRemotePath} {line}'";
     }
 
     public static IReadOnlyList<string> KillArguments(TreeStopTarget t) =>
     [
-        "kill", "--pid", t.Pid.ToString(CultureInfo.InvariantCulture), "--start", FormatStart(t.Start),
-        "--tree", "--grace", ((int)t.Grace.TotalSeconds).ToString(CultureInfo.InvariantCulture),
+        .. KillArguments(t.Pid, t.Start, t.Grace)[..^2], "--tree", "--grace", Seconds(t.Grace),
     ];
+
+    public static string[] KillArguments(int pid, DateTime start, TimeSpan grace = default) =>
+    [
+        "kill", "--pid", pid.ToString(CultureInfo.InvariantCulture), "--start", FormatStart(start), "--grace", Seconds(grace),
+    ];
+
+    private static string Seconds(TimeSpan t) => ((int)t.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+
+    private async Task<SamplerKillResult> RunKillAsync(IReadOnlyList<string> args, CancellationToken ct)
+    {
+        var output = await RunAsync(args, ct).ConfigureAwait(false);
+        if (output.ExitCode != 0) throw Failure(output);
+        SamplerKillResult? result;
+        try { result = JsonSerializer.Deserialize<SamplerKillResult>(output.Stdout, SampleCodec.Options); }
+        catch (JsonException) { result = null; }
+        if (result is null) throw new AgentClientException(AgentClientError.Failed, "The sampler gave no result.");
+        if (!string.IsNullOrEmpty(result.Error)) throw new AgentClientException(AgentClientError.Failed, result.Error);
+        return result;
+    }
 
     /// <summary>The sampler compares the start time to the millisecond.</summary>
     public static string FormatStart(DateTime t)
@@ -72,7 +86,7 @@ public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, 
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new AgentClientException(AgentClientError.Failed, ex.Message);
+            throw new AgentClientException(AgentClientError.Failed, ex.Message, ex);
         }
     }
 
@@ -81,9 +95,13 @@ public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, 
     {
         if (JsonErrorText(o.Stdout) is { Length: > 0 } text) return new AgentClientException(AgentClientError.Failed, text);
         var err = o.Stderr.Trim();
-        if (UnknownCommandMarkers.Any(m => err.Contains(m, StringComparison.OrdinalIgnoreCase))) return AgentClientException.TooOld();
+        if (IsUnknownCommand(err)) return AgentClientException.TooOld();
         return new AgentClientException(AgentClientError.Failed, err.Length > 0 ? err : $"The sampler exited with code {o.ExitCode}.");
     }
+
+    /// <summary>An old sampler does not know a command or a flag.</summary>
+    public static bool IsUnknownCommand(string text)
+        => UnknownCommandMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase));
 
     private static string? JsonErrorText(string stdout)
     {
@@ -102,11 +120,12 @@ public sealed class SamplerAgentClient(Node node, ISamplerCommandRunner runner, 
 
 public static class AgentHostClientFactory
 {
-    /// <summary>Null when the app cannot stop or inspect on the host.</summary>
+    /// <summary>Null when the app cannot stop or inspect on the host. A Cloud host with SSH stops over SSH.</summary>
     public static IAgentHostClient? Create(Node? node, CloudHistoryCache? cloud, Func<Node, ISamplerSession>? open = null)
     {
         if (node is null) return null;
-        if (node.IsCloud) return cloud is null ? null : new CloudAgentClient(node.Id, cloud);
-        return SamplerCommandRunnerFactory.Create(node, open) is { } runner ? new SamplerAgentClient(node, runner) : null;
+        var sampler = SamplerCommandRunnerFactory.Create(node, open) is { } runner ? new SamplerAgentClient(node, runner) : null;
+        if (!node.IsCloud) return sampler;
+        return cloud is null ? null : new CloudAgentClient(node.Id, cloud, node.Kind == NodeKind.Local || node.HasSsh ? sampler : null);
     }
 }

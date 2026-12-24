@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Towertail.WinUI.Backend;
+using Towertail.WinUI.Collectors;
 using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
 using Windows.ApplicationModel.DataTransfer;
@@ -33,7 +34,7 @@ public sealed class AgentsTab : UserControl
     private readonly ColumnDefinition _barOtherCol = new() { Width = new GridLength(0, GridUnitType.Star) };
     private readonly ColumnDefinition _barFreeCol = new() { Width = new GridLength(1, GridUnitType.Star) };
     private readonly Grid _content = new();
-    private readonly TextBlock _message = WB.Text("", 14, false, WB.Muted);
+    private readonly ContentControl _message = new();
     private readonly Border _toast = new() { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 20) };
     private readonly TextBlock _toastText = WB.Text("", 12.5);
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -47,14 +48,13 @@ public sealed class AgentsTab : UserControl
     private CancellationTokenSource? _followCts;
     private AgentKey? _followKey;
 
-    public AgentsTab(ServerViewModel vm, AgentsModel model, WorkbenchCursor cursor, Node? node, CloudHistoryCache? cache)
+    public AgentsTab(ServerViewModel vm, AgentsModel model, WorkbenchCursor cursor, CloudHistoryCache? cache)
     {
         _vm = vm;
         _model = model;
         _cursor = cursor;
         _cache = cache;
-        _panel.HostIsWindows = node?.Kind == NodeKind.Local || string.Equals(vm.HostOs, "windows", StringComparison.OrdinalIgnoreCase);
-
+        _panel.Host = vm.Node;
         _tree.EmptyText = "No rows.";
         _group.Select((int)model.Grouping);
         _filter.Text = model.Filter;
@@ -66,10 +66,7 @@ public sealed class AgentsTab : UserControl
         _tree.Selected += id => _model.Select(id);
         _tree.KeyPressed += OnKey;
         _panel.Navigate += id => _model.Select(id, true, _full);
-        _panel.StopConfirmed += id =>
-        {
-            if (_full is not null) _ = _model.StopAsync(id, _full, log: App.Current.Environment.Logger);
-        };
+        _panel.StopRequested += id => _ = ConfirmStopAsync(id);
         _panel.CopyText += (text, notice) =>
         {
             var pkg = new DataPackage();
@@ -99,6 +96,27 @@ public sealed class AgentsTab : UserControl
             Follow(null);
         };
         Refresh();
+    }
+
+    /// <summary>Asks for the stop of the row and its children.</summary>
+    public Task ConfirmStopAsync(AgentRowId id)
+    {
+        if (XamlRoot is null || _full is not { } tree || AgentsModel.StopTarget(id, tree) is not { } target) return Task.CompletedTask;
+        var env = App.Current.Environment;
+        var one = target.Count == 1;
+        var copy = HostActionCopy.Stop(
+            target.Name, _vm.Node,
+            one ? "The process ends immediately. Unsaved work in it is lost."
+                : $"{AgentsModel.Processes(target.Count)} end. Unsaved work in them is lost.",
+            one ? "Stop process" : $"Stop {AgentsModel.Processes(target.Count)}",
+            _model.StopPreview(target));
+        var action = new HostActionModel(_vm.Node, copy,
+            node => _model.StopAsync(id, tree,
+                AgentHostClientFactory.Create(node, _cache, env.Connect)
+                    ?? throw new InvalidOperationException("Towertail cannot stop processes on this host."),
+                env.Logger),
+            env.UpdateSamplerAsync);
+        return HostActionDialog.ShowAsync(XamlRoot, action);
     }
 
     /// <summary>True when the focus is on the tree. The window then leaves Left, Right and Space to the tree (D22).</summary>
@@ -264,12 +282,14 @@ public sealed class AgentsTab : UserControl
             Follow(at is null ? AgentsModel.DetailKey(_model.Selected, full) : null);
             if (!_vm.AgentsAvailable)
             {
-                ShowMessage("This host sends no AI session data. Update the sampler.");
+                ShowMessage(_vm.Node.Kind == NodeKind.Local
+                    ? WB.Text("This PC sends no AI session data.", 14, false, WB.Muted)
+                    : HostActionDialog.NewerSampler(_vm.Node));
                 return;
             }
             if (full.Summary.Sessions == 0)
             {
-                ShowMessage("No AI session runs on this host.");
+                ShowMessage(WB.Text("No AI session runs on this host.", 14, false, WB.Muted));
                 return;
             }
             _message.Visibility = Visibility.Collapsed;
@@ -298,9 +318,9 @@ public sealed class AgentsTab : UserControl
         _ = _model.FollowAsync(k, cts.Token);
     }
 
-    private void ShowMessage(string text)
+    private void ShowMessage(UIElement content)
     {
-        _message.Text = text;
+        _message.Content = content;
         _message.Visibility = Visibility.Visible;
         _content.Visibility = Visibility.Collapsed;
     }

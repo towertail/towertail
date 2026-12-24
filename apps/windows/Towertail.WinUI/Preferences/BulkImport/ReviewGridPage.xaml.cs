@@ -98,12 +98,13 @@ public sealed partial class ReviewGridPage : Page
         }
     }
 
-    private async void OnKeyHelp(object sender, RoutedEventArgs e)
+    private async void OnKeySetup(object sender, RoutedEventArgs e)
     {
-        var (user, host) = (sender is FrameworkElement fe && fe.Tag is ImportRow row)
-            ? (row.SshUser, row.SshHost) : ("", "");
-        await Preferences.SshKeySetupDialog.ShowAsync(
-            this.XamlRoot, user: user, host: host);
+        if (sender is not FrameworkElement { Tag: ImportRow row }) return;
+        var node = row.ToNode();
+        if (!node.HasSsh || await Preferences.SshKeySetupDialog.ShowAsync(this.XamlRoot, node) is not { } result) return;
+        row.AuthMethod = result.AuthMethod;
+        row.KnownHostFingerprint = result.KnownHostFingerprint;
     }
 
     private void OnRemoveRow(object sender, RoutedEventArgs e)

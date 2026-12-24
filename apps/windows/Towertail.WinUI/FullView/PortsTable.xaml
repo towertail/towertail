@@ -79,7 +79,6 @@
                             <fv:PidCell Grid.Column="0"
                                         Pid="{x:Bind Pid}"
                                         Name="{x:Bind Name}"
-                                        CanKill="{x:Bind CanKill}"
                                         Killed="OnKillRequested" />
                             <TextBlock Grid.Column="1" Text="{x:Bind Name}" Style="{ThemeResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Grid.Column="2" Text="{x:Bind User}" Style="{ThemeResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

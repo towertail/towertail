@@ -1,129 +1,48 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
+using Towertail.WinUI.Collectors;
+using Towertail.WinUI.FullView;
+using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Preferences;
 
-/// <summary>
-/// "Need help setting up SSH keys?" popover. Pure copy-paste guide — the app
-/// never runs anything. Detects whether <c>%USERPROFILE%\.ssh\id_ed25519</c>
-/// already exists and skips the generation step when it does. Commands target
-/// PowerShell since there's no <c>ssh-copy-id</c> on stock Windows.
-/// </summary>
+/// <summary>Asks for the password one time, then sets up the SSH key of this PC on a host.</summary>
 public static class SshKeySetupDialog
 {
-    public static async Task ShowAsync(XamlRoot root, string? user = null, string? host = null)
+    /// <returns>
+    /// The node with key sign-in after a good test. The node with password sign-in when the user selects
+    /// "Use a password". Else null. The caller saves it.
+    /// </returns>
+    public static async Task<Node?> ShowAsync(XamlRoot root, Node node)
     {
-        var dialog = Build(root, user, host);
-        await dialog.ShowAsync();
-    }
-
-    private static ContentDialog Build(XamlRoot root, string? user, string? host)
-    {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var ed25519Path = Path.Combine(home, ".ssh", "id_ed25519");
-        var hasKey = File.Exists(ed25519Path);
-
-        var userAtHost = !string.IsNullOrEmpty(user) && !string.IsNullOrEmpty(host)
-            ? $"{user}@{host}"
-            : "USER@HOST";
-
-        var panel = new StackPanel { Spacing = 14 };
-
-        var intro = new TextBlock
+        var env = App.Current.Environment;
+        var copy = HostActionCopy.SshKey(node);
+        var password = new PasswordBox
         {
-            TextWrapping = TextWrapping.Wrap,
-            Text = hasKey
-                ? "You already have an ed25519 key. Use the command below to install it on the remote host."
-                : "Towertail couldn't find an ed25519 key. Run these commands in PowerShell — Towertail will pick up the key automatically next time it connects.",
+            Header = $"Password of {node.SshUser} on {node.DisplayName}",
+            Description = "Towertail does not keep it.",
         };
-        panel.Children.Add(intro);
+        var ask = new StackPanel { Spacing = 12 };
+        ask.Children.Add(HostActionDialog.Text(copy.Text));
+        ask.Children.Add(password);
+        ask.Children.Add(HostActionDialog.Details("Show details", copy.Details));
 
-        int step = 1;
-        if (!hasKey)
+        // The test must use the host key that the user accepts for the install.
+        string? trusted = null;
+        var installer = new SshKeyInstaller(new DefaultProcessRunner(), (n, secret) => new SshSamplerSession(
+            trusted is null ? n : n with { KnownHostFingerprint = trusted },
+            env.HostKeyPrompt, (_, fingerprint) => trusted = fingerprint, secret is null ? null : _ => secret));
+
+        Node? result = null;
+        var model = new HostActionModel(node, copy, async n =>
         {
-            panel.Children.Add(StepBlock(
-                step++,
-                "Generate a new ed25519 key (press Enter to accept defaults).",
-                "ssh-keygen -t ed25519"));
-        }
-
-        panel.Children.Add(StepBlock(
-            step++,
-            "Copy the public key to the remote host's authorized_keys. " +
-            "Windows has no ssh-copy-id, so we pipe it through ssh.",
-            $"Get-Content $env:USERPROFILE\\.ssh\\id_ed25519.pub | " +
-            $"ssh {userAtHost} \"mkdir -p ~/.ssh && " +
-            $"cat >> ~/.ssh/authorized_keys && " +
-            $"chmod 600 ~/.ssh/authorized_keys\""));
-
-        panel.Children.Add(StepBlock(
-            step++,
-            "Verify: this should log in without a password prompt.",
-            $"ssh {userAtHost} \"echo ok\""));
-
-        if (hasKey)
-        {
-            var note = new TextBlock
-            {
-                TextWrapping = TextWrapping.Wrap,
-                Opacity = 0.7,
-                Text = $"Your existing key is at {ed25519Path}. " +
-                       "If that host still rejects the key, verify the user has write access to ~/.ssh and that sshd_config allows pubkey auth.",
-            };
-            panel.Children.Add(note);
-        }
-
-        return new ContentDialog
-        {
-            Title = "SSH key setup",
-            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            CloseButtonText = "Done",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = root,
-            MinWidth = 560,
-        };
-    }
-
-    private static StackPanel StepBlock(int num, string description, string command)
-    {
-        var sp = new StackPanel { Spacing = 4 };
-
-        sp.Children.Add(new TextBlock
-        {
-            Text = $"Step {num}. {description}",
-            TextWrapping = TextWrapping.Wrap,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            if (password.Password.Length == 0) throw new HostActionException("Type the password.", HostActionFix.Retry);
+            await installer.InstallAsync(n, password.Password);
+            await installer.TestAsync(n with { KnownHostFingerprint = trusted ?? n.KnownHostFingerprint });
+            result = n with { AuthMethod = AuthMethod.Key, KnownHostFingerprint = trusted ?? n.KnownHostFingerprint };
         });
-
-        var cmdGrid = new Grid { ColumnSpacing = 8 };
-        cmdGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        cmdGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var box = new TextBox
-        {
-            Text = command,
-            IsReadOnly = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 12,
-        };
-        Grid.SetColumn(box, 0);
-        cmdGrid.Children.Add(box);
-
-        var copy = new Button { Content = "Copy" };
-        copy.Click += (_, _) =>
-        {
-            var dp = new DataPackage();
-            dp.SetText(command);
-            Clipboard.SetContent(dp);
-            copy.Content = "Copied";
-        };
-        Grid.SetColumn(copy, 1);
-        cmdGrid.Children.Add(copy);
-
-        sp.Children.Add(cmdGrid);
-        return sp;
+        await HostActionDialog.ShowAsync(root, model, ask,
+            usePassword: () => result = node with { AuthMethod = AuthMethod.Password });
+        return result;
     }
 }
