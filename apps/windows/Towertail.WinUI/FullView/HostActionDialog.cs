@@ -13,7 +13,9 @@ internal static class HostActionDialog
     /// <summary>A button. A closing button opens another dialog, then this dialog shows again.</summary>
     private sealed record Choice(string Label, Func<Task> Run, bool Closes = false);
 
-    public static async Task ShowAsync(XamlRoot root, HostActionModel model)
+    /// <param name="ask">Replaces the text of the question. It also shows below an error, so that the user can change it.</param>
+    /// <param name="cancel">Adds a "Cancel" button while the action runs.</param>
+    public static async Task ShowAsync(XamlRoot root, HostActionModel model, UIElement? ask = null, Action? cancel = null)
     {
         var dialog = new ContentDialog { XamlRoot = root, PrimaryButtonStyle = Accent };
         Choice? primary = null, secondary = null;
@@ -42,13 +44,19 @@ internal static class HostActionDialog
             var close = copy.Cancel;
             string title;
             (primary, secondary) = (null, null);
+            // An element can have only one parent.
+            (dialog.Content as StackPanel)?.Children.Clear();
             var body = new StackPanel { Spacing = 12 };
             switch (model.Phase)
             {
                 case HostActionPhase.Ask:
                     title = copy.Title;
-                    body.Children.Add(Text(copy.Text));
-                    if (copy.Details.Length > 0) body.Children.Add(Details("Show details", copy.Details));
+                    if (ask is not null) body.Children.Add(ask);
+                    else
+                    {
+                        body.Children.Add(Text(copy.Text));
+                        if (copy.Details.Length > 0) body.Children.Add(Details("Show details", copy.Details));
+                    }
                     primary = Approve(copy.Approve);
                     break;
                 case HostActionPhase.Connect:
@@ -60,7 +68,13 @@ internal static class HostActionDialog
                 case HostActionPhase.Running:
                     title = copy.Running;
                     close = "";
-                    body.Children.Add(Busy("This takes a few seconds."));
+                    body.Children.Add(Busy(model.Step ?? "This takes a few seconds."));
+                    if (cancel is not null)
+                    {
+                        var stop = new Button { Content = "Cancel", HorizontalAlignment = HorizontalAlignment.Right };
+                        stop.Click += (_, _) => cancel();
+                        body.Children.Add(stop);
+                    }
                     break;
                 case HostActionPhase.Done:
                     title = copy.Done;
@@ -89,6 +103,7 @@ internal static class HostActionDialog
                     };
                     body.Children.Add(Text(error.Message));
                     if (error.Output.Length > 0) body.Children.Add(Details("Show the output", error.Output));
+                    if (ask is not null) body.Children.Add(ask);
                     break;
             }
             dialog.Title = title;

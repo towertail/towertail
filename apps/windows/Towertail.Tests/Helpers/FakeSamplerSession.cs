@@ -11,6 +11,7 @@ internal sealed class FakeSamplerSession : ISamplerSession
 
     public List<string> Commands { get; } = [];
     public List<(string Path, byte[] Data)> Puts { get; } = [];
+    public List<string> Stdin { get; } = [];
     public Func<string, (int Code, string Out, string Err)> Handler { get; set; } = Default;
     public Func<string, Task>? Before { get; set; }
     public Action? OnDispose { get; set; }
@@ -40,6 +41,16 @@ internal sealed class FakeSamplerSession : ISamplerSession
         lock (Commands) Commands.Add(command);
         if (Before is not null) await Before(command);
         return Handler(command);
+    }
+
+    public async Task<(int Code, string Out, string Err)> RunAsync(
+        string command, byte[] stdin, Action<string>? onLine = null, CancellationToken ct = default)
+    {
+        Stdin.Add(System.Text.Encoding.UTF8.GetString(stdin));
+        var reply = await RunAsync(command, ct);
+        foreach (var line in reply.Out.Split('\n')) onLine?.Invoke(line);
+        ct.ThrowIfCancellationRequested();
+        return reply;
     }
 
     public Task PutAsync(Stream data, string remotePath, CancellationToken ct = default)

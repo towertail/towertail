@@ -23,7 +23,10 @@ public sealed record ProcessRequest(
     IReadOnlyList<string> Arguments,
     string? WorkingDirectory = null,
     IReadOnlyDictionary<string, string>? Environment = null,
-    TimeSpan? Timeout = null);
+    TimeSpan? Timeout = null,
+    // Written to stdin as UTF-8, then stdin closes. The output is then read as UTF-8.
+    string? Stdin = null,
+    Action<string>? OnLine = null);
 
 public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr)
 {
@@ -51,12 +54,26 @@ public sealed class DefaultProcessRunner : IProcessRunner
         using var p = new Process { StartInfo = psi };
         var stdOut = new StringBuilder();
         var stdErr = new StringBuilder();
-        p.OutputDataReceived += (_, e) => { if (e.Data != null) stdOut.AppendLine(e.Data); };
+        p.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data == null) return;
+            stdOut.AppendLine(e.Data);
+            request.OnLine?.Invoke(e.Data);
+        };
         p.ErrorDataReceived += (_, e) => { if (e.Data != null) stdErr.AppendLine(e.Data); };
 
         if (!p.Start()) throw new InvalidOperationException($"failed to start: {request.Executable}");
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
+        if (request.Stdin is { } input)
+        {
+            try
+            {
+                await p.StandardInput.WriteAsync(input).ConfigureAwait(false);
+                p.StandardInput.Close();
+            }
+            catch (IOException) { } // The process ended before it read all of stdin.
+        }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (request.Timeout is { } t) linked.CancelAfter(t);
@@ -94,6 +111,11 @@ public sealed class DefaultProcessRunner : IProcessRunner
             RedirectStandardInput = redirect,
             WorkingDirectory = request.WorkingDirectory ?? "",
         };
+        if (request.Stdin != null)
+        {
+            psi.StandardInputEncoding = new UTF8Encoding(false);
+            psi.StandardOutputEncoding = psi.StandardErrorEncoding = Encoding.UTF8;
+        }
         foreach (var arg in request.Arguments) psi.ArgumentList.Add(arg);
         if (request.Environment is { } env)
             foreach (var (k, v) in env) psi.Environment[k] = v;

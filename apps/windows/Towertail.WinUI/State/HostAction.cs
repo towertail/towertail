@@ -32,6 +32,19 @@ public sealed record HostActionCopy(
         };
     }
 
+    public static HostActionCopy Cleanup(Node node, CleanupScript script)
+    {
+        var host = node.DisplayName;
+        var items = script.Count == 1 ? "1 item" : $"{script.Count} items";
+        var size = DiskSize.Format(script.TotalBytes);
+        return new HostActionCopy($"Delete {items} on {host}?", "", $"Delete {size}",
+            $"Deleting on {host}", $"{size} deleted on {host}", $"The cleanup on {host} did not complete")
+        {
+            Cancel = "Cancel",
+            DoneText = "Towertail scans the folder again.",
+        };
+    }
+
     public static HostActionCopy UpdateSampler(Node node)
     {
         var host = node.DisplayName;
@@ -118,7 +131,16 @@ public sealed class HostActionModel(Node node, HostActionCopy copy, Func<Node, T
     /// <summary>Set in <see cref="HostActionPhase.Failed"/>.</summary>
     public HostActionException? Error { get; private set; }
 
+    /// <summary>The newest progress text of the run, or null.</summary>
+    public string? Step { get; private set; }
+
     public event Action? Changed;
+
+    public void Report(string step)
+    {
+        Step = step;
+        Changed?.Invoke();
+    }
 
     /// <summary>The approval of the user. It also repeats a failed action.</summary>
     public async Task ApproveAsync()
@@ -131,6 +153,7 @@ public sealed class HostActionModel(Node node, HostActionCopy copy, Func<Node, T
         }
         var old = Error?.Fix == HostActionFix.UpdateSampler;
         Error = null;
+        Step = null;
         Move(HostActionPhase.Running);
         try
         {

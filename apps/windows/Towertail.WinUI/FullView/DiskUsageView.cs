@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Towertail.WinUI.Bootstrap;
+using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -19,7 +20,7 @@ namespace Towertail.WinUI.FullView;
 
 /// <summary>
 /// The Usage sub-tab of DISK: scope picker, stat tiles, scan progress, a two-level treemap,
-/// the cleanup list and the cleanup script. Towertail only shows and copies the script.
+/// the cleanup list and the cleanup. Towertail deletes only after the user approves it in a dialog.
 /// The user adds tiles to the list with the box on a tile, Ctrl-click or the context menu.
 /// </summary>
 public sealed class DiskUsageView : UserControl
@@ -88,17 +89,14 @@ public sealed class DiskUsageView : UserControl
     private readonly Canvas _map = new() { Height = 380 };
     private readonly StackPanel _recs = new() { Spacing = 6 };
     private readonly TextBlock _footer = new() { FontWeight = FontWeights.SemiBold };
-    private readonly TextBlock _shell = new() { Opacity = 0.7 };
-    private readonly TextBox _script = new()
+    private readonly TextBlock _script = new()
     {
-        IsReadOnly = true,
-        AcceptsReturn = true,
-        TextWrapping = TextWrapping.NoWrap,
         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
         FontSize = 12,
-        Height = 200,
+        TextWrapping = TextWrapping.Wrap,
+        IsTextSelectionEnabled = true,
     };
-    private readonly Button _copy = new() { Content = "Copy script" };
+    private readonly Button _cleanUp = new() { HorizontalAlignment = HorizontalAlignment.Right };
     private readonly TextBlock _hint = new() { Opacity = 0.7, TextWrapping = TextWrapping.Wrap };
 
     public DiskUsageView(ServerViewModel vm, AppEnvironment env)
@@ -133,7 +131,7 @@ public sealed class DiskUsageView : UserControl
         _error.ActionButton = _allowScans;
         _allowScans.Click += (_, _) => _ = AllowScansAsync();
         _refreshFolder.Click += (_, _) => _ = _model.RefreshAsync(_focus.ToList());
-        _copy.Click += OnCopy;
+        _cleanUp.Click += (_, _) => _ = CleanUpAsync();
 
         _model.PropertyChanged += OnModelChanged;
         _model.SelectionChanged += (_, _) => DispatcherQueue.TryEnqueue(RefreshSelection);
@@ -220,23 +218,21 @@ public sealed class DiskUsageView : UserControl
         root.Children.Add(body);
 
         var cleanup = new StackPanel { Spacing = 8 };
-        var footerRow = new Grid();
-        footerRow.Children.Add(_footer);
-        _shell.HorizontalAlignment = HorizontalAlignment.Right;
-        footerRow.Children.Add(_shell);
-        cleanup.Children.Add(footerRow);
-        cleanup.Children.Add(_script);
+        cleanup.Children.Add(_footer);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var selectSafe = new Button { Content = "Select safe" };
         selectSafe.Click += (_, _) => _model.SelectSafe();
         var clear = new Button { Content = "Clear" };
         clear.Click += (_, _) => _model.ClearSelection();
-        _copy.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         actions.Children.Add(selectSafe);
         actions.Children.Add(clear);
-        actions.Children.Add(_copy);
-        cleanup.Children.Add(actions);
+        _cleanUp.Style = HostActionDialog.Accent;
+        var actionRow = new Grid();
+        actionRow.Children.Add(actions);
+        actionRow.Children.Add(_cleanUp);
+        cleanup.Children.Add(actionRow);
         cleanup.Children.Add(_hint);
+        cleanup.Children.Add(ScriptBox(_script));
         root.Children.Add(Card(cleanup));
         return root;
     }
@@ -951,24 +947,115 @@ public sealed class DiskUsageView : UserControl
     {
         var script = _model.Script;
         var n = script?.Count ?? 0;
+        var node = _vm.Node;
         _footer.Text = $"{DiskSize.Format(script?.TotalBytes ?? 0)} selected · {n} {(n == 1 ? "item" : "items")}";
-        _shell.Text = script?.ShellLabel ?? "";
-        _script.Text = script?.Text ?? "";
-        _copy.IsEnabled = n > 0;
-        _hint.Text = _vm.Node.Kind == NodeKind.Local
-            ? $"Paste into {(script?.Shell == CleanupShell.Bash ? "a terminal" : "PowerShell")} on this PC. Towertail never runs the script."
-            : $"Paste into an SSH session on {_vm.Node.DisplayName}. Towertail never runs the script.";
+        _script.Text = script is null ? "" : new CleanupRunPlan(node, script).Preview;
+        _cleanUp.Content = $"Clean up {node.DisplayName}";
+        _cleanUp.Visibility = node.IsCloud ? Visibility.Collapsed : Visibility.Visible;
+        _cleanUp.IsEnabled = n > 0 && !_model.IsBusy;
+        _hint.Text = node.IsCloud
+            ? $"{node.DisplayName} reports to Cloud. It deletes only after an admin signs. A signed cleanup is available on the web."
+            : NotIncluded(script);
+        _hint.Visibility = _hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async void OnCopy(object sender, RoutedEventArgs e)
+    private static string NotIncluded(CleanupScript? script)
+        => script?.Skipped is { Count: > 0 } skipped
+            ? $"Not included: {string.Join(", ", skipped.Select(r => r.Label))}. " +
+              "These items need admin rights, and Towertail does not run as administrator."
+            : "";
+
+    private static Expander ScriptBox(TextBlock text) => new()
     {
-        if (_model.Script is not { } script) return;
-        var package = new DataPackage();
-        package.SetText(script.Text);
-        Clipboard.SetContent(package);
-        _copy.Content = "Copied ✓";
-        await Task.Delay(TimeSpan.FromSeconds(2));
-        _copy.Content = "Copy script";
+        Header = "Show the script",
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        Content = new ScrollViewer { MaxHeight = 220, Content = text },
+    };
+
+    /// <summary>The approval dialog, the run and then a new scan.</summary>
+    private async Task CleanUpAsync()
+    {
+        if (_asking || XamlRoot is null || _model.Script is not { Count: > 0 } script) return;
+        var plan = new CleanupRunPlan(_vm.Node, script);
+        var runner = new CleanupRunner(_env.Connect, new DefaultProcessRunner());
+        var password = new PasswordBox { Width = 200 };
+        CancellationTokenSource? running = null;
+        HostActionModel? action = null;
+        action = new HostActionModel(_vm.Node, HostActionCopy.Cleanup(_vm.Node, script), async node =>
+        {
+            using var stop = running = new CancellationTokenSource();
+            var step = new Progress<string>(action!.Report);
+            try { await runner.RunAsync(plan with { Node = node }, password.Password, step, stop.Token); }
+            finally
+            {
+                running = null;
+                // An item that started changed the disk.
+                if (action.Step is not null) _ = _model.StartAsync();
+            }
+        });
+        _asking = true;
+        try { await HostActionDialog.ShowAsync(XamlRoot, action, CleanupQuestion(plan, password), () => running?.Cancel()); }
+        finally { _asking = false; }
+    }
+
+    private StackPanel CleanupQuestion(CleanupRunPlan plan, PasswordBox password)
+    {
+        var script = plan.Script;
+        var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"{DiskSize.Format(script.TotalBytes)} · scanned {DiskUsageModel.Ago(DateTime.UtcNow - script.Result.FinishedAt)}",
+            Opacity = 0.7,
+            FontSize = 12,
+        });
+        var items = new StackPanel { Spacing = 4 };
+        foreach (var r in script.Chosen) items.Children.Add(ItemRow(r.Label, r.Bytes, CleanupScript.NeedsAdmin(r)));
+        foreach (var i in script.Mine) items.Children.Add(ItemRow(script.Result.DisplayPath(i.Path), i.Bytes, false));
+        panel.Children.Add(new ScrollViewer { MaxHeight = 200, Content = items });
+        if (NotIncluded(script) is { Length: > 0 } skipped) panel.Children.Add(HostActionDialog.Text(skipped));
+
+        if (script.NeedsPassword)
+        {
+            var label = new StackPanel();
+            label.Children.Add(HostActionDialog.Text($"Password of {plan.Node.SshUser} on {plan.Node.DisplayName}"));
+            var one = script.Chosen.Count(CleanupScript.NeedsAdmin) == 1;
+            label.Children.Add(new TextBlock
+            {
+                Text = $"Only for the admin {(one ? "item" : "items")}. Towertail does not keep it.",
+                Opacity = 0.7,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(password, $"Password of {plan.Node.SshUser}");
+            panel.Children.Add(label);
+            panel.Children.Add(password);
+        }
+        panel.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Message = "You cannot undo this." });
+        panel.Children.Add(ScriptBox(new TextBlock
+        {
+            Text = plan.Preview,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        }));
+        return panel;
+    }
+
+    private static Grid ItemRow(string label, long bytes, bool admin)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        name.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (admin) name.Children.Add(Chip("admin", ReviewBack, ReviewText));
+        row.Children.Add(name);
+        var size = new TextBlock { Text = DiskSize.Format(bytes), FontFamily = new FontFamily("Cascadia Mono, Consolas") };
+        Grid.SetColumn(size, 1);
+        row.Children.Add(size);
+        return row;
     }
 
     private static Border Card(UIElement child) => new()

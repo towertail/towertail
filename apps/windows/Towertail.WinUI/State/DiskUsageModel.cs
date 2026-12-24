@@ -409,8 +409,10 @@ public sealed partial class DiskUsageModel : ObservableObject
     public IReadOnlySet<string> SelectedNodeIds
         => SelectedRecs.SelectMany(r => r.NodeIds ?? Array.Empty<string>()).ToHashSet();
 
+    /// <summary>The script of the selection. An admin item on this PC runs only when Towertail runs as administrator.</summary>
     public CleanupScript? Script => Result is { } r
-        ? new CleanupScript(r, SelectedRecs.Select(x => x.Id).ToHashSet(), _now(), SelectedMine.Select(i => i.Path))
+        ? new CleanupScript(r, _node, SelectedRecs.Select(x => x.Id).ToHashSet(), _now(), SelectedMine.Select(i => i.Path),
+            admin: _node.Kind != NodeKind.Local || Environment.IsPrivilegedProcess)
         : null;
 
     // Cleanup list
