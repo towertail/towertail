@@ -14,7 +14,9 @@ public interface ISamplerSession : IAsyncDisposable
 }
 
 /// <summary>An SSH session with the host-key prompt of the app. It connects at the first call.</summary>
-public sealed class SshSamplerSession(Node node, HostKeyPrompt? hostKeyPrompt = null, Action<Guid, string>? onTrust = null)
+/// <param name="password">Null reads the saved password of the node.</param>
+public sealed class SshSamplerSession(
+    Node node, HostKeyPrompt? hostKeyPrompt = null, Action<Guid, string>? onTrust = null, Func<Guid, string?>? password = null)
     : ISamplerSession
 {
     private SshClient? _ssh;
@@ -24,7 +26,7 @@ public sealed class SshSamplerSession(Node node, HostKeyPrompt? hostKeyPrompt = 
         => Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
-            _ssh ??= SshConnectionFactory.Connect(node, hostKeyPrompt, Trust);
+            _ssh ??= SshConnectionFactory.Connect(node, hostKeyPrompt, Trust, password);
             var cmd = _ssh.CreateCommand(command);
             cmd.Execute();
             return (cmd.ExitStatus ?? -1, cmd.Result, cmd.Error);
@@ -34,7 +36,7 @@ public sealed class SshSamplerSession(Node node, HostKeyPrompt? hostKeyPrompt = 
         => Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
-            _sftp ??= SshConnectionFactory.ConnectSftp(node, hostKeyPrompt, Trust);
+            _sftp ??= SshConnectionFactory.ConnectSftp(node, hostKeyPrompt, Trust, password);
             _sftp.UploadFile(data, remotePath, canOverride: true);
         }, ct);
 

@@ -68,19 +68,6 @@ public sealed class CloudAgentRoutesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task KillProcessTreeQuery()
-    {
-        _server.Handlers[$"POST /v1/nodes/{_node}/kill-process"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 202, "");
-
-        await _client.KillProcessAsync(_node, 62092, Start, tree: true, graceS: 5);
-
-        var req = _server.Requests.Single();
-        Query(req, "tree").Should().Be("1");
-        Query(req, "grace_s").Should().Be("5");
-        Query(req, "start_ts").Should().Be("2026-12-01T14:40:08.000Z");
-    }
-
-    [Fact]
     public async Task SamplerTooOld409()
     {
         _server.Handlers[$"POST /v1/nodes/{_node}/agents/detail"] = ctx =>
@@ -94,9 +81,9 @@ public sealed class CloudAgentRoutesTests : IAsyncLifetime
     [Fact]
     public async Task OtherConflictStaysRemoteError()
     {
-        _server.Handlers[$"POST /v1/nodes/{_node}/kill-process"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 409, Envelope("conflict", "busy"));
+        _server.Handlers[$"POST /v1/nodes/{_node}/agents/detail"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 409, Envelope("conflict", "busy"));
 
-        var act = () => _client.KillProcessAsync(_node, 1, Start, true, 5);
+        var act = () => _client.RequestAgentDetailAsync(_node, 1, Start);
 
         (await act.Should().ThrowAsync<RemoteException>()).Which.Status.Should().Be(409);
     }
@@ -104,9 +91,9 @@ public sealed class CloudAgentRoutesTests : IAsyncLifetime
     [Fact]
     public async Task ForbiddenGivesServerText()
     {
-        _server.Handlers[$"POST /v1/nodes/{_node}/kill-process"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 403, Envelope("forbidden", "admin role required"));
+        _server.Handlers[$"POST /v1/nodes/{_node}/agents/detail"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 403, Envelope("forbidden", "admin role required"));
 
-        var act = () => _client.KillProcessAsync(_node, 1, Start, true, 5);
+        var act = () => _client.RequestAgentDetailAsync(_node, 1, Start);
 
         var ex = (await act.Should().ThrowAsync<AgentClientException>()).Which;
         ex.Reason.Should().Be(AgentClientError.NotAllowed);
@@ -133,28 +120,13 @@ public sealed class CloudAgentClientTests
         => new(Guid.NewGuid(), _host, _key.Pid, Start, state, error, Start, null, detail);
 
     [Fact]
-    public async Task StopGivesSent()
+    public async Task StopWithNoSshGivesConnectFix()
     {
         var outcome = await Client.StopAsync(Target, default);
 
-        outcome.Should().Be(new TreeStopOutcome.Sent(4));
-        _source.KillRequests.Should().Equal((62092, Start, true, 5));
-    }
-
-    [Fact]
-    public async Task StopForbiddenGivesServerText()
-    {
-        _source.KillFail = new AgentClientException(AgentClientError.NotAllowed, "admin role required");
-
-        (await Client.StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("admin role required"));
-    }
-
-    [Fact]
-    public async Task StopOldSamplerText()
-    {
-        _source.KillFail = AgentClientException.TooOld();
-
-        (await Client.StopAsync(Target, default)).Should().Be(new TreeStopOutcome.Failure("Update the sampler to use this."));
+        outcome.Should().BeOfType<TreeStopOutcome.Failure>().Which.Cause
+            .Should().BeOfType<HostActionException>().Which.Fix.Should().Be(HostActionFix.Connect);
+        Client.StopPreview(Target).Should().BeEmpty();
     }
 
     [Fact]
@@ -205,9 +177,4 @@ public sealed class CloudAgentClientTests
 
         (await act.Should().ThrowAsync<AgentClientException>()).Which.Message.Should().Be("Update the sampler to use this.");
     }
-
-    [Fact]
-    public void StopPreviewText()
-        => Client.StopPreview(new TreeStopTarget(62337, Start, "x", 2))
-            .Should().Be("Cloud asks the sampler to stop pid 62337 and its children.");
 }

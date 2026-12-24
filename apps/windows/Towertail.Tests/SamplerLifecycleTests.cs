@@ -201,7 +201,7 @@ public sealed class SamplerLifecycleTests : IDisposable
     [Fact]
     public async Task UpdateInstallsThenRestarts()
     {
-        await Lifecycle.UpdateAsync(_binary);
+        await Lifecycle.UpdateAsync(_ => _binary);
         _session.Commands.Last().Should().Be("~/.towertail/towertail-sampler start");
         _session.Puts.Should().NotBeEmpty();
     }

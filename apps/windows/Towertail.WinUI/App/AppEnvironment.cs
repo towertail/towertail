@@ -32,6 +32,18 @@ public sealed class AppEnvironment
     public required CloudExit Exit { get; init; }
     public required SamplerKeeper Keeper { get; init; }
 
+    /// <summary>An SSH session of a host, with the host-key prompt.</summary>
+    public required Func<Node, ISamplerSession> Connect { get; init; }
+    /// <summary>The bundled sampler of a triple.</summary>
+    public required Func<string, string?> SamplerBinary { get; init; }
+
+    /// <summary>Puts the bundled sampler on a host over SSH.</summary>
+    public async Task UpdateSamplerAsync(Node node)
+    {
+        await using var session = Connect(node);
+        await new SamplerLifecycle(session).UpdateAsync(SamplerBinary);
+    }
+
     /// <summary>The history of the debug server override. Null in a release build and without the override.</summary>
     public CloudHistoryCache? DebugHistory { get; init; }
 
@@ -209,6 +221,8 @@ public sealed class AppEnvironment
             RulesMove = rulesMove,
             Exit = exit,
             Keeper = keeper,
+            Connect = connect,
+            SamplerBinary = samplerBinary,
             Reachability = reachability,
             DebugHistory = debugHistory,
             HostKeyPrompt = hostKeyPrompt,

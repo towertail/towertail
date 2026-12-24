@@ -9,7 +9,6 @@ public sealed partial class PortsTable : UserControl
 {
     private ServerViewModel? _vm;
     private bool _attached;
-    private bool _killInFlight;
 
     public PortsTable()
     {
@@ -66,16 +65,15 @@ public sealed partial class PortsTable : UserControl
         ScopeText.Text = ports.Root ? "root" : "user scope";
         CollectedText.Text = ports.CollectedTs.ToLocalTime().ToString("HH:mm:ss");
         TruncatedText.Visibility = ports.Truncated ? Visibility.Visible : Visibility.Collapsed;
-        var canKill = _vm.Node is not null;
-        Items.ItemsSource = ports.Items.Select(p => PortRow.From(p, canKill)).ToList();
+        Items.ItemsSource = ports.Items.Select(PortRow.From).ToList();
     }
 
     private async void OnKillRequested(object sender, PidKillEventArgs e)
     {
-        if (_vm is null || _killInFlight) return;
-        var node = _vm.Node;
-        await KillFlow.RunAsync(this, node, e.Pid, e.Name,
-            inFlight => _killInFlight = inFlight);
+        if (_vm is null) return;
+        // A port has no start time. The process list has it.
+        var start = _vm.Procs.Latest?.Items.FirstOrDefault(p => p.Pid == e.Pid)?.StartTs;
+        await KillFlow.RunAsync(this, _vm.Node, e.Pid, start, e.Name);
     }
 }
 
@@ -91,10 +89,9 @@ public sealed record PortRow(
     string ListenUdpText,
     int EstOut,
     int EstIn,
-    string TopRemotesText,
-    bool CanKill)
+    string TopRemotesText)
 {
-    public static PortRow From(PortItem p, bool canKill)
+    public static PortRow From(PortItem p)
     {
         var tcp = (p.ListenTcp is { Count: > 0 })
             ? string.Join(", ", p.ListenTcp)
@@ -113,7 +110,6 @@ public sealed record PortRow(
             udp,
             p.EstOut,
             p.EstIn,
-            remotes,
-            canKill);
+            remotes);
     }
 }

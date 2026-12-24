@@ -10,23 +10,18 @@ namespace Towertail.WinUI.FullView;
 /// <summary>The panel on the right of the Agents tab: the context of the selected row.</summary>
 public sealed class AgentContextPanel : UserControl
 {
-    private const int GraceSeconds = 5;
-
     private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private AgentTree? _tree;
     private AgentsModel? _model;
     private bool _canStop;
     private bool _dark;
 
-    /// <summary>The user confirmed the stop. The tab runs it.</summary>
-    public event Action<AgentRowId>? StopConfirmed;
+    /// <summary>The user pressed stop. The tab asks and runs it.</summary>
+    public event Action<AgentRowId>? StopRequested;
     /// <summary>A path link or the "Heaviest" link. The tab selects the row and opens its parents.</summary>
     public event Action<AgentRowId>? Navigate;
     /// <summary>The text for the clipboard, and the toast text.</summary>
     public event Action<string, string>? CopyText;
-
-    /// <summary>True on a Windows host. The confirm text names taskkill (D23).</summary>
-    public bool HostIsWindows { get; set; }
 
     /// <summary>False for a past sample: it has no detail and no stop.</summary>
     public bool Live { get; set; } = true;
@@ -222,32 +217,19 @@ public sealed class AgentContextPanel : UserControl
     private UIElement Actions(AgentNode n)
     {
         var model = _model!;
-        var panel = new StackPanel { Spacing = 8 };
-        var count = AgentsModel.StopCount(n);
-        if (_canStop && count is int c && model.ConfirmStop == n.Id)
-            panel.Children.Add(Confirm(n, c));
-        else
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (n.Kind is AgentRowKind.Session or AgentRowKind.Process)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            if (n.Kind is AgentRowKind.Session or AgentRowKind.Process)
-            {
-                var stop = PanelButton(StopLabel(n, count), danger: true);
-                stop.IsEnabled = _canStop && count is not null && !model.Stopping;
-                stop.Click += (_, _) => model.ConfirmStop = n.Id;
-                row.Children.Add(stop);
-            }
-            var copy = PanelButton("Copy trace");
-            copy.Click += (_, _) => CopyText?.Invoke(model.TraceFor(n.Id, _tree!), "Copied the trace");
-            row.Children.Add(copy);
-            panel.Children.Add(row);
+            var count = AgentsModel.StopCount(n);
+            var stop = PanelButton(StopLabel(n, count), danger: true);
+            stop.IsEnabled = _canStop && count is not null;
+            stop.Click += (_, _) => StopRequested?.Invoke(n.Id);
+            row.Children.Add(stop);
         }
-        if (model.StopFailed && model.StopResult is { } r && model.Selected == n.Id)
-        {
-            var t = WB.Text(r, 12, false, WB.Brush(WB.Critical(_dark)));
-            t.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(t);
-        }
-        return panel;
+        var copy = PanelButton("Copy trace");
+        copy.Click += (_, _) => CopyText?.Invoke(model.TraceFor(n.Id, _tree!), "Copied the trace");
+        row.Children.Add(copy);
+        return row;
     }
 
     private static string StopLabel(AgentNode n, int? count)
@@ -257,40 +239,10 @@ public sealed class AgentContextPanel : UserControl
         return baseText + (kids > 0 ? $" and {kids} {(kids == 1 ? "child" : "children")}" : "");
     }
 
-    private UIElement Confirm(AgentNode n, int count)
-    {
-        var what = $"{count} {(count == 1 ? "process" : "processes")}";
-        var text = HostIsWindows
-            ? $"Stop {what} with taskkill /T. Force them after {GraceSeconds} s."
-            : $"Send SIGTERM to {what}, deepest first. SIGKILL after {GraceSeconds} s.";
-        var t = WB.Text(text, 12, false, WB.Muted);
-        t.TextWrapping = TextWrapping.Wrap;
-        var go = PanelButton($"Stop {what}", danger: true, solid: true);
-        go.IsEnabled = !_model!.Stopping;
-        go.Click += (_, _) => StopConfirmed?.Invoke(n.Id);
-        var cancel = PanelButton("Cancel");
-        cancel.IsEnabled = !_model.Stopping;
-        cancel.Click += (_, _) => _model!.ConfirmStop = null;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        row.Children.Add(go);
-        row.Children.Add(cancel);
-        var box = new StackPanel { Spacing = 8 };
-        box.Children.Add(t);
-        if (AgentsModel.StopTarget(n.Id, _tree!) is { } target && _model.StopPreview(target) is { Length: > 0 } preview)
-        {
-            var cmd = WB.Text(preview, 10.5, true, WB.Faint);
-            cmd.TextWrapping = TextWrapping.Wrap;
-            cmd.IsTextSelectionEnabled = true;
-            box.Children.Add(cmd);
-        }
-        box.Children.Add(row);
-        return WB.Card(box, 8, new Thickness(10));
-    }
-
-    private Button PanelButton(string text, bool danger = false, bool solid = false)
+    private Button PanelButton(string text, bool danger = false)
     {
         var red = WB.Brush(WB.Critical(_dark));
-        var label = WB.Text(text, 12, false, solid ? WB.Brush(Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)) : danger ? red : null);
+        var label = WB.Text(text, 12, false, danger ? red : null);
         return new Button
         {
             Content = label,
@@ -299,7 +251,7 @@ public sealed class AgentContextPanel : UserControl
             CornerRadius = new CornerRadius(7),
             BorderBrush = danger ? red : WB.Stroke,
             BorderThickness = new Thickness(1),
-            Background = solid ? red : WB.Surface,
+            Background = WB.Surface,
         };
     }
 

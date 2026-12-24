@@ -73,9 +73,7 @@ public sealed class SamplerKeeper(
         if (string.IsNullOrEmpty(status.Update) || manifest is null) return;
         var have = manifest.ExpectedSamplerField;
         if (!(status.Update == have || have.StartsWith(status.Update + "+", StringComparison.Ordinal)) || status.Version == have) return;
-        var triple = await lifecycle.DetectAsync().ConfigureAwait(false);
-        if (_binary(triple) is not { } file) return;
-        await lifecycle.UpdateAsync(file).ConfigureAwait(false);
+        await lifecycle.UpdateAsync(_binary).ConfigureAwait(false);
     }
 
     private Task SaveAsync(Guid id, SamplerStatus status)

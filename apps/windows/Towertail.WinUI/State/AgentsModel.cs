@@ -26,13 +26,9 @@ public sealed class AgentsModel : INotifyPropertyChanged
     private AgentGrouping _grouping = AgentGrouping.Driver;
     private string _filter = "";
     private AgentRowId? _selected;
-    private AgentRowId? _confirmStop;
-    private string? _stopResult;
-    private bool _stopFailed;
     private string? _notice;
     private AgentKey? _pendingFocus;
     private bool _seeded;
-    private bool _stopping;
 
     /// <summary>The host client. Null when the app cannot read the detail or stop on this host.</summary>
     public IAgentHostClient? Client { get; private set; }
@@ -60,20 +56,7 @@ public sealed class AgentsModel : INotifyPropertyChanged
 
     public AgentRowId? Selected => _selected;
 
-    /// <summary>The row with the open stop confirm.</summary>
-    public AgentRowId? ConfirmStop
-    {
-        get => _confirmStop;
-        set => Set(ref _confirmStop, value);
-    }
-
     public IReadOnlyDictionary<AgentKey, AgentDetailState> Details => _details;
-
-    /// <summary>"Stopped 3 processes", "Stop sent to 3 processes", or the error text. For the selected row.</summary>
-    public string? StopResult => _stopResult;
-
-    /// <summary>True when <see cref="StopResult"/> is an error text.</summary>
-    public bool StopFailed => _stopFailed;
 
     /// <summary>Short text for the toast. The view clears it after 2 s.</summary>
     public string? Notice => _notice;
@@ -193,9 +176,6 @@ public sealed class AgentsModel : INotifyPropertyChanged
     public void Select(AgentRowId? id, bool reveal = false, AgentTree? tree = null)
     {
         _selected = id;
-        if (_confirmStop != id) _confirmStop = null;
-        _stopResult = null;
-        _stopFailed = false;
         if (reveal && id is AgentRowId r && tree is not null)
             foreach (var n in tree.PathTo(r).SkipLast(1)) _expanded.Add(n.Id);
         Raise(nameof(Selected));
@@ -264,22 +244,16 @@ public sealed class AgentsModel : INotifyPropertyChanged
 
     // Host client, detail and stop
 
-    /// <summary>Sets the client of the host. It drops the detail and the confirm.</summary>
+    /// <summary>Sets the client of the host. It drops the detail.</summary>
     public void Attach(IAgentHostClient? client)
     {
         Client = client;
         _details.Clear();
-        _confirmStop = null;
-        _stopResult = null;
-        _stopFailed = false;
         Raise(nameof(Client));
         Raise(nameof(Details));
     }
 
     public bool CanStop => Client is not null;
-
-    /// <summary>True while a stop runs.</summary>
-    public bool Stopping => _stopping;
 
     /// <summary>
     /// Reads the detail of the session one time. Returns false when the read fails: the state is then
@@ -325,27 +299,19 @@ public sealed class AgentsModel : INotifyPropertyChanged
     public string StopPreview(TreeStopTarget target) => Client?.StopPreview(target) ?? "";
 
     /// <summary>Stops the row and all rows under it. A good stop selects the parent row.</summary>
-    public async Task StopAsync(AgentRowId id, AgentTree tree, CancellationToken ct = default, Logger? log = null)
+    /// <exception cref="Exception">The stop failed. The message is the reason.</exception>
+    public async Task StopAsync(AgentRowId id, AgentTree tree, IAgentHostClient client, Logger? log = null)
     {
-        if (Client is not { } client || _stopping || StopTarget(id, tree) is not { } target) return;
-        _stopping = true;
-        Raise(nameof(Stopping));
-        TreeStopOutcome outcome;
-        try { outcome = await ProcessKiller.StopTreeAsync(target, client, ct, log); }
-        catch (OperationCanceledException) { outcome = new TreeStopOutcome.Failure("The stop did not finish."); }
-        _stopping = false;
-        Raise(nameof(Stopping));
-        ApplyStop(id, tree, StopText(target.Name, outcome), outcome is not TreeStopOutcome.Failure);
+        if (StopTarget(id, tree) is not { } target) return;
+        var outcome = await ProcessKiller.StopTreeAsync(target, client, default, log);
+        if (outcome is TreeStopOutcome.Failure f) throw f.Cause ?? new InvalidOperationException(f.Message);
+        if (DetailKey(id, tree) is AgentKey key) _details.Remove(key);
+        Select(tree.ParentOf(id));
+        SetNotice(StopText(target.Name, ((TreeStopOutcome.Stopped)outcome).Count));
     }
 
-    public static string StopText(string name, TreeStopOutcome outcome) => outcome switch
-    {
-        TreeStopOutcome.Stopped { Count: 0 } => $"{name} had already ended.",
-        TreeStopOutcome.Stopped s => $"Stopped {Processes(s.Count)}.",
-        TreeStopOutcome.Sent s => $"Stop sent to {Processes(s.Count)}.",
-        TreeStopOutcome.Failure f => f.Message,
-        _ => "",
-    };
+    public static string StopText(string name, int stopped)
+        => stopped == 0 ? $"{name} had already ended." : $"Stopped {Processes(stopped)}.";
 
     public static string Processes(int n) => $"{n} {(n == 1 ? "process" : "processes")}";
 
@@ -365,26 +331,6 @@ public sealed class AgentsModel : INotifyPropertyChanged
         => node.Kind is AgentRowKind.Session or AgentRowKind.Process && node.Pid is not null && node.Started is not null
             ? 1 + node.DescendantCount
             : null;
-
-    /// <summary>A good stop selects the parent row. The text stays for the row.</summary>
-    public void ApplyStop(AgentRowId id, AgentTree tree, string text, bool ok)
-    {
-        _confirmStop = null;
-        if (!ok)
-        {
-            _stopResult = text;
-            _stopFailed = true;
-            Raise(nameof(StopResult));
-            return;
-        }
-        if (DetailKey(id, tree) is AgentKey key) _details.Remove(key);
-        Select(tree.ParentOf(id));
-        _stopResult = text;
-        _stopFailed = false;
-        _notice = text;
-        Raise(nameof(StopResult));
-        Raise(nameof(Notice));
-    }
 
     // Copy
 

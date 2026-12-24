@@ -27,7 +27,6 @@ public sealed partial class ProcessTable : UserControl
     private bool _shownCloud;
     private DateTime? _shownAt;
     private bool _refreshing;
-    private bool _killInFlight;
     private bool _queued;
 
     public ProcessTable()
@@ -123,7 +122,7 @@ public sealed partial class ProcessTable : UserControl
 
         var maxCpu = Math.Max(100, snap.Rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
         var labels = _vm.Agents.Labels(snap.T);
-        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, _vm.Node is { IsCloud: false }, labels)).ToList();
+        var next = snap.Rows.Select(p => ProcessRow.From(p, maxCpu, labels)).ToList();
         Replace(next);
     }
 
@@ -159,7 +158,7 @@ public sealed partial class ProcessTable : UserControl
         var rows = loader.Rows;
         var maxCpu = Math.Max(100, rows.Select(r => r.CpuPct).DefaultIfEmpty(0).Max());
         var labels = _vm!.Agents.Labels(snap?.Ts);
-        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, _vm.Node is { IsCloud: false }, labels)).ToList());
+        Replace(rows.Select(r => ProcessRow.From(r, maxCpu, labels)).ToList());
     }
 
     private void Replace(IReadOnlyList<ProcessRow> next)
@@ -212,7 +211,7 @@ public sealed partial class ProcessTable : UserControl
         if (row.HasPid) Add("Copy PID", () => Copy(row.Pid.ToString()));
         Add("Copy command", () => Copy(string.IsNullOrEmpty(row.Cmd) ? row.Name : row.Cmd));
         menu.Items.Add(new MenuFlyoutSeparator());
-        if (row.CanKill) Add("Kill…", () => _ = KillAsync(row.Pid, row.Name));
+        if (row.CanKill) Add("Kill…", () => _ = KillAsync(row.Pid, row.Start, row.Name));
         menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));
     }
 
@@ -229,17 +228,17 @@ public sealed partial class ProcessTable : UserControl
         return new LongProcIgnore(env.ServerSettings, env.Nodes, env.Servers, env.Backend).IgnoreAsync(name, hostId);
     }
 
-    private Task KillAsync(int pid, string name)
-        => _vm is null || _killInFlight ? Task.CompletedTask
-            : KillFlow.RunAsync(this, _vm.Node, pid, name, inFlight => _killInFlight = inFlight);
+    private Task KillAsync(int pid, DateTime? start, string name)
+        => _vm is null ? Task.CompletedTask : KillFlow.RunAsync(this, _vm.Node, pid, start, name);
 
-    private async void OnKillRequested(object sender, PidKillEventArgs e) => await KillAsync(e.Pid, e.Name);
+    private async void OnKillRequested(object sender, PidKillEventArgs e)
+        => await KillAsync(e.Pid, _rows.FirstOrDefault(r => r.Pid == e.Pid)?.Start, e.Name);
 }
 
 /// <summary>Display projection over <see cref="ProcSample"/> or a cloud row. Public so that <c>x:Bind</c> can read it.</summary>
 public sealed record ProcessRow(
     int Pid, bool HasPid, string Name, string Cmd, string User, double CpuPct, string CpuText, double BarWidth,
-    string RssText, string IoText, string ThreadsText, string StartedText, bool CanKill, ProcessRef Ref,
+    string RssText, string IoText, string ThreadsText, string StartedText, DateTime? Start, ProcessRef Ref,
     string? Session = null, string? SessionDriver = null)
 {
     /// <summary>The title of the AI session of the process, or a dash.</summary>
@@ -247,10 +246,13 @@ public sealed record ProcessRow(
 
     public double SessionOpacity => Session is null ? 0.5 : 1;
 
+    /// <summary>A row with no PID has no stop.</summary>
+    public bool CanKill => HasPid;
+
     /// <summary>Rollup rows of the cloud have no PID.</summary>
     public Visibility PidVisibility => HasPid ? Visibility.Visible : Visibility.Collapsed;
 
-    public static ProcessRow From(ProcSample p, double maxCpu, bool canKill, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
+    public static ProcessRow From(ProcSample p, double maxCpu, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
         p.Pid,
         true,
         string.IsNullOrEmpty(p.Name) ? "—" : p.Name,
@@ -263,12 +265,12 @@ public sealed record ProcessRow(
         p.ReadBps is null && p.WriteBps is null ? "—" : StringFormatters.Bytes(Math.Max(p.ReadBps ?? 0, 0) + Math.Max(p.WriteBps ?? 0, 0)) + "/s",
         p.Threads?.ToString() ?? "—",
         p.StartTs is { } s ? ShortDuration.Age(DateTime.UtcNow - s) + " ago" : "—",
-        canKill,
+        p.StartTs,
         ProcessRef.Local(p),
         AgentLabels.For(p.AgentPid, labels)?.Title,
         AgentLabels.DriverText(AgentLabels.For(p.AgentPid, labels)));
 
-    public static ProcessRow From(ProcessSnapshotRow r, double maxCpu, bool canKill, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
+    public static ProcessRow From(ProcessSnapshotRow r, double maxCpu, IReadOnlyDictionary<int, AgentLabel>? labels = null) => new(
         r.Ref.Pid ?? 0,
         r.Ref.Pid is not null,
         string.IsNullOrEmpty(r.Ref.Name) ? "—" : r.Ref.Name,
@@ -281,7 +283,7 @@ public sealed record ProcessRow(
         r.IoBps is null ? "—" : StringFormatters.Bytes((long)Math.Max(r.IoBps.Value, 0)) + "/s",
         r.Threads?.ToString() ?? "—",
         r.Started is { } s ? ShortDuration.Age(DateTime.UtcNow - s) + " ago" : "—",
-        canKill && r.Ref.Pid is not null,
+        r.Started,
         r.Ref,
         AgentLabels.For(r.AgentPid, labels)?.Title,
         AgentLabels.DriverText(AgentLabels.For(r.AgentPid, labels)));

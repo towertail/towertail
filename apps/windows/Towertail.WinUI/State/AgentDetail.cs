@@ -42,16 +42,13 @@ public abstract record TreeStopOutcome
     /// <summary>The sampler ran the stop. The count is the processes that got a signal.</summary>
     public sealed record Stopped(int Count) : TreeStopOutcome;
 
-    /// <summary>A cloud stop: the server sends the stop and gives no result.</summary>
-    public sealed record Sent(int Count) : TreeStopOutcome;
-
-    public sealed record Failure(string Message) : TreeStopOutcome;
+    public sealed record Failure(string Message, Exception? Cause = null) : TreeStopOutcome;
 }
 
 public enum AgentClientError { SamplerTooOld, NotAllowed, Failed, Unavailable }
 
 /// <summary>The message is the text for the user.</summary>
-public sealed class AgentClientException(AgentClientError reason, string message) : Exception(message)
+public sealed class AgentClientException(AgentClientError reason, string message, Exception? inner = null) : Exception(message, inner)
 {
     public const string SamplerTooOldText = "Update the sampler to use this.";
     public const string UnavailableText = "The host did not answer.";

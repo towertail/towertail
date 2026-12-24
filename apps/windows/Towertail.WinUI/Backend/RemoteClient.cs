@@ -235,13 +235,6 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
     public async Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default)
         => DecodeJob(await AgentCallAsync(HttpMethod.Get, $"/v1/agents/details/{jobId}", ct).ConfigureAwait(false));
 
-    /// <summary>Asks the sampler to stop a process. With <paramref name="tree"/>, it stops the children too. The server gives no result (202).</summary>
-    public async Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default)
-    {
-        var q = AgentQuery(pid, start) + (tree ? $"&tree=1&grace_s={graceS}" : "");
-        await AgentCallAsync(HttpMethod.Post, $"/v1/nodes/{nodeId}/kill-process?{q}", ct).ConfigureAwait(false);
-    }
-
     private static string AgentQuery(int pid, DateTime start)
         => $"pid={pid}&start_ts={Uri.EscapeDataString(SamplerAgentClient.FormatStart(start))}";
 

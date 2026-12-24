@@ -93,6 +93,10 @@ public sealed record Node
     [JsonIgnore]
     public bool IsCloud => Cloud != null || Kind == NodeKind.Cloud;
 
+    /// <summary>The app can reach the host over SSH.</summary>
+    [JsonIgnore]
+    public bool HasSsh => Kind == NodeKind.Ssh && !string.IsNullOrEmpty(SshUser) && !string.IsNullOrEmpty(SshHost);
+
     [JsonIgnore]
     public bool IsSnoozed => SnoozedUntil is { } u && u > DateTime.UtcNow;
 

@@ -2,8 +2,8 @@ using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Backend;
 
-/// <summary>The detail and the tree stop of a cloud host, through the server API.</summary>
-public sealed class CloudAgentClient(Guid host, CloudHistoryCache cache) : IAgentHostClient
+/// <summary>The detail of a cloud host comes through the server API. The stop goes over SSH.</summary>
+public sealed class CloudAgentClient(Guid host, CloudHistoryCache cache, IAgentHostClient? ssh = null) : IAgentHostClient
 {
     public async Task<AgentDetail> DetailAsync(AgentKey key, CancellationToken ct)
     {
@@ -19,21 +19,15 @@ public sealed class CloudAgentClient(Guid host, CloudHistoryCache cache) : IAgen
         }
     }
 
-    public async Task<TreeStopOutcome> StopAsync(TreeStopTarget target, CancellationToken ct)
+    public Task<TreeStopOutcome> StopAsync(TreeStopTarget target, CancellationToken ct)
     {
-        try
-        {
-            await cache.StopTreeAsync(host, target, ct).ConfigureAwait(false);
-            return new TreeStopOutcome.Sent(target.Count);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return new TreeStopOutcome.Failure(Message(ex));
-        }
+        if (ssh is not null) return ssh.StopAsync(target, ct);
+        var reason = "This PC has no SSH connection to the host.";
+        return Task.FromResult<TreeStopOutcome>(
+            new TreeStopOutcome.Failure(reason, new HostActionException(reason, HostActionFix.Connect)));
     }
 
-    public string StopPreview(TreeStopTarget target)
-        => $"Cloud asks the sampler to stop pid {target.Pid} and its children.";
+    public string StopPreview(TreeStopTarget target) => ssh?.StopPreview(target) ?? "";
 
     private static string Message(Exception ex) => ex is RemoteException r ? r.UserMessage : ex.Message;
 }

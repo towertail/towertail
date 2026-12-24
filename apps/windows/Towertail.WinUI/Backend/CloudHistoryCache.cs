@@ -12,7 +12,6 @@ public interface IHistorySource
     Task<RemoteProcessDetail> ProcessAsync(Guid nodeId, string key, DateTime from, DateTime to, TimeSpan step, CancellationToken ct = default);
     Task<AgentDetailJob> RequestAgentDetailAsync(Guid nodeId, int pid, DateTime start, CancellationToken ct = default);
     Task<AgentDetailJob> AgentDetailJobAsync(Guid jobId, CancellationToken ct = default);
-    Task KillProcessAsync(Guid nodeId, int pid, DateTime start, bool tree, int graceS, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -90,9 +89,6 @@ public sealed class CloudHistoryCache
         }
         throw AgentClientException.Unavailable();
     }
-
-    public Task StopTreeAsync(Guid id, TreeStopTarget target, CancellationToken ct = default)
-        => _source.KillProcessAsync(id, target.Pid, target.Start, true, (int)target.Grace.TotalSeconds, ct);
 
     /// <summary>The stored snapshot, or null. It sends no request.</summary>
     public RemoteProcessSnapshot? TryGetProcessesAt(Guid id, ProcBucket bucket, ProcSort by)
