@@ -243,6 +243,41 @@ struct SamplerLifecycle: Sendable {
         return SamplerKeeper.isOlder(version, than: switchVersion)
     }
 
+    /// Writes the host file of cleanup and restarts the sampler. With no
+    /// value it only reads the file.
+    func cleanupSet(_ change: CleanupChange) async throws -> CleanupPolicyReport {
+        let report: CleanupPolicyReport = try await reply(change.command)
+        if !change.isEmpty { try await applyHostFile() }
+        return report
+    }
+
+    func pairStart() async throws -> PairCode { try await reply("cleanup pair start") }
+
+    /// Waits up to 15 s for the passkey of the browser.
+    func pairWait() async throws -> PairState { try await reply("cleanup pair wait") }
+
+    /// Pins the received key, when its fingerprint is equal.
+    func pairAccept(_ fingerprint: String) async throws -> CleanupPolicyReport {
+        let report: CleanupPolicyReport = try await reply(
+            "cleanup pair accept \(DiskScanRequest.shellQuote(fingerprint))")
+        try await applyHostFile()
+        return report
+    }
+
+    func pairDrop() async throws {
+        _ = try await session.run("\(bin) cleanup pair drop")
+    }
+
+    private func reply<T: Decodable>(_ command: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await session.run("\(bin) \(command)"))
+    }
+
+    /// The sampler reads the host file only at start.
+    private func applyHostFile() async throws {
+        _ = try? await session.run("\(bin) stop")
+        _ = try await restart()
+    }
+
     func remove() async throws {
         _ = try? await session.run("\(bin) stop")
         do {

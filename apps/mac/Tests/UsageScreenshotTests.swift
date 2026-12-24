@@ -489,8 +489,8 @@ final class UsageScreenshotTests: XCTestCase {
         let none = await plansModel(FakeCleanupPlanAPI())
         let limit = await plansModel(free)
         let view = VStack(alignment: .leading, spacing: 18) {
-            CleanupPlansList(model: none, hostLabel: "mbp", node: host, rescan: {})
-            CleanupPlansList(model: limit, hostLabel: "mbp", node: host, rescan: {})
+            CleanupPlansList(model: none, hostLabel: "mbp", node: host, rescan: {}, recs: [])
+            CleanupPlansList(model: limit, hostLabel: "mbp", node: host, rescan: {}, recs: [])
         }
         .frame(width: 388)
         .padding(16)
@@ -551,8 +551,8 @@ final class UsageScreenshotTests: XCTestCase {
         admin.policy = CleanupPolicy(reported: true, allowCleanup: false, policy: FakeCleanupPlanAPI.readyPolicy.policy)
         let adminOnly = await plansModel(admin)
         let view = VStack(alignment: .leading, spacing: 18) {
-            CleanupPlansList(model: off, hostLabel: "mbp", node: host, rescan: {})
-            CleanupPlansList(model: adminOnly, hostLabel: "mbp", node: host, rescan: {})
+            CleanupPlansList(model: off, hostLabel: "mbp", node: host, rescan: {}, recs: [])
+            CleanupPlansList(model: adminOnly, hostLabel: "mbp", node: host, rescan: {}, recs: [])
         }
         .frame(width: 388)
         .padding(16)

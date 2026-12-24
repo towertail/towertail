@@ -222,7 +222,8 @@ final class CloudInstaller {
         return line
     }
 
-    private func withLifecycle<T>(_ node: Node, _ body: (SamplerLifecycle) async throws -> T) async throws -> T {
+    /// Runs `body` with a sampler of the host over one SSH session.
+    func withLifecycle<T>(_ node: Node, _ body: (SamplerLifecycle) async throws -> T) async throws -> T {
         let session = try await connect(node)
         let upload = self.upload
         let lifecycle = SamplerLifecycle(session: session, enroller: nil, upload: { try await upload(session, $0) },

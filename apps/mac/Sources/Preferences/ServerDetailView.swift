@@ -210,6 +210,9 @@ struct ServerDetailView: View {
                 Toggle("Send working folders", isOn: Binding(get: { draft.sendProcFolders }, set: setSendFolders))
                     .help("The sampler sends the working folder and repository of the top processes. Turn off to keep folder paths on this host.")
                     .disabled(cloudLock != nil)
+                if draft.isCloud {
+                    WebStopRow(node: draft)
+                }
                 if let folderError {
                     Text(folderError).font(.caption).foregroundStyle(.red)
                 }

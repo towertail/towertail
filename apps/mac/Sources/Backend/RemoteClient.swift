@@ -75,6 +75,14 @@ final class RemoteClient {
         _ = try await updateNode(node)
     }
 
+    /// Sets "Allow cleanup" on the server node. Only an admin can.
+    func setAllowCleanup(nodeID: UUID, allow: Bool) async throws {
+        var node = try await getNode(id: nodeID)
+        node.allowCleanup = allow
+        node.rulesOrigin = nil
+        _ = try await updateNode(node)
+    }
+
     /// Sets "Send working folders" on the server node. The sampler of a push
     /// host gets the value in the reply of its next push. It reads the node
     /// first because `PUT` replaces the other fields.
@@ -888,6 +896,8 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     var favorite: Bool
     /// Nil when the server is older than disk scans.
     var allowDiskScan: Bool?
+    /// Only `setAllowCleanup` sends it. A request without it keeps the value of the server.
+    var allowCleanup: Bool?
     /// True keeps the process folders on the host. Nil when the server is
     /// older than the switch; an update with nil keeps the stored value.
     var hideProcFolders: Bool?
@@ -908,7 +918,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, displayName, kind, sshUser, sshHost, tags, enabled
         case iconOnWarn, iconOnCritical, notifyOnWarn, notifyOnCritical
-        case customThresholds, snoozedUntil, favorite, allowDiskScan, hideProcFolders
+        case customThresholds, snoozedUntil, favorite, allowDiskScan, allowCleanup, hideProcFolders
         case customLongProc, ignoredProcs
         case thresholdOverrides, alertOverrides, mutedSignals, rulesOrigin
         case samplerAllows, machineId
@@ -933,6 +943,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
         try c.encodeIfPresent(snoozedUntil, forKey: .snoozedUntil)
         try c.encode(favorite, forKey: .favorite)
         try c.encodeIfPresent(allowDiskScan, forKey: .allowDiskScan)
+        try c.encodeIfPresent(allowCleanup, forKey: .allowCleanup)
         try c.encodeIfPresent(hideProcFolders, forKey: .hideProcFolders)
         try c.encodeIfPresent(customLongProc, forKey: .customLongProc)
         try c.encodeIfPresent(ignoredProcs, forKey: .ignoredProcs)
@@ -968,6 +979,7 @@ extension RemoteNode {
             ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         allowDiskScan = try c.decodeIfPresent(Bool.self, forKey: .allowDiskScan)
+        allowCleanup = try c.decodeIfPresent(Bool.self, forKey: .allowCleanup)
         hideProcFolders = try c.decodeIfPresent(Bool.self, forKey: .hideProcFolders)
         customLongProc = try c.decodeIfPresent(LongProcRule.self, forKey: .customLongProc)
         ignoredProcs = try c.decodeIfPresent([String].self, forKey: .ignoredProcs)

@@ -277,9 +277,12 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
     var maxBytesPerOrder: Int64
     var minApprovers: Int
     var approvers: [Approver]
+    /// The host accepts stops from the web. An older sampler never does.
+    var stopEnabled: Bool
 
     enum CodingKeys: String, CodingKey {
         case v, enabled, os, error, allow, actions, approvers
+        case stopEnabled = "stop_enabled"
         case runsAsRoot = "runs_as_root"
         case maxBytesPerOrder = "max_bytes_per_order"
         case minApprovers = "min_approvers"
@@ -287,7 +290,7 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
 
     init(v: Int = 1, enabled: Bool, os: String = "darwin", runsAsRoot: Bool = false, error: String? = nil,
          allow: [String] = [], actions: [String] = [], maxBytesPerOrder: Int64 = 0, minApprovers: Int = 1,
-         approvers: [Approver] = []) {
+         approvers: [Approver] = [], stopEnabled: Bool = false) {
         self.v = v
         self.enabled = enabled
         self.os = os
@@ -298,6 +301,7 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
         self.maxBytesPerOrder = maxBytesPerOrder
         self.minApprovers = minApprovers
         self.approvers = approvers
+        self.stopEnabled = stopEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -312,6 +316,7 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
         maxBytesPerOrder = try c.decodeIfPresent(Int64.self, forKey: .maxBytesPerOrder) ?? 0
         minApprovers = try c.decodeIfPresent(Int.self, forKey: .minApprovers) ?? 1
         approvers = try c.decodeIfPresent([Approver].self, forKey: .approvers) ?? []
+        stopEnabled = try c.decodeIfPresent(Bool.self, forKey: .stopEnabled) ?? false
     }
 }
 
@@ -330,32 +335,26 @@ struct CleanupPolicy: Codable, Sendable, Equatable {
         case updatedTs = "updated_ts"
     }
 
-    static let initCommand = "towertail-sampler cleanup init"
-    static let trustCommand = "towertail-sampler cleanup trust"
-
     /// What stops an order on this host. Nil: nothing.
     var block: CleanupPolicyBlock? {
         var reason: String?
-        var command: String?
+        var canSetUp = true
         if !reported || policy == nil {
             reason = "the host sent no cleanup policy"
-            command = Self.initCommand
         } else if let p = policy {
             if let e = p.error, !e.isEmpty {
                 reason = "the host file of cleanup is bad (\(e))"
-                command = Self.initCommand
             } else if p.runsAsRoot {
                 reason = "the sampler runs as root, and cleanup does not run as root"
+                canSetUp = false
             } else if !p.enabled {
                 reason = "cleanup is off in the host file"
-                command = Self.initCommand
             } else if p.approvers.isEmpty {
                 reason = "the host trusts no approver key"
-                command = Self.trustCommand
             }
         }
         if reason == nil && allowCleanup { return nil }
-        return CleanupPolicyBlock(hostReason: reason, command: command, needsAdmin: !allowCleanup)
+        return CleanupPolicyBlock(hostReason: reason, canSetUp: canSetUp, needsAdmin: !allowCleanup)
     }
 }
 
@@ -363,8 +362,8 @@ struct CleanupPolicy: Codable, Sendable, Equatable {
 struct CleanupPolicyBlock: Equatable, Sendable {
     /// The problem on the host. Nil: the host is ready.
     var hostReason: String?
-    /// The command to run on the host. Nil: no command helps.
-    var command: String?
+    /// The setup of the app can repair it.
+    var canSetUp = true
     /// An admin must turn on "Allow cleanup" for the host in the web settings.
     var needsAdmin: Bool
 

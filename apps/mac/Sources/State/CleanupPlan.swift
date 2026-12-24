@@ -336,6 +336,7 @@ protocol CleanupPlanAPI: AnyObject {
     /// A signed order (docs/wire.md §3.6). The app only reads it.
     func cleanupOrder(id: UUID) async throws -> CleanupOrder
     func cleanupPolicy(nodeID: UUID) async throws -> CleanupPolicy
+    func setAllowCleanup(nodeID: UUID, allow: Bool) async throws
 }
 
 /// `cleanup_plan_updated` and `cleanup_order_updated` frames of the stream, for each node.
@@ -417,7 +418,7 @@ struct CleanupPlanReview: Equatable {
 @MainActor
 final class CleanupPlansModel {
     let nodeID: UUID
-    @ObservationIgnored private let api: any CleanupPlanAPI
+    @ObservationIgnored let api: any CleanupPlanAPI
     @ObservationIgnored private let feed: CleanupPlanFeed?
     @ObservationIgnored let now: () -> Date
     /// The web app. An admin approves an order there with a passkey.
