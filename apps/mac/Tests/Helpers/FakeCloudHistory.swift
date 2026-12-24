@@ -102,9 +102,7 @@ final class FakeCloudLoader: CloudHistoryLoader {
     /// A request with one of these names fails with 400, as an older server does.
     var rejectedMetrics: Set<String> = []
     private(set) var detailRequests: [AgentKey] = []
-    private(set) var stopRequests: [TreeStopTarget] = []
     var agentDetailResult: Result<AgentDetail, Error> = .failure(FakeCloudError.missing)
-    var stopError: Error?
     /// Builds the points of a metric for a window. It wins over `windowSeries`.
     var windowProvider: ((String, ClosedRange<Date>, Duration) -> [(Date, Double)])?
     var snapshotProvider: ((ProcBucket) -> RemoteProcessSnapshot)?
@@ -179,11 +177,6 @@ extension FakeCloudLoader {
     func agentDetail(host: UUID, key: AgentKey) async throws -> AgentDetail {
         detailRequests.append(key)
         return try agentDetailResult.get()
-    }
-
-    func stopTree(host: UUID, target: TreeStopTarget) async throws {
-        stopRequests.append(target)
-        if let stopError { throw stopError }
     }
 }
 

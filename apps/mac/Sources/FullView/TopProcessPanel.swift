@@ -92,7 +92,7 @@ struct TopProcessPanel: View {
         .wbCard(fill: WB.sidebar)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .processKillFlow(node: node, target: $killTarget)
+        .stopProcessSheet(node: node, target: $killTarget)
     }
 
     private var loadBar: some View {

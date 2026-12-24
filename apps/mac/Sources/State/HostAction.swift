@@ -17,6 +17,8 @@ struct HostActionCopy: Equatable, Sendable {
     /// Nil gives the general connect texts.
     var connectTitle: String? = nil
     var connectText: String? = nil
+    /// A narrow dialog with a red approve button.
+    var destructive = false
 }
 
 /// The button that repairs a failed action.

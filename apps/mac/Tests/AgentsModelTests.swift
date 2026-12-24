@@ -136,65 +136,59 @@ final class AgentsModelTests: XCTestCase {
         XCTAssertEqual(m.detailErrors[alpha], "process is gone")
     }
 
-    func testStopSelectsParentAndSetsResult() async throws {
+    func testStopSelectsParent() async throws {
         let client = FakeAgentHostClient()
         client.stopResult = .stopped(3)
         let m = model()
         m.attach(client, host: host)
         let id = AgentRowID.session(alpha)
         m.select(id)
-        m.confirmStop = id
-        await m.stop(id, in: tree)
+        try await m.stop(id, in: tree)
         XCTAssertEqual(client.stops.map(\.pid), [alpha.pid])
         XCTAssertEqual(client.stops.first?.start, alpha.start)
         XCTAssertEqual(m.selected, tree.parent(of: id))
-        XCTAssertEqual(m.stopResult?.outcome, .stopped(3))
-        XCTAssertEqual(m.stopResult?.text, "Stopped 3 processes.")
-        XCTAssertNil(m.confirmStop)
         XCTAssertEqual(m.notice, "Stopped 3 processes.")
     }
 
-    func testStopFailureKeepsSelection() async {
+    func testStopQuestionRunsAfterTheApprovalAndShowsTheFailure() async throws {
         let client = FakeAgentHostClient()
-        client.stopResult = .failure("process was reused")
+        let refused = HostActionError(reason: "process was reused", fix: .retry)
+        client.stopResult = .failure(refused)
         let m = model()
         m.attach(client, host: host)
         let id = AgentRowID.session(alpha)
         m.select(id)
-        await m.stop(id, in: tree)
+        let action = try XCTUnwrap(m.stopAction(id, in: tree, node: .localMac(), cloud: nil))
+        XCTAssertTrue(client.stops.isEmpty)
+        await action.approve()
+        XCTAssertEqual(action.phase, .failed(refused))
         XCTAssertEqual(m.selected, id)
-        XCTAssertEqual(m.stopResult?.text, "process was reused")
     }
 
     func testStopNeedsStartTimeAndClient() async throws {
         let m = model()
         XCTAssertFalse(m.canStop)
-        await m.stop(.session(alpha), in: tree)
-        XCTAssertNil(m.stopResult)
+        do {
+            try await m.stop(.session(alpha), in: tree)
+            XCTFail("expected an error")
+        } catch {}
         let driver = tree.roots[0].id
         XCTAssertNil(m.stopTarget(driver, in: tree))
         XCTAssertEqual(m.stopTarget(.session(alpha), in: tree)?.count, 1 + tree.node(.session(alpha))!.descendantCount)
     }
 
-    func testSelectingOtherRowClosesConfirm() {
+    func testNewHostOrNewSSHMakesANewClient() {
         let m = model()
-        m.select(.session(alpha))
-        m.confirmStop = .session(alpha)
-        m.select(.idle)
-        XCTAssertNil(m.confirmStop)
-    }
-
-    func testNewHostDropsClientState() {
-        let m = model()
-        m.attach(FakeAgentHostClient(), host: host)
-        m.confirmStop = .idle
         var made = 0
-        m.ensureClient(host: host) { made += 1; return nil }
+        func ensure(_ id: UUID, ssh: Bool) { m.ensureClient(host: id, ssh: ssh) { made += 1; return nil } }
+        m.attach(FakeAgentHostClient(), host: host)
+        ensure(host, ssh: false)
         XCTAssertEqual(made, 0)
-        m.ensureClient(host: UUID()) { made += 1; return nil }
+        ensure(host, ssh: true)
         XCTAssertEqual(made, 1)
+        ensure(UUID(), ssh: true)
+        XCTAssertEqual(made, 2)
         XCTAssertFalse(m.canStop)
-        XCTAssertNil(m.confirmStop)
     }
 
     func testFocusSelectsSessionOnSync() {

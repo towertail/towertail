@@ -40,7 +40,7 @@ struct ProcessTable: View {
     @State private var lastRequestedT: Date?
     @State private var pendingTask: Task<Void, Never>?
 
-    /// Row the user has chosen to kill. The kill flow shows the dialog.
+    /// Row the user has chosen to stop.
     @State private var killCandidate: KillTarget?
 
     /// Target ≈ 5fps to match the chart's render throttle. Ingests can
@@ -65,7 +65,7 @@ struct ProcessTable: View {
                             pid: r.pid,
                             name: r.name,
                             canKill: node != nil,
-                            onKill: { killCandidate = KillTarget(pid: r.pid, name: r.name) }
+                            onKill: { killCandidate = KillTarget(pid: r.pid, name: r.name, start: sample(pid: r.pid)?.startTS) }
                         )
                     }
                     .width(min: 72, ideal: 88)
@@ -150,7 +150,7 @@ struct ProcessTable: View {
         }
         .onChange(of: effectiveAt) { _, _ in refresh(force: false) }
         .onDisappear { pendingTask?.cancel() }
-        .processKillFlow(node: node, target: $killCandidate)
+        .stopProcessSheet(node: node, target: $killCandidate)
     }
 
     private func sample(pid: Int32) -> ProcSample? {
@@ -178,7 +178,9 @@ struct ProcessTable: View {
         }
         if node != nil {
             Divider()
-            Button("Kill process…") { killCandidate = KillTarget(pid: row.pid, name: row.name) }
+            Button("Kill process…") {
+                killCandidate = KillTarget(pid: row.pid, name: row.name, start: sample(pid: row.pid)?.startTS)
+            }
         }
     }
 

@@ -418,13 +418,9 @@ final class FullViewModel {
         }
     }
 
-    /// Esc closes the stop confirm first, then the process panel, then the pin.
+    /// Esc closes the process panel first, then the pin.
     /// Returns false when it did nothing.
     func handleEscape() -> Bool {
-        if agents.confirmStop != nil {
-            agents.confirmStop = nil
-            return true
-        }
         if openProcess != nil {
             openProcess = nil
             return true

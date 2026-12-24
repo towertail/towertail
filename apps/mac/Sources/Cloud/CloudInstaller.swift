@@ -4,7 +4,7 @@ import Observation
 /// Sets the host switches of a sampler. `CloudInstaller` is the real one.
 @MainActor
 protocol SamplerSwitchSetter: AnyObject {
-    func allow(node: Node, diskScan: Bool?, control: Bool?) async throws -> String
+    func allowDiskScan(node: Node, on: Bool) async throws -> String
 }
 
 extension CloudInstaller: SamplerSwitchSetter {}
@@ -203,15 +203,12 @@ final class CloudInstaller {
         try await withLifecycle(node) { try await $0.restart() }
     }
 
-    /// Sets the host switches of the sampler over SSH. Nil keeps a switch.
-    /// It notes the switches on the host link, for a server that does not know them.
-    func allow(node: Node, diskScan: Bool?, control: Bool?) async throws -> String {
-        let line = try await withLifecycle(node) { try await $0.allow(diskScan: diskScan, control: control) }
+    /// Sets the disk scan switch of the sampler over SSH. It notes the
+    /// switch on the host link, for a server that does not know it.
+    func allowDiskScan(node: Node, on: Bool) async throws -> String {
+        let line = try await withLifecycle(node) { try await $0.allowDiskScan(on) }
         Logger.shared.info("sampler switches set: \(line)", category: "cloud", hostID: node.id, host: node.displayName)
-        updateCloud(node.id) { link in
-            if let diskScan { link.setAllowedOverSSH(.diskScan, diskScan) }
-            if let control { link.setAllowedOverSSH(.control, control) }
-        }
+        updateCloud(node.id) { $0.setAllowedOverSSH(.diskScan, on) }
         return line
     }
 
@@ -303,8 +300,7 @@ final class CloudInstaller {
             let current = nodes.node(withId: id) ?? node
             let line = try await lifecycle.start(
                 enrollment: enrollment,
-                allowDiskScan: current.allowDiskScan || current.samplerAllows(.diskScan) == true,
-                allowControl: current.samplerAllows(.control) == true
+                allowDiskScan: current.allowDiskScan || current.samplerAllows(.diskScan) == true
             )
             set(id, .start, .done(line))
         } catch {

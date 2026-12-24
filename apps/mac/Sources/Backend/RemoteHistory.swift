@@ -541,10 +541,6 @@ final class RemoteHistoryLoader: CloudHistoryLoader {
     func agentDetail(host: UUID, key: AgentKey) async throws -> AgentDetail {
         try await cache.agentDetail(host, key: key)
     }
-
-    func stopTree(host: UUID, target: TreeStopTarget) async throws {
-        try await cache.stopTree(host, target: target)
-    }
 }
 
 @MainActor

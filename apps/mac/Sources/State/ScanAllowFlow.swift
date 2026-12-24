@@ -69,7 +69,7 @@ final class ScanAllowFlow {
         guard viaSSH, let switches else { return }
         step = .host(on: on)
         do {
-            _ = try await switches.allow(node: node, diskScan: on, control: nil)
+            _ = try await switches.allowDiskScan(node: node, on: on)
         } catch {
             let done = server ? "The server switch is \(on ? "on" : "off"). " : ""
             self.error = "\(done)Towertail could not turn \(on ? "on" : "off") \(SamplerSwitch.diskScan.flag) on \(node.displayName) over SSH: \(error.localizedDescription)"

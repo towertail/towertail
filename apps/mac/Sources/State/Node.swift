@@ -40,12 +40,10 @@ struct CloudLink: Codable, Equatable, Sendable {
 
 /// A host switch of the sampler. Only the host can turn it on.
 enum SamplerSwitch: String, Sendable, CaseIterable {
-    case control
     case diskScan = "disk_scan"
 
     var flag: String {
         switch self {
-        case .control: return "--allow-control"
         case .diskScan: return "--allow-disk-scan"
         }
     }
@@ -330,6 +328,12 @@ struct Node: Codable, Identifiable, Equatable, Sendable {
         case .cloud:
             return "cloud"
         }
+    }
+
+    /// A command as the app runs it, for "Show details".
+    func sshDetails(_ command: String) -> String {
+        guard hasSSH else { return command }
+        return "ssh \(sshPort.map { "-p \($0) " } ?? "")\(userAtHost)\n\(command)"
     }
 
     /// `ssh://[user@]host[:port]`. The port is set only when `sshPort` has a value.

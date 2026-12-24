@@ -42,7 +42,7 @@ struct HostActionSheet: View {
     private var host: String { model.node.displayName }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: copy.destructive ? .center : .leading, spacing: 10) {
             switch model.phase {
             case .ask: ask
             case .connect: needsConnection
@@ -51,8 +51,9 @@ struct HostActionSheet: View {
             case .failed(let error): failed(error)
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 16)
-        .frame(width: 480, alignment: .leading)
+        .multilineTextAlignment(copy.destructive ? .center : .leading)
+        .padding(.horizontal, copy.destructive ? 16 : 18).padding(.vertical, 16)
+        .frame(width: copy.destructive ? 300 : 480)
         .fixedSize(horizontal: false, vertical: true)
         .interactiveDismissDisabled(model.phase == .running)
         .sheet(item: $connect) { m in
@@ -66,8 +67,8 @@ struct HostActionSheet: View {
     @ViewBuilder private var ask: some View {
         title(copy.title)
         message(copy.text)
-        HStack(spacing: 8) {
-            primary(copy.approve) { approve() }
+        buttons {
+            primary(copy.approve, danger: copy.destructive) { approve() }
             secondary(copy.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
         }
         Divider()
@@ -78,7 +79,7 @@ struct HostActionSheet: View {
         title(copy.connectTitle ?? "Connect to \(host) to continue")
         message(copy.connectText
             ?? "This Mac has no SSH connection to \(host). Add the connection one time. Then Towertail continues.")
-        HStack(spacing: 8) {
+        buttons {
             primary("Connect over SSH") { openConnect() }
             secondary(copy.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
         }
@@ -98,8 +99,8 @@ struct HostActionSheet: View {
             title(copy.done)
         }
         if !copy.doneText.isEmpty { message(copy.doneText) }
-        HStack {
-            Spacer()
+        buttons {
+            if !copy.destructive { Spacer() }
             secondary("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
     }
@@ -110,7 +111,7 @@ struct HostActionSheet: View {
             title(failedTitle(error.fix))
         }
         message(error.reason)
-        HStack(spacing: 8) {
+        buttons {
             switch error.fix {
             case .retry:
                 primary("Try again") { approve() }
@@ -128,10 +129,10 @@ struct HostActionSheet: View {
                 primary("Use a password") { openConnect(password: true) }
                 secondary("Try again") { approve() }
             }
-            Spacer()
+            if !copy.destructive { Spacer() }
             secondary("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
-        if !error.output.isEmpty {
+        if !error.output.isEmpty, error.output != error.reason {
             Divider()
             HostDetails(label: "Show the output", text: error.output)
         }
@@ -153,12 +154,26 @@ struct HostActionSheet: View {
         Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func primary(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label, action: action).buttonStyle(UsageAccentButtonStyle()).keyboardShortcut(.defaultAction)
+    private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let layout = copy.destructive ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout { content() }
+    }
+
+    @ViewBuilder private func primary(_ label: String, danger: Bool = false, action: @escaping () -> Void) -> some View {
+        if danger {
+            // No default action: Return must not stop a process.
+            Button(action: action) { wide(label) }.buttonStyle(UsageDangerButtonStyle())
+        } else {
+            Button(action: action) { wide(label) }.buttonStyle(UsageAccentButtonStyle()).keyboardShortcut(.defaultAction)
+        }
     }
 
     private func secondary(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label, action: action).buttonStyle(UsageSecondaryButtonStyle())
+        Button(action: action) { wide(label) }.buttonStyle(UsageSecondaryButtonStyle())
+    }
+
+    private func wide(_ label: String) -> some View {
+        Text(label).frame(maxWidth: copy.destructive ? .infinity : nil)
     }
 
     private func approve() {

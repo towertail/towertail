@@ -561,17 +561,6 @@ final class RemoteClient {
         try decodeJob(try await agentCall("GET", "/v1/agents/details/\(id.uuidString)"))
     }
 
-    /// Asks the sampler to stop a process. With `tree`, it stops the children too.
-    /// The start time guards against a reused pid. The server gives no result (202).
-    func killProcess(nodeID: UUID, pid: Int32, start: Date?, tree: Bool, graceS: Int) async throws {
-        var query = [URLQueryItem(name: "pid", value: String(pid))]
-        if let start { query.append(URLQueryItem(name: "start_ts", value: SampleCodec.formatRFC3339UTC(start))) }
-        if tree {
-            query += [URLQueryItem(name: "tree", value: "1"), URLQueryItem(name: "grace_s", value: String(graceS))]
-        }
-        _ = try await agentCall("POST", "/v1/nodes/\(nodeID.uuidString)/kill-process", query: query)
-    }
-
     private static func agentQuery(_ pid: Int32, _ start: Date) -> [URLQueryItem] {
         [
             URLQueryItem(name: "pid", value: String(pid)),
@@ -584,8 +573,7 @@ final class RemoteClient {
     }
 
     /// A 403 gives `AgentClientError.notAllowed` with the text of the server.
-    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`,
-    /// a 409 `sampler_control_off` gives `AgentClientError.controlOff`.
+    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`.
     private func agentCall(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
         var full = path
         if !query.isEmpty {
@@ -601,8 +589,6 @@ final class RemoteClient {
             throw AgentClientError.notAllowed(Self.errorMessage(data) ?? "Your role does not allow this.")
         case 409 where Self.errorCode(data) == "sampler_too_old":
             throw AgentClientError.samplerTooOld
-        case 409 where Self.errorCode(data) == "sampler_control_off":
-            throw AgentClientError.controlOff
         default:
             throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
         }

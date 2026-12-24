@@ -16,15 +16,11 @@ final class AgentsModel {
     /// The detail of the followed session. Its rows replace the process rows of the session.
     private(set) var details: [AgentKey: AgentDetail] = [:]
     private(set) var detailErrors: [AgentKey: String] = [:]
-    /// The row with the open stop confirm.
-    var confirmStop: AgentRowID?
-    private(set) var stopping = false
-    private(set) var stopResult: AgentStopReport?
-
     @ObservationIgnored private var knownDrivers: Set<AgentRowID> = []
     @ObservationIgnored private var seeded = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var hostID: UUID?
+    @ObservationIgnored private var hostHasSSH = false
     @ObservationIgnored private var loadedAt: [AgentKey: Date] = [:]
     /// A session to select when its row exists, for example from a notification.
     private(set) var pendingFocus: AgentKey?
@@ -102,8 +98,6 @@ final class AgentsModel {
     /// `reveal` opens all ancestors (path links, "Heaviest" link).
     func select(_ id: AgentRowID?, reveal: Bool = false, in tree: AgentTree? = nil) {
         selected = id
-        if confirmStop != id { confirmStop = nil }
-        if stopResult?.id != id { stopResult = nil }
         guard reveal, let id, let tree else { return }
         for n in tree.path(to: id).dropLast() { expanded.insert(n.id) }
     }
@@ -154,20 +148,19 @@ final class AgentsModel {
 
     // MARK: Host client and detail
 
-    /// Sets the client of a host. A new host drops the detail and the confirm.
+    /// Sets the client of a host. A new host drops the detail.
     func attach(_ client: (any AgentHostClient)?, host: UUID) {
         hostID = host
         self.client = client
         details = [:]
         detailErrors = [:]
         loadedAt = [:]
-        confirmStop = nil
-        stopResult = nil
     }
 
-    /// Makes the client the first time, and again after a host swap.
-    func ensureClient(host: UUID, make: () -> (any AgentHostClient)?) {
-        guard hostID != host else { return }
+    /// Makes the client the first time, and again after a host swap or a new SSH connection.
+    func ensureClient(host: UUID, ssh: Bool, make: () -> (any AgentHostClient)?) {
+        guard hostID != host || hostHasSSH != ssh else { return }
+        hostHasSSH = ssh
         attach(make(), host: host)
     }
 
@@ -217,22 +210,31 @@ final class AgentsModel {
 
     func stopPreview(_ target: TreeStopTarget) -> String { client?.stopPreview(target) ?? "" }
 
-    /// Stops the row and all rows under it. A good stop selects the parent row.
-    func stop(_ id: AgentRowID, in tree: AgentTree) async {
-        guard let client, !stopping, let target = stopTarget(id, in: tree) else { return }
-        stopping = true
-        let outcome = await ProcessKiller.stopTree(target, client: client)
-        stopping = false
-        confirmStop = nil
-        let report = AgentStopReport(id: id, name: target.name, outcome: outcome)
-        if case .failure = outcome {
-            stopResult = report
-            return
+    /// The question before the stop of a row and all rows under it.
+    func stopAction(_ id: AgentRowID, in tree: AgentTree, node: Node, cloud: (any CloudHistoryLoader)?) -> HostActionModel? {
+        guard let target = stopTarget(id, in: tree) else { return nil }
+        let copy = HostActionCopy.stop(target.name, count: target.count, host: node.displayName,
+                                       details: stopPreview(target))
+        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { now in
+            // A new SSH connection needs a new client.
+            if now != node { self.client = makeAgentHostClient(for: now, cloud: cloud) }
+            try await self.stop(id, in: tree)
         }
-        if let key = detailKey(of: id, in: tree) { details[key] = nil }
-        select(tree.parent(of: id))
-        stopResult = report
-        show(report.text)
+    }
+
+    /// Stops the row and all rows under it. A good stop selects the parent row.
+    func stop(_ id: AgentRowID, in tree: AgentTree) async throws {
+        guard let client, let target = stopTarget(id, in: tree) else {
+            throw HostActionError(reason: "Load the list again.", fix: .retry)
+        }
+        switch await ProcessKiller.stopTree(target, client: client) {
+        case .failure(let error):
+            throw error
+        case .stopped(let n):
+            if let key = detailKey(of: id, in: tree) { details[key] = nil }
+            select(tree.parent(of: id))
+            show(n == 0 ? "\(target.name) had already ended." : "Stopped \(n) \(n == 1 ? "process" : "processes").")
+        }
     }
 
     // MARK: Copy
@@ -256,22 +258,4 @@ final class AgentsModel {
             self?.notice = nil
         }
     }
-}
-
-/// The result of a stop, for the panel and the toast.
-struct AgentStopReport: Equatable {
-    let id: AgentRowID
-    let name: String
-    let outcome: TreeStopOutcome
-
-    var text: String {
-        switch outcome {
-        case .stopped(0): return "\(name) had already ended."
-        case .stopped(let n): return "Stopped \(Self.processes(n))."
-        case .sent(let n): return "Stop sent to \(Self.processes(n))."
-        case .failure(let message): return message
-        }
-    }
-
-    static func processes(_ n: Int) -> String { "\(n) \(n == 1 ? "process" : "processes")" }
 }

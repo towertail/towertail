@@ -72,12 +72,13 @@ final class CloudInstallerTests: XCTestCase {
         var on = node!
         on.allowDiskScan = true
         on.cloud = CloudLink(enrolledAt: Date())
-        on.cloud?.samplerAllows = ["control"]
+        on.cloud?.samplerAllows = ["disk_scan"]
         nodes.update(on)
         let installer = installer { _, _ in "1.14.0+abc" }
         await installer.run(nodes: [on])
         let start = try XCTUnwrap(session.commands.first { $0.contains("--endpoint") })
-        XCTAssertTrue(start.contains("--allow-disk-scan --allow-control"), start)
+        XCTAssertTrue(start.contains("--allow-disk-scan"), start)
+        XCTAssertFalse(start.contains("--allow-control"), start)
     }
 
     func testAllowSetsTheSwitchAndNotesIt() async throws {
@@ -86,12 +87,12 @@ final class CloudInstallerTests: XCTestCase {
         linked.cloud = CloudLink(enrolledAt: Date())
         nodes.update(linked)
         let installer = installer { _, _ in nil }
-        _ = try await installer.allow(node: linked, diskScan: true, control: nil)
+        _ = try await installer.allowDiskScan(node: linked, on: true)
         XCTAssertTrue(session.commands.last?.hasSuffix("towertail-sampler start --allow-disk-scan") == true)
         XCTAssertTrue(session.closed)
         XCTAssertEqual(nodes.node(withId: node.id)?.samplerAllows(.diskScan), true)
 
-        _ = try await installer.allow(node: linked, diskScan: false, control: nil)
+        _ = try await installer.allowDiskScan(node: linked, on: false)
         XCTAssertTrue(session.commands.last?.hasSuffix("--allow-disk-scan=false") == true)
         XCTAssertNil(nodes.node(withId: node.id)?.samplerAllows(.diskScan))
     }

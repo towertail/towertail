@@ -98,10 +98,6 @@ actor CloudHistoryCache {
         throw AgentClientError.unavailable
     }
 
-    func stopTree(_ id: UUID, target: TreeStopTarget) async throws {
-        try await client.killProcess(nodeID: id, pid: target.pid, start: target.start, tree: true, graceS: Int(target.grace))
-    }
-
     // MARK: Snapshots
 
     private struct SnapshotEntry {

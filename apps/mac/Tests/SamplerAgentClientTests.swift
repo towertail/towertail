@@ -61,7 +61,8 @@ final class SamplerAgentClientTests: XCTestCase {
         let line = #"{"pid":62092,"start_ts":"2026-12-01T14:40:08.000Z","termed":[],"killed":[],"gone":[],"error":"pid 62092 has a new start time"}"#
         session.fail("'kill'", exit(1, stdout: line, stderr: "kill: pid 62092 has a new start time"))
         let outcome = await client(session).stop(target)
-        XCTAssertEqual(outcome, .failure("pid 62092 has a new start time"))
+        XCTAssertEqual(outcome, .failure(HostActionError(
+            reason: "pid 62092 has a new start time", fix: .retry, output: "pid 62092 has a new start time")))
     }
 
     func testDetailGoneGivesFailed() async {
@@ -86,8 +87,8 @@ final class SamplerAgentClientTests: XCTestCase {
             XCTAssertEqual(error as? AgentClientError, .samplerTooOld)
             XCTAssertEqual(error.localizedDescription, "Update the sampler to use this.")
         }
-        let outcome = await client(session).stop(target)
-        XCTAssertEqual(outcome, .failure("Update the sampler to use this."))
+        guard case .failure(let error) = await client(session).stop(target) else { return XCTFail("expected a failure") }
+        XCTAssertEqual(error.fix, .updateSampler)
     }
 
     func testMissingSamplerThrowsBinaryMissing() async {
@@ -117,7 +118,7 @@ final class SamplerAgentClientTests: XCTestCase {
         let c = SamplerAgentClient(node: node, runner: SessionRunner(FakeSamplerSession()))
         XCTAssertEqual(
             c.stopPreview(target),
-            "ssh ops@dev-host '~/.towertail/bin/towertail-sampler kill --pid 62092 --start 2026-12-01T14:40:08.000Z --tree --grace 5'"
+            "ssh ops@dev-host\n~/.towertail/bin/towertail-sampler kill --pid 62092 --start 2026-12-01T14:40:08.000Z --tree --grace 5"
         )
     }
 

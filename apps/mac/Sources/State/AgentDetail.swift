@@ -54,9 +54,7 @@ struct KillResult: Decodable, Sendable, Equatable {
 enum TreeStopOutcome: Sendable, Equatable {
     /// The sampler ran the stop. The count is the processes that got a signal.
     case stopped(Int)
-    /// A cloud stop: the server sends the stop and gives no result.
-    case sent(Int)
-    case failure(String)
+    case failure(HostActionError)
 }
 
 /// What the Agents tab asks of a host: the detail of one session and the tree stop.

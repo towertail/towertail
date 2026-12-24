@@ -32,8 +32,9 @@ struct AgentsTab: View {
         .overlay(alignment: .bottom) { toast }
         .task(id: tree.roots.map(\.id)) { agents.sync(with: tree) }
         .task(id: ChartKey(host: vm.id, end: Self.grid(at ?? Date()), cloud: cloud != nil)) { await loadCloudChart() }
-        .task(id: FollowKey(host: vm.id, session: at == nil ? agents.detailKey(of: agents.selected, in: tree) : nil)) {
-            agents.ensureClient(host: vm.id) { makeAgentHostClient(for: node, cloud: cloud) }
+        .task(id: FollowKey(host: vm.id, ssh: node?.hasSSH == true,
+                            session: at == nil ? agents.detailKey(of: agents.selected, in: tree) : nil)) {
+            agents.ensureClient(host: vm.id, ssh: node?.hasSSH == true) { makeAgentHostClient(for: node, cloud: cloud) }
             if let key = agents.detailKey(of: agents.selected, in: tree), at == nil { await agents.follow(key) }
         }
     }
@@ -41,6 +42,7 @@ struct AgentsTab: View {
     /// Restarts the detail read on a new host or session.
     private struct FollowKey: Hashable {
         let host: UUID
+        let ssh: Bool
         let session: AgentKey?
     }
 
@@ -100,7 +102,7 @@ struct AgentsTab: View {
                     onKey: { key in handle(key, shown) }
                 )
                 Divider().overlay(WB.border)
-                AgentContextPanel(tree: tree, model: agents, hostOS: vm.hostOS, live: at == nil).frame(width: 340)
+                AgentContextPanel(tree: tree, model: agents, node: node, cloud: cloud, live: at == nil).frame(width: 340)
             }
         }
         .background(WB.bg, in: RoundedRectangle(cornerRadius: 12))
