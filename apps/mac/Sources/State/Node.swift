@@ -47,9 +47,6 @@ enum SamplerSwitch: String, Sendable, CaseIterable {
         case .diskScan: return "--allow-disk-scan"
         }
     }
-
-    /// The command for a host that the app cannot reach over SSH.
-    var command: String { "towertail-sampler start \(flag)" }
 }
 
 /// How we authenticate to an SSH host. "Key" covers both on-disk private

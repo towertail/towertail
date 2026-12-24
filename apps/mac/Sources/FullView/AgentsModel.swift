@@ -16,6 +16,7 @@ final class AgentsModel {
     /// The detail of the followed session. Its rows replace the process rows of the session.
     private(set) var details: [AgentKey: AgentDetail] = [:]
     private(set) var detailErrors: [AgentKey: String] = [:]
+    private(set) var reloads = 0
     @ObservationIgnored private var knownDrivers: Set<AgentRowID> = []
     @ObservationIgnored private var seeded = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -157,6 +158,12 @@ final class AgentsModel {
         loadedAt = [:]
     }
 
+    /// Makes the client again, for example after a sampler update.
+    func reload() {
+        hostID = nil
+        reloads += 1
+    }
+
     /// Makes the client the first time, and again after a host swap or a new SSH connection.
     func ensureClient(host: UUID, ssh: Bool, make: () -> (any AgentHostClient)?) {
         guard hostID != host || hostHasSSH != ssh else { return }
@@ -215,7 +222,8 @@ final class AgentsModel {
         guard let target = stopTarget(id, in: tree) else { return nil }
         let copy = HostActionCopy.stop(target.name, count: target.count, host: node.displayName,
                                        details: stopPreview(target))
-        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { now in
+        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { action in
+            let now = action.node
             // A new SSH connection needs a new client.
             if now != node { self.client = makeAgentHostClient(for: now, cloud: cloud) }
             try await self.stop(id, in: tree)

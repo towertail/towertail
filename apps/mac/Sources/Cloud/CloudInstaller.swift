@@ -203,6 +203,16 @@ final class CloudInstaller {
         try await withLifecycle(node) { try await $0.restart() }
     }
 
+    /// Puts the bundled sampler on the host over SSH. A host that does not
+    /// report to Cloud gets the binary only.
+    func updateSampler(node: Node) async throws {
+        guard node.isCloud else {
+            _ = try await SSHBootstrap.pushUpdate(node: node)
+            return
+        }
+        try await withLifecycle(node) { try await $0.updateToBundled() }
+    }
+
     /// Sets the disk scan switch of the sampler over SSH. It notes the
     /// switch on the host link, for a server that does not know it.
     func allowDiskScan(node: Node, on: Bool) async throws -> String {

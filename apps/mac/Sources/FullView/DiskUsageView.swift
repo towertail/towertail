@@ -15,20 +15,29 @@ struct DiskUsageView<Leading: View>: View {
     let via: ScanVia
     /// "~" and the mounts of the host.
     let scopeChoices: [String]
-    /// Server scans: the `allowDiskScan` flag of the node.
-    var allowScan = true
-    /// Server scans: the sampler switch. Nil when unknown.
-    var hostAllows: Bool?
-    /// Server scans: sets the server switch and, over SSH, the sampler switch.
-    var scanFlow: ScanAllowFlow?
-    /// Server scans: sets `allowDiskScan` on the node.
-    var onAllowScans: (() async throws -> Void)?
+    /// Server scans: the switches of the node.
+    var scans: DiskScanAccess?
+    /// Server scans: the approval that turns scans on.
+    var scanAction: HostActionModel?
     /// The daily scan of a node that the server keeps (remote mode or a Cloud host).
     var daily: DailyScanModel?
     /// The cleanup plans of a node that the server keeps (remote mode or a Cloud host).
     var plans: CleanupPlansModel?
     /// The sub-tab picker, at the start of the toolbar row.
     @ViewBuilder var leading: () -> Leading
+
+    @State private var turnOff: HostActionModel?
+
+    private var allowScan: Bool { scans?.node.allowDiskScan ?? true }
+
+    /// The daily scan card and menu turn scans on only when no SSH connection is missing.
+    private var onAllowScans: (() async throws -> Void)? {
+        guard let scans, !scans.needsSSH || scans.node.hasSSH else { return nil }
+        return {
+            try await scans.set(true, node: scans.node)
+            model.clearScansOff()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -48,6 +57,7 @@ struct DiskUsageView<Leading: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 6)
         .overlay(alignment: .bottom) { toast }
+        .sheet(item: $turnOff) { HostActionSheet(model: $0) }
         .task(id: ObjectIdentifier(model)) { await model.attach() }
         .task(id: dailyReloadKey) {
             if via == .server { await daily?.load() }
@@ -84,16 +94,19 @@ struct DiskUsageView<Leading: View>: View {
         }
     }
 
-    /// Remote mode: the server or the sampler does not allow scans.
+    private var scansOff: Bool { via == .server && (model.scansOff || scans?.isOff == true) }
+
+    /// The approval shows while scans are off, and until it has a result.
     private var showOptIn: Bool {
-        via == .server && !model.isRunning && (!allowScan || model.scansOff != nil || hostOff)
+        guard !model.isRunning, let scanAction else { return false }
+        switch scanAction.phase {
+        case .ask, .done: return scansOff
+        case .connect, .running, .failed: return true
+        }
     }
 
-    /// The sampler switch is off. For a host that the app reaches over SSH,
-    /// unknown counts as off until the app sets the switch.
-    private var hostOff: Bool {
-        hostAllows == false || (scanFlow?.viaSSH == true && hostAllows != true)
-    }
+    /// The approval is done, and the first scan sent no progress yet.
+    private var scanStarts: Bool { scanAction?.phase == .done && model.progress == nil }
 
     // MARK: Toolbar
 
@@ -112,28 +125,23 @@ struct DiskUsageView<Leading: View>: View {
             } else {
                 Button(model.record == nil ? "Scan" : "Rescan") { model.start() }
                     .buttonStyle(UsagePrimaryButtonStyle())
-                    .disabled(via == .server && (!allowScan || hostOff) || model.refreshing != nil)
+                    .disabled(via == .server && scans?.isOff == true || model.refreshing != nil)
             }
-            if via == .server, allowScan, let scanFlow { scanMenu(scanFlow) }
+            if via == .server, allowScan, let scans { scanMenu(scans) }
         }
         .frame(height: 36)
     }
 
-    private func scanMenu(_ flow: ScanAllowFlow) -> some View {
+    private func scanMenu(_ scans: DiskScanAccess) -> some View {
         Menu {
-            Button("Turn off disk scans") {
-                Task {
-                    do { try await flow.disallow() } catch { model.notice = flow.error }
-                }
-            }
+            Button("Turn off disk scans…") { turnOff = scans.turnOffAction() }
         } label: {
             Image(systemName: "ellipsis")
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(flow.busy || model.isRunning)
-        .help(flow.viaSSH ? "Turn off disk scans in the server and in the sampler" : "Turn off disk scans in the server")
+        .disabled(model.isRunning)
     }
 
     private var scopeMenu: some View {
@@ -321,12 +329,17 @@ struct DiskUsageView<Leading: View>: View {
 
     private var leftCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if model.isRunning && !model.showPrevious {
+            if model.isRunning && !model.showPrevious && !scanStarts {
                 ScanningPanel(model: model, host: vm.hostname, via: via, scopeLabel: scopeLabel(model.scope))
-            } else if showOptIn {
-                ScanOptInPanel(nodeAllows: allowScan, hostAllows: hostAllows, samplerOff: model.samplerOff,
-                               host: vm.hostname, message: model.scansOff, flow: scanFlow,
-                               onAllowed: { model.clearScansOff() }, onScan: { model.start() })
+            } else if let scanAction, showOptIn || (model.isRunning && !model.showPrevious) {
+                HostActionSheet(model: scanAction)
+                    .padding(18)
+                    .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(UsagePalette.border))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.needsNewSampler, case .failed = model.phase {
+                UpdateSamplerCard(node: scans?.node ?? model.node) { model.start() }
+                    .padding(4)
             } else if case .failed(let msg) = model.phase {
                 message(title: "The scan failed", text: msg, danger: true)
             } else if model.result != nil {

@@ -217,15 +217,20 @@ struct SamplerLifecycle: Sendable {
         _ = try await restart()
     }
 
+    /// Puts the bundled sampler on the host and starts it again.
+    func updateToBundled() async throws {
+        let triple = try await triple()
+        guard let file = binary(triple) else {
+            throw LifecycleError.unsupportedHost("no bundled sampler for \(triple)")
+        }
+        try await update(binary: file)
+    }
+
     /// Sets the disk scan switch and restarts the sampler when it changes.
     /// An older sampler gets the bundled binary first.
     func allowDiskScan(_ on: Bool) async throws -> String {
         if Self.lacksSwitches(try? await status().version) {
-            let triple = try await triple()
-            guard let file = binary(triple) else {
-                throw LifecycleError.unsupportedHost("no bundled sampler for \(triple)")
-            }
-            try await update(binary: file)
+            try await updateToBundled()
             let have = try? await status().version
             if Self.lacksSwitches(have) { throw LifecycleError.samplerTooOld(have) }
         }

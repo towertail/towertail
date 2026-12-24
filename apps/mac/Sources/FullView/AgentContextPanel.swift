@@ -180,6 +180,9 @@ struct AgentContextPanel: View {
                 Text("The full process tree is not available: \(error)")
                     .font(.system(size: 11.5)).foregroundStyle(WB.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if error == AgentClientError.samplerTooOld.errorDescription, let node {
+                    UpdateSamplerCard(node: node) { model.reload() }
+                }
             } else if live, model.canStop, model.details[key] == nil {
                 Text("Reading the full process tree…").font(.system(size: 11.5)).foregroundStyle(WB.muted)
             }

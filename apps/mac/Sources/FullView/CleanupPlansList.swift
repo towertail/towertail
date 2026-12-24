@@ -5,6 +5,9 @@ import SwiftUI
 struct CleanupPlansList: View {
     @Bindable var model: CleanupPlansModel
     let hostLabel: String
+    let node: Node
+    /// Scans again, after a sampler update.
+    let rescan: @MainActor () -> Void
 
     /// Rows that show before "Show all".
     static let shortCount = 2
@@ -70,6 +73,9 @@ struct CleanupPlansList: View {
             }
             if let error = model.error, model.review == nil {
                 Text(error).font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
+            }
+            if model.needsNewSampler {
+                UpdateSamplerCard(node: node) { rescan() }
             }
         }
     }

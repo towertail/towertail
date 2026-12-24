@@ -15,8 +15,8 @@ final class HostActionTests: XCTestCase {
     }
 
     private func model(_ node: Node, needsSSH: Bool = true, _ runs: Runs) -> HostActionModel {
-        HostActionModel(node: node, copy: copy, needsSSH: needsSSH) { node in
-            runs.nodes.append(node)
+        HostActionModel(node: node, copy: copy, needsSSH: needsSSH) { action in
+            runs.nodes.append(action.node)
             if !runs.errors.isEmpty { throw runs.errors.removeFirst() }
         }
     }
@@ -70,6 +70,39 @@ final class HostActionTests: XCTestCase {
         let runs = Runs()
         let model = model(cloud, needsSSH: false, runs)
         await model.approve()
+        XCTAssertEqual(model.phase, .done)
+    }
+
+    func testUpdateRunsFirstThenTheActionAgain() async {
+        let runs = Runs()
+        runs.errors = [AgentClientError.samplerTooOld]
+        let model = model(ssh, runs)
+        await model.approve()
+        guard case .failed(let error) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(error.fix, .updateSampler)
+
+        var actionsBeforeUpdate = 0
+        await model.approve(updating: { _ in actionsBeforeUpdate = runs.nodes.count })
+
+        XCTAssertEqual(actionsBeforeUpdate, 1)
+        XCTAssertEqual(runs.nodes.count, 2)
+        XCTAssertEqual(model.phase, .done)
+    }
+
+    func testUpdateSamplerCardActionStopsWhenTheUpdateFails() async {
+        var repeats = 0
+        var fails = true
+        let model = HostActionModel.updateSampler(
+            node: ssh,
+            update: { _ in if fails { throw RemoteCommandFailed(exitCode: 1, stderr: "no space") } },
+            then: { repeats += 1 })
+
+        await model.approve()
+        XCTAssertEqual(repeats, 0)
+
+        fails = false
+        await model.approve()
+        XCTAssertEqual(repeats, 1)
         XCTAssertEqual(model.phase, .done)
     }
 

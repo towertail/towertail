@@ -163,6 +163,8 @@ struct RemoteDiskScanner: DiskScanner {
         case .expired:
             c.yield(.error(job.error.isEmpty ? "No sampler took the scan in time. Make sure that the sampler of the node runs." : job.error))
         case .failed, .queued, .running:
+            // A job error has no code. The sampler names its switch.
+            if job.error.contains(SamplerSwitch.diskScan.flag) { throw DiskScanError.samplerScanOff }
             c.yield(.error(job.error.isEmpty ? "The scan failed." : job.error))
         }
         c.finish()

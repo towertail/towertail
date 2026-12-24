@@ -106,7 +106,7 @@ struct CleanupPlanSkip: Codable, Sendable, Equatable {
     var reasonText: String {
         switch reason {
         case Self.elevated: return "needs root: copy the command"
-        case Self.noItems: return "no plan items: update the sampler and scan again"
+        case Self.noItems: return "no plan items from this sampler version"
         case Self.review: return "review item, not chosen"
         case Self.notSelected: return "not selected"
         case Self.badItem: return "the sampler sent a bad item"
@@ -317,7 +317,7 @@ enum CleanupPlanError: Error, LocalizedError, Equatable {
         case .changed: return "The scan changed. Make the plan again."
         case .tooMany: return "This host has too many plans that wait for approval. Dismiss one first."
         case .notPending: return "This plan does not wait for approval now."
-        case .noItems: return "The scan has no items for a plan. Update the sampler and scan again."
+        case .noItems: return "The scan has no items for a plan."
         case .forbidden(let msg), .server(let msg): return msg
         }
     }
@@ -435,6 +435,8 @@ final class CleanupPlansModel {
     var review: CleanupPlanReview?
     /// The text of the last failed action, for the sheet or the toast.
     var error: String?
+    /// The scan of an old sampler gives no items for a plan.
+    private(set) var needsNewSampler = false
     /// The text after a request, in the sheet.
     private(set) var requested: String?
     /// The newest order of each plan, by plan id.
@@ -590,12 +592,16 @@ final class CleanupPlansModel {
     private func run(_ action: () async throws -> Void) async {
         busy = true
         error = nil
+        needsNewSampler = false
         defer { busy = false }
         do {
             try await action()
         } catch CleanupPlanError.planLimit {
             planLimit = true
             error = CleanupPlanError.planLimit.errorDescription
+        } catch CleanupPlanError.noItems {
+            needsNewSampler = true
+            error = CleanupPlanError.noItems.errorDescription
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

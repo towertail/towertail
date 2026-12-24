@@ -35,6 +35,7 @@ struct HostActionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(NodeStore.self) private var nodes: NodeStore?
     @Environment(CloudSession.self) private var session: CloudSession?
+    @Environment(CloudInstaller.self) private var installer: CloudInstaller?
     @State private var connect: ConnectSSHModel?
     @State private var keySetup = false
 
@@ -52,8 +53,9 @@ struct HostActionSheet: View {
             }
         }
         .multilineTextAlignment(copy.destructive ? .center : .leading)
-        .padding(.horizontal, copy.destructive ? 16 : 18).padding(.vertical, 16)
-        .frame(width: copy.destructive ? 300 : 480)
+        .padding(.horizontal, copy.inline ? 0 : copy.destructive ? 16 : 18).padding(.vertical, copy.inline ? 0 : 16)
+        .frame(width: copy.inline ? nil : copy.destructive ? 300 : 480)
+        .frame(maxWidth: copy.inline ? 460 : nil, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .interactiveDismissDisabled(model.phase == .running)
         .sheet(item: $connect) { m in
@@ -67,12 +69,18 @@ struct HostActionSheet: View {
     @ViewBuilder private var ask: some View {
         title(copy.title)
         message(copy.text)
+        if let option = copy.option {
+            @Bindable var model = model
+            Toggle(option, isOn: $model.option).toggleStyle(.checkbox).font(.system(size: 13))
+        }
         buttons {
             primary(copy.approve, danger: copy.destructive) { approve() }
-            secondary(copy.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            close(copy.cancel)
         }
-        Divider()
-        HostDetails(text: copy.details)
+        if !copy.details.isEmpty {
+            Divider()
+            HostDetails(text: copy.details)
+        }
     }
 
     @ViewBuilder private var needsConnection: some View {
@@ -81,7 +89,7 @@ struct HostActionSheet: View {
             ?? "This Mac has no SSH connection to \(host). Add the connection one time. Then Towertail continues.")
         buttons {
             primary("Connect over SSH") { openConnect() }
-            secondary(copy.cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            close(copy.cancel)
         }
     }
 
@@ -95,13 +103,19 @@ struct HostActionSheet: View {
 
     @ViewBuilder private var done: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
+            if copy.continues {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
+            }
             title(copy.done)
         }
         if !copy.doneText.isEmpty { message(copy.doneText) }
-        buttons {
-            if !copy.destructive { Spacer() }
-            secondary("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        if !copy.inline {
+            buttons {
+                if !copy.destructive { Spacer() }
+                close("Close")
+            }
         }
     }
 
@@ -121,7 +135,10 @@ struct HostActionSheet: View {
                 primary("Change SSH user") { openConnect() }
                 secondary("Try again") { approve() }
             case .updateSampler:
-                primary("Update sampler") { approve() }
+                primary("Update sampler") {
+                    let installer = installer
+                    Task { await model.approve(updating: installer.map { i in { try await i.updateSampler(node: $0) } }) }
+                }
             case .setUpKey:
                 primary("Set up key") { keySetup = true }
                 secondary("Use a password") { openConnect(password: true) }
@@ -130,7 +147,7 @@ struct HostActionSheet: View {
                 secondary("Try again") { approve() }
             }
             if !copy.destructive { Spacer() }
-            secondary("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            close("Close")
         }
         if !error.output.isEmpty, error.output != error.reason {
             Divider()
@@ -172,6 +189,13 @@ struct HostActionSheet: View {
         Button(action: action) { wide(label) }.buttonStyle(UsageSecondaryButtonStyle())
     }
 
+    /// A card in the window has nothing to close.
+    @ViewBuilder private func close(_ label: String) -> some View {
+        if !copy.inline {
+            secondary(label) { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+    }
+
     private func wide(_ label: String) -> some View {
         Text(label).frame(maxWidth: copy.destructive ? .infinity : nil)
     }
@@ -197,5 +221,24 @@ struct HostActionSheet: View {
         }
         if password { m.address.authMethod = .password }
         connect = m
+    }
+}
+
+/// The offer to update a sampler that is too old for an action.
+struct UpdateSamplerCard: View {
+    let node: Node
+    /// Does the action again.
+    var then: @MainActor () async throws -> Void = {}
+    @Environment(CloudInstaller.self) private var installer: CloudInstaller?
+    @State private var action: HostActionModel?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let action { HostActionSheet(model: action) }
+        }
+        .task(id: node.id) {
+            guard let installer else { return }
+            action = .updateSampler(node: node, update: { try await installer.updateSampler(node: $0) }, then: then)
+        }
     }
 }

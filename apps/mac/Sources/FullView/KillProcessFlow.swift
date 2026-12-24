@@ -97,8 +97,8 @@ extension HostActionModel {
         let copy = HostActionCopy.stop(
             target.name.isEmpty ? "PID \(target.pid)" : target.name, host: node.displayName,
             details: ProcessKiller.preview(pid: target.pid, start: target.start, node: node))
-        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { node in
-            if case .failure(let error) = await ProcessKiller.kill(pid: target.pid, start: target.start, node: node) {
+        return HostActionModel(node: node, copy: copy, needsSSH: node.kind != .local) { action in
+            if case .failure(let error) = await ProcessKiller.kill(pid: target.pid, start: target.start, node: action.node) {
                 throw error
             }
         }

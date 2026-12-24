@@ -9,7 +9,7 @@ enum AgentClientError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .samplerTooOld: return "Update the sampler to use this."
+        case .samplerTooOld: return "This host needs a newer sampler for this."
         case .notAllowed(let text), .failed(let text): return text
         case .unavailable: return "The host did not answer."
         }

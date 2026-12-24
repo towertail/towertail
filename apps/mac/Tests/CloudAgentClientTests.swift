@@ -208,7 +208,7 @@ final class CloudAgentClientTests: XCTestCase {
             _ = try await CloudAgentClient(host: host, loader: loader).detail(of: key)
             XCTFail("expected an error")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Update the sampler to use this.")
+            XCTAssertEqual(error.localizedDescription, "This host needs a newer sampler for this.")
         }
     }
 

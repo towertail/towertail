@@ -229,7 +229,7 @@ struct CleanupPanel: View {
     private var planFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let plans {
-                CleanupPlansList(model: plans, hostLabel: hostLabel)
+                CleanupPlansList(model: plans, hostLabel: hostLabel, node: model.node, rescan: model.start)
             }
             if model.isStale {
                 staleText.frame(maxWidth: .infinity, alignment: .trailing)
@@ -247,7 +247,7 @@ struct CleanupPanel: View {
         let text = script.text
         return VStack(alignment: .leading, spacing: 10) {
             if !canRun, let plans {
-                CleanupPlansList(model: plans, hostLabel: hostLabel)
+                CleanupPlansList(model: plans, hostLabel: hostLabel, node: model.node, rescan: model.start)
                 Divider()
             }
             HStack(alignment: .firstTextBaseline) {

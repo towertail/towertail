@@ -272,8 +272,7 @@ final class RemoteClient {
     // MARK: - Disk scans (docs/wire.md §3.1)
 
     /// Starts a scan job. 403 gives `scansOff`, 409 gives `alreadyRunning`
-    /// with the job that runs. 402 `plan_limit` and 409 `sampler_old` give
-    /// the text of the server.
+    /// with the job that runs. 402 `plan_limit` gives the text of the server.
     func startDiskScan(nodeId: UUID, request: DiskScanRequest) async throws -> DiskScanJob {
         let (data, http) = try await response("POST", "/v1/nodes/\(nodeId.uuidString)/disk-scans",
                                               body: try encoder.encode(request))
@@ -286,9 +285,9 @@ final class RemoteClient {
             let msg = Self.errorMessage(data) ?? "disk scans are off for this node"
             throw DiskScanError.scansOff(Self.sentence(msg))
         case 409 where Self.errorCode(data) == "sampler_old":
-            throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "update the sampler of the host"))
+            throw DiskScanError.noScanCommand
         case 409 where Self.errorCode(data) == "sampler_scan_off":
-            throw DiskScanError.samplerScanOff(Self.sentence(Self.errorMessage(data) ?? "the sampler of the host does not allow disk scans"))
+            throw DiskScanError.samplerScanOff
         case 409:
             struct Conflict: Decodable { let job: DiskScanJob? }
             throw DiskScanError.alreadyRunning(try? decoder.decode(Conflict.self, from: data).job)

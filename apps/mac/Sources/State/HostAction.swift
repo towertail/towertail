@@ -19,6 +19,12 @@ struct HostActionCopy: Equatable, Sendable {
     var connectText: String? = nil
     /// A narrow dialog with a red approve button.
     var destructive = false
+    /// The label of a checkbox of the approval. It is on at first.
+    var option: String? = nil
+    /// A card in the window, not a sheet: it has no cancel or close button.
+    var inline = false
+    /// The work continues after the action, so the done state shows a spinner.
+    var continues = false
 }
 
 /// The button that repairs a failed action.
@@ -112,26 +118,30 @@ final class HostActionModel: Identifiable {
     /// The host. A new SSH connection replaces it.
     private(set) var node: Node
     let copy: HostActionCopy
+    /// The state of the checkbox of `copy.option`.
+    var option = true
     @ObservationIgnored private let needsSSH: Bool
-    @ObservationIgnored private let run: @MainActor (Node) async throws -> Void
+    @ObservationIgnored private let run: @MainActor (HostActionModel) async throws -> Void
 
-    init(node: Node, copy: HostActionCopy, needsSSH: Bool, run: @escaping @MainActor (Node) async throws -> Void) {
+    init(node: Node, copy: HostActionCopy, needsSSH: Bool, run: @escaping @MainActor (HostActionModel) async throws -> Void) {
         self.node = node
         self.copy = copy
         self.needsSSH = needsSSH
         self.run = run
     }
 
-    /// The approval of the user. It also repeats a failed action.
-    func approve() async {
+    /// The approval of the user. It also repeats a failed action. `update`
+    /// first puts a newer sampler on the host.
+    func approve(updating update: (@MainActor (Node) async throws -> Void)? = nil) async {
         guard phase != .running else { return }
-        if needsSSH && !node.hasSSH {
+        if (needsSSH || update != nil) && !node.hasSSH {
             phase = .connect
             return
         }
         phase = .running
         do {
-            try await run(node)
+            try await update?(node)
+            try await run(self)
             phase = .done
         } catch {
             phase = .failed(HostActionError(error, node: node))
@@ -142,5 +152,26 @@ final class HostActionModel: Identifiable {
     func connected(_ node: Node) async {
         self.node = node
         await approve()
+    }
+}
+
+extension HostActionModel {
+    /// Puts a newer sampler on the host, then does `then`.
+    static func updateSampler(node: Node, update: @escaping @MainActor (Node) async throws -> Void,
+                              then: @escaping @MainActor () async throws -> Void) -> HostActionModel {
+        let host = node.displayName
+        var copy = HostActionCopy(
+            title: "\(host) needs a newer sampler for this",
+            text: "Towertail installs it over SSH. This takes a few seconds.",
+            approve: "Update sampler",
+            details: "",
+            running: "Updating the sampler on \(host)",
+            done: "The sampler on \(host) is up to date",
+            failed: "Could not update the sampler on \(host)")
+        copy.inline = true
+        return HostActionModel(node: node, copy: copy, needsSSH: true) { action in
+            try await update(action.node)
+            try await then()
+        }
     }
 }

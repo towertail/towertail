@@ -32,11 +32,10 @@ final class DiskUsageModel {
     private(set) var startedAt: Date?
     /// Remote scans: the last server job.
     private(set) var job: DiskScanJob?
-    /// Set when the server or host does not allow scans.
-    private(set) var scansOff: String?
-    /// True when the sampler refused the scan (409 `sampler_scan_off`, or the
-    /// error of the sampler), not the server switch.
-    private(set) var samplerOff = false
+    /// The server or the sampler refused the last scan.
+    private(set) var scansOff = false
+    /// The sampler of the host is too old to scan.
+    private(set) var needsNewSampler = false
     /// During a scan: show the previous result in place of the progress.
     var showPrevious = false
     /// The cleanup picks of the scope, oldest first.
@@ -118,8 +117,8 @@ final class DiskUsageModel {
         let request = DiskScanRequest(root: scope == "~" ? nil : scope)
         refreshQueue = []
         job = nil
-        scansOff = nil
-        samplerOff = false
+        scansOff = false
+        needsNewSampler = false
         run(scanner.scan(node: node, request: request), progress: nil, startedAt: now())
     }
 
@@ -139,11 +138,9 @@ final class DiskUsageModel {
             } catch {
                 guard let self, !Task.isCancelled, self.isRunning else { return }
                 switch error as? DiskScanError {
-                case .scansOff(let msg): self.scansOff = msg
-                case .samplerScanOff(let msg):
-                    self.scansOff = msg
-                    self.samplerOff = true
-                default: break
+                case .scansOff, .samplerScanOff: self.scansOff = true
+                case let e?: self.needsNewSampler = e.needsNewSampler
+                case nil: break
                 }
                 self.phase = .failed(error.localizedDescription)
             }
@@ -161,8 +158,7 @@ final class DiskUsageModel {
 
     /// After the user turned on the switch: hides the scan-off message.
     func clearScansOff() {
-        scansOff = nil
-        samplerOff = false
+        scansOff = false
         dismissFailure()
     }
 
@@ -379,10 +375,6 @@ final class DiskUsageModel {
             if scope == self.scope { load() }
             phase = .done
         case .error(let msg):
-            if msg.contains(SamplerSwitch.diskScan.flag) {
-                scansOff = msg
-                samplerOff = true
-            }
             phase = .failed(msg)
         case .cancelled:
             phase = .idle

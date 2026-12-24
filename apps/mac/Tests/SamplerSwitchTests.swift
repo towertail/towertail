@@ -11,7 +11,7 @@ final class FakeSwitchSetter: SamplerSwitchSetter {
 
     var calls: [Call] = []
     var error: Error?
-    /// Seconds to wait before the answer, for a busy state.
+    /// Seconds to wait before the answer, for a running state.
     var delay: Double = 0
     /// Runs before the answer, for an order check.
     var onCall: () -> Void = {}
@@ -73,93 +73,105 @@ final class SamplerSwitchTests: XCTestCase {
         XCTAssertEqual(link.allowedOverSSH, ["control"])
     }
 
-    // MARK: Disk scan opt-in
+    // MARK: Disk scan approval
 
-    func testAllowSetsTheServerThenTheSampler() async throws {
-        let setter = FakeSwitchSetter()
+    private final class Calls {
         var order: [String] = []
-        setter.onCall = { order.append("ssh") }
-        let flow = ScanAllowFlow(node: sshHost, switches: setter) { on in order.append("server \(on)") }
-        XCTAssertTrue(flow.viaSSH)
-        try await flow.allow()
-        XCTAssertEqual(order, ["server true", "ssh"])
-        XCTAssertEqual(setter.calls, [.init(node: sshHost.id, on: true)])
-        XCTAssertNil(flow.error)
-        XCTAssertFalse(flow.busy)
+        var serverAllows: [[String]?] = []
+        var serverError: Error?
     }
 
-    func testAllowOnHostSkipsTheServer() async throws {
-        let setter = FakeSwitchSetter()
-        var server = 0
-        let flow = ScanAllowFlow(node: sshHost, switches: setter) { _ in server += 1 }
-        try await flow.allowOnHost()
-        XCTAssertEqual(server, 0)
-        XCTAssertEqual(setter.calls.count, 1)
+    private func access(_ node: Node, _ setter: FakeSwitchSetter, _ calls: Calls) -> DiskScanAccess {
+        setter.onCall = { calls.order.append("sampler") }
+        return DiskScanAccess(
+            node: node, switches: setter,
+            setServer: { on in
+                if let error = calls.serverError { throw error }
+                calls.order.append("server \(on)")
+            },
+            serverAllows: {
+                calls.order.append("poll")
+                return calls.serverAllows.isEmpty ? nil : calls.serverAllows.removeFirst()
+            },
+            pollInterval: .zero)
     }
 
-    func testSSHErrorIsClear() async {
-        let setter = FakeSwitchSetter()
-        setter.error = LifecycleError.startFailed("config not writable")
-        let flow = ScanAllowFlow(node: sshHost, switches: setter) { _ in }
-        do {
-            try await flow.allow()
-            XCTFail("expected an error")
-        } catch {}
-        XCTAssertEqual(flow.error, "The server switch is on. Towertail could not turn on --allow-disk-scan on mini over SSH: The sampler did not start: config not writable")
-        XCTAssertFalse(flow.busy)
-    }
-
-    func testServerErrorStopsBeforeSSH() async {
-        let setter = FakeSwitchSetter()
-        let flow = ScanAllowFlow(node: sshHost, switches: setter) { _ in
-            throw RemoteClient.RemoteError.forbidden("Only an org admin can change this.")
+    /// Server first, then the sampler over SSH, then the wait for the server.
+    func testSetPerHost() async throws {
+        let polled = Node(displayName: "nas", kind: .ssh, sshUser: "u", sshHost: "nas")
+        let rows: [(String, Node, Bool, [String])] = [
+            ("Cloud host with SSH", sshHost, true, ["server true", "sampler", "poll", "poll"]),
+            ("turn off", sshHost, false, ["server false", "sampler"]),
+            ("Cloud host without SSH", cloudOnly, true, ["server true"]),
+            ("host that the server polls", polled, true, ["server true"]),
+        ]
+        for (name, node, on, order) in rows {
+            let calls = Calls()
+            calls.serverAllows = [["cleanup"], ["disk_scan"]]
+            try await access(node, FakeSwitchSetter(), calls).set(on, node: node)
+            XCTAssertEqual(calls.order, order, name)
         }
-        do {
-            try await flow.allow()
-            XCTFail("expected an error")
-        } catch {}
-        XCTAssertEqual(flow.error, "Only an org admin can change this.")
-        XCTAssertTrue(setter.calls.isEmpty)
     }
 
-    func testDisallowTurnsOffBoth() async throws {
-        let setter = FakeSwitchSetter()
-        var server: [Bool] = []
-        let flow = ScanAllowFlow(node: sshHost, switches: setter) { server.append($0) }
-        try await flow.disallow()
-        XCTAssertEqual(server, [false])
-        XCTAssertEqual(setter.calls, [.init(node: sshHost.id, on: false)])
-    }
-
-    func testCloudOnlyHostSetsOnlyTheServer() async throws {
-        let setter = FakeSwitchSetter()
-        var server = 0
-        let flow = ScanAllowFlow(node: cloudOnly, switches: setter) { _ in server += 1 }
-        XCTAssertFalse(flow.viaSSH)
-        try await flow.allow()
-        XCTAssertEqual(server, 1)
-        XCTAssertTrue(setter.calls.isEmpty)
-        XCTAssertFalse(ScanAllowFlow(node: sshHost, switches: nil) { _ in }.viaSSH, "no installer: no SSH")
-    }
-
-    func testStepTwoOnlyForHostsWithoutSSH() {
-        let ssh = ScanOptInPanel(nodeAllows: true, host: "mini", message: nil,
-                                 flow: ScanAllowFlow(node: sshHost, switches: FakeSwitchSetter()) { _ in }, onScan: {})
-        XCTAssertFalse(ssh.showsHostStep)
-        let edge = ScanOptInPanel(nodeAllows: true, host: "edge", message: nil,
-                                  flow: ScanAllowFlow(node: cloudOnly, switches: FakeSwitchSetter()) { _ in }, onScan: {})
-        XCTAssertTrue(edge.showsHostStep)
-        XCTAssertEqual(ScanOptInPanel.hostCommand, "towertail-sampler start --allow-disk-scan")
-    }
-
-    func testFirstStepNeedsTheSamplerForSSHHosts() {
-        let flow = ScanAllowFlow(node: sshHost, switches: FakeSwitchSetter()) { _ in }
-        func panel(_ host: Bool?, off: Bool = false) -> ScanOptInPanel {
-            ScanOptInPanel(nodeAllows: true, hostAllows: host, samplerOff: off, host: "mini", message: nil, flow: flow, onScan: {})
+    func testOffAndNeedsSSH() {
+        func state(_ node: Node, allows: [String]?, server: Bool = true) -> [Bool] {
+            var n = with(node, allows: allows)
+            n.allowDiskScan = server
+            let a = access(n, FakeSwitchSetter(), Calls())
+            return [a.isOff, a.needsSSH]
         }
-        XCTAssertFalse(panel(nil).firstDone, "unknown and not set over SSH")
-        XCTAssertFalse(panel(false).firstDone)
-        XCTAssertTrue(panel(true).firstDone)
-        XCTAssertFalse(panel(true, off: true).firstDone, "the server refused the scan")
+        XCTAssertEqual(state(sshHost, allows: nil), [true, true], "unknown sampler switch, SSH can set it")
+        XCTAssertEqual(state(cloudOnly, allows: nil), [false, true])
+        XCTAssertEqual(state(cloudOnly, allows: []), [true, true])
+        XCTAssertEqual(state(cloudOnly, allows: ["disk_scan"]), [false, false])
+        XCTAssertEqual(state(cloudOnly, allows: ["disk_scan"], server: false), [true, false])
+    }
+
+    func testOneApprovalSetsBothSwitchesTheDailyScanAndScans() async {
+        for daily in [true, false] {
+            let calls = Calls()
+            let api = FakeDailyScanAPI(state: FakeDailyScanAPI.lowDisk())
+            var scans = 0
+            let action = access(sshHost, FakeSwitchSetter(), calls)
+                .allowAction(daily: DailyScanModel(nodeID: sshHost.id, api: api)) { scans += 1 }
+            XCTAssertNotNil(action.copy.option)
+            XCTAssertEqual(calls.order, [], "nothing runs before the approval")
+            action.option = daily
+
+            await action.approve()
+
+            XCTAssertEqual(action.phase, .done)
+            XCTAssertEqual(calls.order, ["server true", "sampler", "poll"])
+            XCTAssertEqual(api.puts.map(\.on), daily ? [true] : [])
+            XCTAssertEqual(scans, 1)
+        }
+    }
+
+    func testAFailedServerSwitchDoesNothingOnTheHost() async {
+        let setter = FakeSwitchSetter()
+        let calls = Calls()
+        calls.serverError = RemoteClient.RemoteError.forbidden("Only an org admin can change this.")
+        var scans = 0
+        let action = access(sshHost, setter, calls).allowAction(daily: nil) { scans += 1 }
+        XCTAssertNil(action.copy.option, "no daily scan to offer")
+
+        await action.approve()
+
+        guard case .failed(let error) = action.phase else { return XCTFail("\(action.phase)") }
+        XCTAssertEqual(error.reason, "Only an org admin can change this.")
+        XCTAssertTrue(setter.calls.isEmpty)
+        XCTAssertEqual(scans, 0)
+    }
+
+    func testCommandsShowOnlyInTheDetails() {
+        let action = access(sshHost, FakeSwitchSetter(), Calls()).allowAction(daily: nil) {}
+        XCTAssertFalse((action.copy.title + action.copy.text).contains("--"))
+        XCTAssertEqual(action.copy.details, """
+        Server: allow disk scans for mini
+        ssh u@mini
+        ~/.towertail/bin/towertail-sampler start --allow-disk-scan
+        """)
+        XCTAssertTrue(access(sshHost, FakeSwitchSetter(), Calls()).turnOffAction().copy.details
+            .hasSuffix("start --allow-disk-scan=false"))
     }
 }

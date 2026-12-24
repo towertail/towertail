@@ -20,8 +20,10 @@ struct AgentsTab: View {
     var body: some View {
         let tree = agents.tree(vm: vm, at: at)
         Group {
-            if !vm.agentsAvailable {
-                message("This host sends no AI session data. Update the sampler.")
+            if !vm.agentsAvailable, let node, node.hasSSH || node.isCloud {
+                UpdateSamplerCard(node: node).padding(12)
+            } else if !vm.agentsAvailable {
+                message("This host sends no AI session data.")
             } else if tree.summary.sessions == 0 {
                 message("No AI session runs on this host.")
             } else {
@@ -32,7 +34,7 @@ struct AgentsTab: View {
         .overlay(alignment: .bottom) { toast }
         .task(id: tree.roots.map(\.id)) { agents.sync(with: tree) }
         .task(id: ChartKey(host: vm.id, end: Self.grid(at ?? Date()), cloud: cloud != nil)) { await loadCloudChart() }
-        .task(id: FollowKey(host: vm.id, ssh: node?.hasSSH == true,
+        .task(id: FollowKey(host: vm.id, ssh: node?.hasSSH == true, reloads: agents.reloads,
                             session: at == nil ? agents.detailKey(of: agents.selected, in: tree) : nil)) {
             agents.ensureClient(host: vm.id, ssh: node?.hasSSH == true) { makeAgentHostClient(for: node, cloud: cloud) }
             if let key = agents.detailKey(of: agents.selected, in: tree), at == nil { await agents.follow(key) }
@@ -43,6 +45,7 @@ struct AgentsTab: View {
     private struct FollowKey: Hashable {
         let host: UUID
         let ssh: Bool
+        let reloads: Int
         let session: AgentKey?
     }
 

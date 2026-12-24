@@ -85,7 +85,7 @@ final class SamplerAgentClientTests: XCTestCase {
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error as? AgentClientError, .samplerTooOld)
-            XCTAssertEqual(error.localizedDescription, "Update the sampler to use this.")
+            XCTAssertEqual(error.localizedDescription, "This host needs a newer sampler for this.")
         }
         guard case .failure(let error) = await client(session).stop(target) else { return XCTFail("expected a failure") }
         XCTAssertEqual(error.fix, .updateSampler)
