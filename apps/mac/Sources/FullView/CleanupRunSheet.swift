@@ -9,6 +9,7 @@ struct CleanupRunSheet: View {
     let onClose: () -> Void
 
     @State private var copied = false
+    @State private var password = ""
 
     private var runner: CleanupRunner { model.cleanup }
 
@@ -35,53 +36,86 @@ struct CleanupRunSheet: View {
     @ViewBuilder
     private var confirm: some View {
         let s = plan.script
-        Text("Delete \(s.count) \(s.count == 1 ? "item" : "items") on \(plan.hostLabel)?")
-            .font(.system(size: 17, weight: .bold))
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Delete \(s.count) \(s.count == 1 ? "item" : "items") on \(plan.hostLabel)?")
+                .font(.system(size: 17, weight: .bold))
             Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
             if model.isStale, let rec = model.record {
                 Text("The scan is \(UsageText.ago(rec.finishedAt).replacingOccurrences(of: " ago", with: "")) old. Rescan first to see the current sizes.")
                     .font(.system(size: 12)).foregroundStyle(UsagePalette.reviewChipFG)
             }
         }
-        .padding(.top, -6)
-        labeled("Command") {
-            Text(plan.commandLine)
-                .font(.system(size: 11, design: .monospaced))
-                .lineSpacing(2)
-                .foregroundStyle(UsagePalette.scriptText)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(UsagePalette.border))
-        }
-        labeled("Script (runs exactly as shown)") {
-            textArea { Self.scriptLines(plan.scriptText) }
-        }
-        Self.box("Towertail deletes these files on \(plan.hostLabel) now. You cannot undo this.", tone: .danger)
-        if !s.skipped.isEmpty {
-            let n = s.skipped.count
-            Self.box("\(n) \(n == 1 ? "item needs" : "items need") sudo and \(n == 1 ? "is" : "are") not in this run: "
-                     + s.skipped.map(\.label).joined(separator: ", ")
-                     + ". Use Copy script to run \(n == 1 ? "it" : "them") by hand.", tone: .review)
-        }
+        itemList
+        if s.needsPassword { passwordRow }
+        Self.box("You cannot undo this.", tone: .danger)
+        HostDetails(label: "Show the script", text: plan.preview)
         HStack(spacing: 8) {
             Spacer()
             Button("Cancel") { onClose() }
                 .buttonStyle(UsageSecondaryButtonStyle())
                 .keyboardShortcut(.cancelAction)
-            Button("Delete") { model.runCleanup(plan) }
-                .buttonStyle(UsageDangerButtonStyle())
+            Button("Delete \(DiskSize.text(s.totalBytes))") {
+                model.runCleanup(plan, password: password)
+                password = ""
+            }
+            .buttonStyle(UsageDangerButtonStyle())
+            .disabled(s.needsPassword && password.isEmpty)
         }
     }
 
     private var subtitle: String {
-        let s = plan.script
-        var parts = [DiskSize.text(s.totalBytes), s.shellLabel]
+        var parts = [DiskSize.text(plan.script.totalBytes)]
         if let rec = model.record { parts.append("scanned \(UsageText.ago(rec.finishedAt))") }
         return parts.joined(separator: " · ")
+    }
+
+    private var itemList: some View {
+        let s = plan.script
+        let rows = s.chosen.map { (label: $0.label, bytes: $0.bytes, admin: s.needsAdmin($0)) }
+            + s.mine.map { (label: s.result.displayPath($0.path), bytes: $0.bytes, admin: false) }
+        return ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    if i > 0 { Rectangle().fill(UsagePalette.rowLine).frame(height: 1) }
+                    HStack(spacing: 8) {
+                        Text(row.label).lineLimit(1).truncationMode(.middle)
+                        if row.admin {
+                            Text("admin")
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(UsagePalette.sudoBG, in: RoundedRectangle(cornerRadius: 4))
+                                .foregroundStyle(UsagePalette.reviewChipFG)
+                        }
+                        Spacer()
+                        Text(DiskSize.text(row.bytes)).font(.system(size: 13, design: .monospaced))
+                    }
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                }
+            }
+        }
+        .frame(maxHeight: 240)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(UsagePalette.card, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(UsagePalette.border))
+    }
+
+    private var passwordRow: some View {
+        let s = plan.script
+        let user = plan.command.ssh?.user ?? NSUserName()
+        let admin = s.chosen.filter(s.needsAdmin).count
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Password of \(user) on \(plan.hostLabel)").font(.system(size: 13))
+                Text("Only for the admin \(admin == 1 ? "item" : "items"). Towertail does not keep it.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            SecureField("", text: $password)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 200)
+                .accessibilityLabel("Password of \(user) on \(plan.hostLabel)")
+        }
     }
 
     // MARK: Run
@@ -176,7 +210,12 @@ struct CleanupRunSheet: View {
             }
             if code == 255, let ssh = plan.command.ssh, !o.ranOnHost {
                 return Report(title: "Could not connect over SSH",
-                              note: "Nothing ran. Run needs SSH key access for \(ssh.target), or copy the script.",
+                              note: "Nothing ran. Towertail needs SSH key access for \(ssh.target).",
+                              tone: .danger)
+            }
+            if code == 77, plan.script.needsPassword, !o.ranOnHost {
+                return Report(title: "Wrong password",
+                              note: "The password is not correct. Nothing was deleted.",
                               tone: .danger)
             }
             if code == 0 {
@@ -228,23 +267,6 @@ struct CleanupRunSheet: View {
         .frame(width: Self.areaWidth, height: Self.areaHeight)
         .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(UsagePalette.border))
-    }
-
-    /// The script with the comments dim, the sudo skips orange and the markers blue.
-    @ViewBuilder
-    private static func scriptLines(_ text: String) -> some View {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
-        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-            Text(line.isEmpty ? " " : String(line)).foregroundStyle(color(of: line))
-        }
-    }
-
-    private static func color(of line: Substring) -> Color {
-        let t = line.drop { $0 == " " }
-        if t.hasPrefix("# Skipped, needs sudo") { return UsagePalette.reviewChipFG }
-        if t.hasPrefix("#") { return .secondary }
-        if t.hasPrefix("echo '[") || t.hasPrefix("Write-Output '[") { return Color(nsColor: .systemBlue) }
-        return UsagePalette.scriptText
     }
 
     private func output(waiting: Bool) -> some View {

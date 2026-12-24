@@ -136,7 +136,7 @@ final class DiskUsageModelTests: XCTestCase {
         m.toggle(review.id)
         XCTAssertEqual(m.selectedBytes, review.bytes)
         XCTAssertEqual(m.selectedNodeIDs, Set(review.nodeIDs))
-        XCTAssertTrue(m.script()?.text.contains(review.cmd.sh[0]) ?? false)
+        XCTAssertTrue(m.script(local: true)?.text.contains(review.cmd.sh[0]) ?? false)
         m.toggle(review.id)
         XCTAssertTrue(m.selected.isEmpty)
         m.selectSafe()
@@ -186,7 +186,7 @@ final class DiskUsageModelTests: XCTestCase {
         XCTAssertEqual(m.mineItems.map(\.label), ["Movies/"])
         XCTAssertEqual(m.mineItems.first?.displayPath, "~/Movies")
         XCTAssertEqual(m.selectedBytes, base + 5_000_000_000)
-        XCTAssertTrue(m.script()?.text.contains(#"rm -rf -- "$HOME"/'Movies'"#) ?? false)
+        XCTAssertTrue(m.script(local: true)?.text.contains(#"rm -rf -- "$HOME"/'Movies'"#) ?? false)
         XCTAssertTrue(m.holdsSelection(["Movies"]))
 
         m.toggleTile(["Movies"])

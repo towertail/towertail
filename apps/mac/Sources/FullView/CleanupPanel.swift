@@ -2,11 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Right card of the Usage sub-tab: the cleanup list (recommendations and
-/// the items of the user) and the cleanup script. For a local or SSH host
-/// the app runs the script, but only after the user confirms it in the
-/// run sheet. When the server keeps the scans (`model.inCloud`), the list
-/// shows only the recommendations, and a cleanup plan takes the place of
-/// the picks and the script.
+/// the items of the user) and the run button. The app runs the script only
+/// after the user confirms it in the run sheet. A host that the server keeps
+/// also shows its cleanup plans. A Cloud host has no picks: it deletes only
+/// through a plan.
 struct CleanupPanel: View {
     @Bindable var model: DiskUsageModel
     /// The hostname. The local node shows "this Mac" in the run texts.
@@ -15,19 +14,17 @@ struct CleanupPanel: View {
     /// The cleanup plans of a host that the server keeps. Nil for local and SSH hosts.
     var plans: CleanupPlansModel?
 
-    @State private var copied = false
     @State private var showHidden = false
     /// Non-nil shows the run sheet.
     @State private var runPlan: CleanupRunPlan?
-
-    private var canRun: Bool { via != .server && !model.inCloud && !model.node.isCloud }
+    @State private var keySetup = false
     private var runHost: String { via == .local ? "this Mac" : hostLabel }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Cleanup list").font(.system(size: 15, weight: .bold))
-                Text(model.inCloud ? "Rules suggest items. Make a plan from them. An admin approves it." : "Rules suggest items. Add your own from the map.")
+                Text(model.canPick ? "Rules suggest items. Add your own from the map." : "Rules suggest items. Make a plan from them. An admin approves it.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,6 +54,9 @@ struct CleanupPanel: View {
         }) { plan in
             CleanupRunSheet(model: model, plan: plan) { runPlan = nil }
         }
+        .sheet(isPresented: $keySetup) {
+            SshKeySetupSheet(user: model.node.sshUser ?? "", host: model.node.sshHost ?? "") { keySetup = false }
+        }
     }
 
     private var waiting: some View {
@@ -84,7 +84,7 @@ struct CleanupPanel: View {
             VStack(spacing: 0) {
                 group(.safe, title: "Safe to remove", bg: UsagePalette.safeChipBG, fg: UsagePalette.safeChipFG, result: result)
                 group(.review, title: "Review first", bg: UsagePalette.reviewChipBG, fg: UsagePalette.reviewChipFG, result: result)
-                if !model.inCloud { mine }
+                if model.canPick { mine }
                 let hidden = model.hiddenRecs.count
                 if hidden > 0 {
                     VStack(spacing: 0) {
@@ -159,9 +159,9 @@ struct CleanupPanel: View {
     private func row(_ rec: DiskRec, windows: Bool) -> some View {
         let hidden = model.isHidden(rec)
         return Self.row(label: rec.label, path: rec.path, bytes: rec.bytes,
-                        on: model.inCloud ? nil : Binding(get: { model.selected.contains(rec.id) }, set: { _ in model.toggle(rec.id) }),
+                        on: model.canPick ? Binding(get: { model.selected.contains(rec.id) }, set: { _ in model.toggle(rec.id) }) : nil,
                         badge: rec.elevated ? (windows ? "admin" : "sudo") : nil, hidden: hidden) {
-            if model.inCloud {
+            if !model.canPick {
                 EmptyView()
             } else if hidden {
                 Button("Show") { model.unhide(rec) }.buttonStyle(.link).font(.system(size: 12))
@@ -218,14 +218,14 @@ struct CleanupPanel: View {
 
     @ViewBuilder
     private func footer(_ result: DiskScanResult) -> some View {
-        if model.inCloud {
-            planFooter
+        if model.canPick {
+            runFooter(result)
         } else {
-            scriptFooter(result)
+            planFooter
         }
     }
 
-    /// A host that the server keeps: the plans, no script. The app never deletes on such a host.
+    /// A Cloud host: the plans, no script. The app never deletes on such a host.
     private var planFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let plans {
@@ -243,52 +243,20 @@ struct CleanupPanel: View {
         .background(UsagePalette.footer)
     }
 
-    private func scriptFooter(_ result: DiskScanResult) -> some View {
-        let script = model.script() ?? CleanupScript(result: result, selected: [])
-        let text = script.text
+    private func runFooter(_ result: DiskScanResult) -> some View {
+        let script = model.script(local: via == .local) ?? CleanupScript(result: result, selected: [])
         return VStack(alignment: .leading, spacing: 10) {
-            if !canRun, let plans {
+            if let plans {
                 CleanupPlansList(model: plans, hostLabel: hostLabel, node: model.node, rescan: model.start,
                                  recs: model.visibleRecs)
                 Divider()
             }
-            HStack(alignment: .firstTextBaseline) {
-                Text(DiskSize.text(script.totalBytes)).font(.system(size: 13, weight: .bold, design: .monospaced))
-                    + Text(" selected · \(script.count) \(script.count == 1 ? "item" : "items")")
-                    .font(.system(size: 13)).foregroundColor(.secondary)
-                Spacer()
-                Text(script.shellLabel)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(UsagePalette.buttonBorder))
-            }
-            ScrollView([.vertical, .horizontal]) {
-                Text(text)
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineSpacing(3)
-                    .foregroundStyle(UsagePalette.scriptText)
-                    .textSelection(.enabled)
-                    .fixedSize()
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(10)
-            }
-            .frame(height: 150)
-            .background(UsagePalette.script, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(UsagePalette.border))
-            if canRun {
-                runButtons(script: script, text: text)
-            } else {
-                HStack(spacing: 8) {
-                    Button("Select safe") { model.selectSafe() }
-                    Button("Clear") { model.clearSelection() }
-                    Spacer()
-                    staleText
-                    Button(copied ? "Copied ✓" : "Copy script") { copy(text) }
-                        .buttonStyle(UsagePrimaryButtonStyle())
-                        .disabled(script.count == 0)
-                }
-                Text("Paste into an SSH session on \(hostLabel). Towertail never runs the script.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(DiskSize.text(script.totalBytes)).font(.system(size: 13, weight: .bold, design: .monospaced))
+                + Text(" selected · \(script.count) \(script.count == 1 ? "item" : "items")")
+                .font(.system(size: 13)).foregroundColor(.secondary)
+            runButtons(script: script)
+            if script.count > 0 {
+                HostDetails(label: "Show the script", text: script.text)
             }
         }
         .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
@@ -304,40 +272,43 @@ struct CleanupPanel: View {
         }
     }
 
-    /// Local and SSH hosts: Copy script, then Run. Run opens the confirm sheet.
+    /// The button opens the confirm sheet.
     @ViewBuilder
-    private func runButtons(script: CleanupScript, text: String) -> some View {
+    private func runButtons(script: CleanupScript) -> some View {
         let runner = model.cleanup
-        let plan = Result { try model.runPlan(via: via, hostLabel: runHost) }
-        let blocked: String? = runner.isRunning ? nil : {
-            if case .failure(let e) = plan { return e.localizedDescription }
-            return nil
+        let blocked: CleanupRunError? = {
+            guard !runner.isRunning else { return nil }
+            do {
+                _ = try model.runPlan(via: via, hostLabel: runHost)
+                return nil
+            } catch {
+                return error as? CleanupRunError
+            }
         }()
         HStack(spacing: 8) {
             Button("Select safe") { model.selectSafe() }.fixedSize()
             Button("Clear") { model.clearSelection() }.fixedSize()
             Spacer(minLength: 0)
-            Button(copied ? "Copied ✓" : "Copy script") { copy(text) }
-                .buttonStyle(UsageSecondaryButtonStyle())
-                .fixedSize()
-                .disabled(script.count == 0)
             if case .running(_, let done, let total) = runner.state {
                 Button("Running… \(done)/\(total)") { runPlan = runner.plan }
                     .buttonStyle(UsagePrimaryButtonStyle())
                     .fixedSize()
                     .disabled(true)
+            } else if blocked == .passwordAuth {
+                Button("Set up key") { keySetup = true }
+                    .buttonStyle(UsagePrimaryButtonStyle())
+                    .fixedSize()
             } else {
                 Button {
                     runner.reset()
                     runPlan = try? model.runPlan(via: via, hostLabel: runHost)
                 } label: {
-                    Text("Run on \(runHost)").lineLimit(1).truncationMode(.middle)
+                    Text("Clean up \(runHost)").lineLimit(1).truncationMode(.middle)
                 }
                 .buttonStyle(UsagePrimaryButtonStyle())
                 .fixedSize(horizontal: runHost.count <= 16, vertical: false)
                 .layoutPriority(1)
                 .disabled(blocked != nil)
-                .help(blocked ?? "Shows the script and the command. Nothing runs until you click Delete.")
             }
         }
         staleText
@@ -348,24 +319,9 @@ struct CleanupPanel: View {
                     .buttonStyle(.link)
             }
             .font(.system(size: 11)).foregroundStyle(.secondary)
-        } else {
-            if let blocked, script.count > 0 {
-                Text(blocked)
-                    .font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
-            }
-            Text("Towertail shows the script and the command before it runs. You confirm each run.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func copy(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        copied = true
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            copied = false
+        } else if let blocked, script.count > 0 {
+            Text(blocked.localizedDescription)
+                .font(.system(size: 11)).foregroundStyle(UsagePalette.reviewChipFG)
         }
     }
 }

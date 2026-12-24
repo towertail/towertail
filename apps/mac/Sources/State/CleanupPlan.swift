@@ -105,7 +105,7 @@ struct CleanupPlanSkip: Codable, Sendable, Equatable {
 
     var reasonText: String {
         switch reason {
-        case Self.elevated: return "needs root: copy the command"
+        case Self.elevated: return "needs admin rights: a signed order cannot delete it"
         case Self.noItems: return "no plan items from this sampler version"
         case Self.review: return "review item, not chosen"
         case Self.notSelected: return "not selected"

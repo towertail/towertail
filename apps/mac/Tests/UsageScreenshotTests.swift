@@ -400,7 +400,7 @@ final class UsageScreenshotTests: XCTestCase {
         window.close()
     }
 
-    /// Linux host on port 2222: three items run, one sudo item is skipped.
+    /// Linux host on port 2222: three items and one admin item.
     private func runModel(_ process: FakeCleanupProcess) throws -> (DiskUsageModel, CleanupRunPlan) {
         let node = Node(displayName: "web-1", kind: .ssh, sshUser: "ops", sshHost: "web-1", sshPort: 2222)
         let r = try ScanFixtures.result("linux")
@@ -415,18 +415,18 @@ final class UsageScreenshotTests: XCTestCase {
     }
 
     private func markers(_ plan: CleanupRunPlan, upTo n: Int) -> String {
-        plan.script.runnable.prefix(n).enumerated()
+        plan.script.chosen.prefix(n).enumerated()
             .map { "[\($0.offset + 1)/\(plan.script.count)] \($0.element.label)\n" }.joined()
     }
 
     func testCleanupRunSheetStates() async throws {
         let (confirm, confirmPlan) = try runModel(FakeCleanupProcess())
-        XCTAssertFalse(confirmPlan.script.skipped.isEmpty)
+        XCTAssertTrue(confirmPlan.script.needsPassword)
         try renderSheet(confirm, plan: confirmPlan, name: "cleanup-run-confirm")
 
         let live = FakeCleanupProcess()
         let (running, runPlan) = try runModel(live)
-        running.runCleanup(runPlan)
+        running.runCleanup(runPlan, password: "pw")
         try await waitFor { live.runCount == 1 }
         live.out(markers(runPlan, upTo: 2))
         live.err("rm: cannot remove '/home/ops/.cache/pip/http/7/a': Permission denied\n")
@@ -436,7 +436,7 @@ final class UsageScreenshotTests: XCTestCase {
 
         let okProcess = FakeCleanupProcess()
         let (done, donePlan) = try runModel(okProcess)
-        done.runCleanup(donePlan)
+        done.runCleanup(donePlan, password: "pw")
         try await waitFor { okProcess.runCount == 1 }
         okProcess.out(markers(donePlan, upTo: 3))
         okProcess.exit(0)
@@ -446,7 +446,7 @@ final class UsageScreenshotTests: XCTestCase {
         let (failed, failedPlan) = try runModel(FakeCleanupProcess(preset: [
             .stderr(Data("ops@web-1: Permission denied (publickey).\n".utf8)), .exit(255),
         ]))
-        failed.runCleanup(failedPlan)
+        failed.runCleanup(failedPlan, password: "pw")
         try await waitFor { failed.cleanup.outcome != nil }
         try renderSheet(failed, plan: failedPlan, name: "cleanup-run-ssh-failed")
     }

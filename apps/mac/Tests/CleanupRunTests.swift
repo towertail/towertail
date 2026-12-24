@@ -18,8 +18,11 @@ enum CleanupRunFixtures {
 
     static let ssh = Node(displayName: "web-1", kind: .ssh, sshUser: "ops", sshHost: "web-1", sshPort: 2222)
 
-    static func plan(os: String = "linux", via: ScanVia = .ssh(user: "ops"), node: Node = ssh) throws -> CleanupRunPlan {
-        let script = CleanupScript(result: result(os: os), selected: ["a", "b"], mode: .run(local: via == .local))
+    /// Item "b" is an admin item.
+    static func plan(os: String = "linux", via: ScanVia = .ssh(user: "ops"), node: Node = ssh,
+                     selected: Set<String> = ["a"]) throws -> CleanupRunPlan {
+        let script = CleanupScript(result: result(os: os), selected: selected, local: via == .local,
+                                   isRoot: node.sshUser == "root")
         return try CleanupRunPlan(script: script, node: node, via: via, hostLabel: "web-1")
     }
 }
@@ -27,9 +30,24 @@ enum CleanupRunFixtures {
 final class CleanupRunPlanTests: XCTestCase {
     func testOneValueForPreviewAndStdin() throws {
         let plan = try CleanupRunFixtures.plan()
-        XCTAssertEqual(plan.stdin, Data(plan.scriptText.utf8))
+        XCTAssertEqual(try plan.stdin(password: nil), Data(plan.scriptText.utf8))
         XCTAssertEqual(plan.scriptText, plan.script.text)
-        XCTAssertTrue(plan.commandLine.hasSuffix("-p 2222 -- ops@web-1 'sh -s' < script"))
+        XCTAssertTrue(plan.preview.hasSuffix("-p 2222 -- ops@web-1 'sh -s'\n\n" + plan.scriptText))
+    }
+
+    func testPasswordIsOnlyInStdin() throws {
+        let plan = try CleanupRunFixtures.plan(selected: ["a", "b"])
+        XCTAssertTrue(plan.script.needsPassword)
+        XCTAssertEqual(try plan.stdin(password: "hunter2"), Data(("hunter2\n" + plan.scriptText).utf8))
+        for text in [plan.preview, plan.command.display, plan.command.arguments.joined(separator: " "), "\(plan)"] {
+            XCTAssertFalse(text.contains("hunter2"))
+        }
+        XCTAssertEqual(plan.command.arguments.suffix(3), ["--", "ops@web-1", plan.script.interpreter])
+        for password in [nil, "", "a\nb", "a\rb", "a\r\n"] {
+            XCTAssertThrowsError(try plan.stdin(password: password)) {
+                XCTAssertEqual($0 as? CleanupRunError, .badPassword)
+            }
+        }
     }
 
     func testCommandPerVia() throws {
@@ -37,19 +55,21 @@ final class CleanupRunPlanTests: XCTestCase {
         XCTAssertEqual(local.executable.path, "/bin/sh")
         XCTAssertEqual(local.arguments, ["-s"])
         XCTAssertNil(local.ssh)
+        let localAdmin = try CleanupRunFixtures.plan(via: .local, node: .localMac(), selected: ["b"]).command
+        XCTAssertEqual(localAdmin.arguments, ["-c", CleanupScript.passwordShell])
 
         let ssh = try CleanupRunFixtures.plan().command
         XCTAssertEqual(ssh.executable.path, "/usr/bin/ssh")
         XCTAssertEqual(ssh.arguments.suffix(3), ["--", "ops@web-1", "sh -s"])
+        // Remote mode: the server keeps the scan, the Mac runs the script.
+        XCTAssertEqual(try CleanupRunFixtures.plan(via: .server).command, ssh)
 
         let win = try CleanupRunFixtures.plan(os: "windows").command
-        XCTAssertEqual(win.arguments.last, CleanupScript(result: CleanupRunFixtures.result(os: "windows"), selected: []).interpreter)
         XCTAssertTrue(win.arguments.last?.hasPrefix("powershell ") == true)
 
         func fails(_ e: CleanupRunError, _ make: () throws -> CleanupRunPlan, line: UInt = #line) {
             XCTAssertThrowsError(try make(), line: line) { XCTAssertEqual($0 as? CleanupRunError, e, line: line) }
         }
-        fails(.remoteMode) { try CleanupRunFixtures.plan(via: .server) }
         fails(.cloudHost) { try CleanupRunFixtures.plan(node: Node(displayName: "c", kind: .cloud)) }
         // An SSH host with a Cloud link deletes only through a signed order.
         var linked = CleanupRunFixtures.ssh
@@ -60,15 +80,7 @@ final class CleanupRunPlanTests: XCTestCase {
             try CleanupRunFixtures.plan(node: Node(displayName: "p", kind: .ssh, sshUser: "ops", sshHost: "web-1", authMethod: .password))
         }
         fails(.missingUserOrHost) { try CleanupRunFixtures.plan(node: Node(displayName: "m", kind: .ssh, sshUser: "ops")) }
-        fails(.nothingToRun) {
-            try CleanupRunPlan(script: CleanupScript(result: CleanupRunFixtures.result(), selected: [], mode: .run(local: false)),
-                               node: CleanupRunFixtures.ssh, via: .ssh(user: "ops"), hostLabel: "web-1")
-        }
-        // Only a sudo item: nothing runs.
-        fails(.nothingToRun) {
-            try CleanupRunPlan(script: CleanupScript(result: CleanupRunFixtures.result(), selected: ["b"], mode: .run(local: false)),
-                               node: CleanupRunFixtures.ssh, via: .ssh(user: "ops"), hostLabel: "web-1")
-        }
+        fails(.nothingToRun) { try CleanupRunFixtures.plan(selected: []) }
     }
 
     func testScriptNotInArguments() throws {
@@ -117,11 +129,11 @@ final class CleanupRunnerTests: XCTestCase {
         let fake = FakeCleanupProcess()
         let runner = CleanupRunner(process: fake)
         // Windows keeps the admin item, so both items run.
-        let plan = try CleanupRunFixtures.plan(os: "windows")
+        let plan = try CleanupRunFixtures.plan(os: "windows", selected: ["a", "b"])
         var finished: CleanupRunOutcome?
         runner.start(plan) { finished = $0 }
         try await waitFor { fake.runCount == 1 }
-        XCTAssertEqual(fake.lastStdin, plan.stdin)
+        XCTAssertEqual(fake.lastStdin, Data(plan.scriptText.utf8))
         fake.out("[1/2] a\n")
         try await waitFor { if case .running(_, 1, 2) = runner.state { return true }; return false }
         XCTAssertEqual(runner.current, "a")
@@ -150,6 +162,23 @@ final class CleanupRunnerTests: XCTestCase {
         XCTAssertEqual(runner.log.lines, [.init(isError: true, text: "ops@web-1: Permission denied (publickey).")])
         let report = CleanupRunSheet.report(o, plan: try CleanupRunFixtures.plan(), folders: nil, timeout: 900)
         XCTAssertEqual(report.title, "Could not connect over SSH")
+    }
+
+    func testSudoPassword() async throws {
+        let fake = FakeCleanupProcess(preset: [.stderr(Data("Sorry, try again.\n".utf8)), .exit(77)])
+        let runner = CleanupRunner(process: fake)
+        let plan = try CleanupRunFixtures.plan(selected: ["a", "b"])
+
+        runner.start(plan, password: "a\nb") { _ in }
+        XCTAssertEqual(runner.outcome?.end, .failed("Enter a password with no line break."))
+        XCTAssertEqual(fake.runCount, 0)
+
+        runner.reset()
+        runner.start(plan, password: "wrong") { _ in }
+        try await waitFor { runner.outcome != nil }
+        XCTAssertEqual(fake.lastStdin, Data(("wrong\n" + plan.scriptText).utf8))
+        let report = CleanupRunSheet.report(try XCTUnwrap(runner.outcome), plan: plan, folders: nil, timeout: 900)
+        XCTAssertEqual(report.note, "The password is not correct. Nothing was deleted.")
     }
 
     func testWrongHost() async throws {
@@ -249,6 +278,6 @@ final class SystemCleanupProcessTests: XCTestCase {
 enum CleanupCommandFixture {
     static var local: CleanupCommand {
         try! CleanupCommand(node: .localMac(), via: .local,
-                            script: CleanupScript(result: CleanupRunFixtures.result(), selected: ["a"]))
+                            script: CleanupScript(result: CleanupRunFixtures.result(), selected: ["a"], local: true))
     }
 }

@@ -4,16 +4,15 @@ import Observation
 
 /// The reasons that the app cannot run the cleanup script.
 enum CleanupRunError: LocalizedError, Equatable {
-    case notSSH, remoteMode, cloudHost, missingUserOrHost, passwordAuth, nothingToRun, busy
+    case notSSH, cloudHost, missingUserOrHost, passwordAuth, badPassword, nothingToRun, busy
 
     var errorDescription: String? {
         switch self {
-        case .notSSH: return "Run needs an SSH host."
-        case .remoteMode: return "Run is not available in remote mode. Copy the script."
+        case .notSSH, .missingUserOrHost: return "A cleanup runs over SSH. This host has no SSH connection."
         case .cloudHost: return "Run is not available for a host that reports to Cloud. Make a cleanup plan. An admin signs the order."
-        case .missingUserOrHost: return "Run needs the SSH user and host of this server."
-        case .passwordAuth: return "Run needs SSH key access. This host uses a password."
-        case .nothingToRun: return "Select an item that runs without sudo."
+        case .passwordAuth: return "A cleanup needs SSH key access. This host uses a password."
+        case .badPassword: return "Enter a password with no line break."
+        case .nothingToRun: return "Select an item."
         case .busy: return "Wait until the scan or the run ends."
         }
     }
@@ -31,14 +30,13 @@ struct CleanupCommand: Equatable, Sendable {
     init(node: Node, via: ScanVia, script: CleanupScript) throws {
         if node.isCloud { throw CleanupRunError.cloudHost }
         switch via {
-        case .server:
-            throw CleanupRunError.remoteMode
         case .local:
             executable = URL(fileURLWithPath: "/bin/sh")
-            arguments = ["-s"]
-            display = "sh -s"
+            arguments = script.needsPassword ? ["-c", CleanupScript.passwordShell] : ["-s"]
+            display = script.interpreter
             self.ssh = nil
-        case .ssh:
+        // `.server` is remote mode: the Mac runs the script over its own SSH.
+        case .ssh, .server:
             if node.authMethod == .password { throw CleanupRunError.passwordAuth }
             let ssh = try SystemSSHCommand(node: node)
             executable = SystemSSHCommand.executable
@@ -67,9 +65,17 @@ struct CleanupRunPlan: Equatable, Sendable, Identifiable {
         self.hostLabel = hostLabel
     }
 
-    var stdin: Data { Data(scriptText.utf8) }
+    /// The password line, then the script. The plan never holds the password.
+    func stdin(password: String?) throws -> Data {
+        guard script.needsPassword else { return Data(scriptText.utf8) }
+        guard let password, !password.isEmpty, !password.contains(where: \.isNewline) else {
+            throw CleanupRunError.badPassword
+        }
+        return Data((password + "\n" + scriptText).utf8)
+    }
 
-    var commandLine: String { command.display + " < script" }
+    /// The command and the script that it reads.
+    var preview: String { command.display + "\n\n" + scriptText }
 }
 
 enum CleanupRunEvent: Equatable, Sendable {
@@ -283,7 +289,8 @@ final class CleanupRunner {
         return nil
     }
 
-    func start(_ plan: CleanupRunPlan, onFinish: @escaping @MainActor (CleanupRunOutcome) -> Void) {
+    func start(_ plan: CleanupRunPlan, password: String? = nil,
+               onFinish: @escaping @MainActor (CleanupRunOutcome) -> Void) {
         guard !isRunning else { return }
         self.plan = plan
         self.onFinish = onFinish
@@ -291,7 +298,13 @@ final class CleanupRunner {
         current = nil
         wrongHost = false
         state = .running(started: now(), done: 0, total: plan.script.count)
-        let events = process.run(plan.command, stdin: plan.stdin)
+        let events: AsyncThrowingStream<CleanupRunEvent, Error>
+        do {
+            events = process.run(plan.command, stdin: try plan.stdin(password: password))
+        } catch {
+            finish(.failed(error.localizedDescription))
+            return
+        }
         task = Task { [weak self] in
             var end = CleanupRunOutcome.End.failed("The run stopped without an exit code.")
             do {

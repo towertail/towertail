@@ -239,7 +239,7 @@ struct DiskUsageView<Leading: View>: View {
         let gray = Color(.sRGB, red: 142 / 255, green: 142 / 255, blue: 147 / 255)
         let orange = Color(.sRGB, red: 1, green: 159 / 255, blue: 10 / 255)
         let blue = DiskCategory.cache.color(1)
-        let pick = model.inCloud ? "Safe to remove" : "Selected"
+        let pick = model.canPick ? "Selected" : "Safe to remove"
         if model.isRunning && !model.showPrevious {
             let p = model.progress
             return [
@@ -271,8 +271,8 @@ struct DiskUsageView<Leading: View>: View {
             fourth = Stat(label: "Not scanned", dot: blue, value: DiskSize.text(rest), sub: "outside ~ · system & apps")
         }
         let safe = model.visibleRecs.filter { $0.group == .safe }
-        let n = model.inCloud ? safe.count : model.selectedCount
-        let bytes = model.inCloud ? safe.reduce(0) { $0 + $1.bytes } : model.selectedBytes
+        let n = model.canPick ? model.selectedCount : safe.count
+        let bytes = model.canPick ? model.selectedBytes : safe.reduce(0) { $0 + $1.bytes }
         return [
             Stat(label: "Scanned", dot: gray, value: DiskSize.text(r.scannedBytes), sub: "\(DiskSize.count(r.files)) files"),
             Stat(label: pick, dot: TreemapView.selectedGreen, value: DiskSize.text(bytes),
@@ -400,7 +400,7 @@ struct DiskUsageView<Leading: View>: View {
                     if nodes.indices.contains(i) { model.open(nodes[i].name) }
                 },
                 onToggle: { model.toggleTile($0) },
-                canSelect: !model.inCloud,
+                canSelect: model.canPick,
                 menu: { names, node in AnyView(tileMenu(names, node)) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -409,7 +409,7 @@ struct DiskUsageView<Leading: View>: View {
     }
 
     private func tileState(_ names: [String]) -> TreemapTileState {
-        if model.inCloud { return .plain }
+        if !model.canPick { return .plain }
         switch model.mark(names) {
         case .covered: return .covered
         case .rule(_, let on), .mine(let on):
@@ -427,7 +427,7 @@ struct DiskUsageView<Leading: View>: View {
         if !node.children.isEmpty {
             Button("Open") { for n in names.dropFirst(model.focus.count) { model.open(n) } }
         }
-        if TreemapView.selectable(node), !model.inCloud {
+        if TreemapView.selectable(node), model.canPick {
             switch model.mark(names) {
             case .covered(let by):
                 Button("In the list through \(by)") {}.disabled(true)
@@ -496,7 +496,7 @@ struct DiskUsageView<Leading: View>: View {
                 }
                 .fixedSize()
             }
-            if !model.inCloud { selectedKey }
+            if model.canPick { selectedKey }
         }
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
@@ -739,7 +739,7 @@ enum UsagePalette {
     static let accent = dyn(light: hex(0x0066D6), dark: hex(0x0A84FF))
 }
 
-/// White (dark mode) button: Rescan, Copy script.
+/// White (dark mode) button: Rescan, Clean up.
 struct UsagePrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
@@ -770,7 +770,7 @@ struct UsageAccentButtonStyle: ButtonStyle {
     }
 }
 
-/// Bordered button: Copy script next to Run, Copy output.
+/// Bordered button: Cancel, Copy output.
 struct UsageSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
