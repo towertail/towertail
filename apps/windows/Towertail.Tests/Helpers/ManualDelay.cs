@@ -15,12 +15,16 @@ public sealed class ManualDelay
     private Task DelayAsync(TimeSpan span, CancellationToken ct)
     {
         var tcs = new TaskCompletionSource();
-        lock (_pending) _pending.Add((span, tcs));
-        ct.Register(() =>
+        // In one step, so that a delay with a cancelled token never shows in Pending.
+        lock (_pending)
         {
-            lock (_pending) _pending.RemoveAll(p => p.Tcs == tcs);
-            tcs.TrySetCanceled(ct);
-        });
+            _pending.Add((span, tcs));
+            ct.Register(() =>
+            {
+                lock (_pending) _pending.RemoveAll(p => p.Tcs == tcs);
+                tcs.TrySetCanceled(ct);
+            });
+        }
         return tcs.Task;
     }
 
