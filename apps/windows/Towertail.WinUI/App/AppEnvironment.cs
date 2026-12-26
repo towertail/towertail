@@ -115,7 +115,7 @@ public sealed class AppEnvironment
         var cloudPrefs = new CloudPrefs(TowertailApp.AppDataPath(CloudFileName), logger);
         var account = new CloudAccount(
             cloudPrefs.Endpoint,
-            new DpapiTokenVault(TowertailApp.AppDataPath(DpapiTokenVault.FileName)),
+            new DpapiFile(TowertailApp.AppDataPath("cloud-token.json"), "com.towertail.cloud"),
             new CloudAuthClient(cloudPrefs.Endpoint),
             cloudPrefs, log: logger);
         var toasts = new AppNotifier(logger);

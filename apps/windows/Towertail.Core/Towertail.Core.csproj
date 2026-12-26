@@ -34,7 +34,7 @@
     <Compile Include="..\Towertail.WinUI\System\TerminalLauncher.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\CsvParser.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\DpapiStore.cs" LinkBase="System" />
-    <Compile Include="..\Towertail.WinUI\System\DpapiTokenVault.cs" LinkBase="System" />
+    <Compile Include="..\Towertail.WinUI\System\DpapiFile.cs" LinkBase="System" />
   </ItemGroup>
 
   <ItemGroup>

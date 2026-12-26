@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Towertail.Tests;
 
-public sealed class DpapiTokenVaultTests : IDisposable
+public sealed class DpapiFileTests : IDisposable
 {
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-vault-{Guid.NewGuid():N}.json");
 
@@ -17,14 +17,14 @@ public sealed class DpapiTokenVaultTests : IDisposable
     public void SetGetDeleteRoundTrip()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "DPAPI needs Windows.");
-        var vault = new DpapiTokenVault(_path);
+        var vault = new DpapiFile(_path, "com.towertail.cloud");
         vault.Get("api.towertail.com").Should().BeNull();
 
         vault.Set("api.towertail.com", "tok-secret");
         vault.Set("127.0.0.1:8080", "tok-two");
 
         vault.Get("api.towertail.com").Should().Be("tok-secret");
-        new DpapiTokenVault(_path).Get("127.0.0.1:8080").Should().Be("tok-two");
+        new DpapiFile(_path, "com.towertail.cloud").Get("127.0.0.1:8080").Should().Be("tok-two");
         File.ReadAllText(_path).Should().NotContain("tok-secret");
 
         vault.Delete("api.towertail.com");
@@ -37,6 +37,6 @@ public sealed class DpapiTokenVaultTests : IDisposable
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "DPAPI needs Windows.");
         File.WriteAllText(_path, """{"entries":{"k":"AAAA"}}""");
-        new DpapiTokenVault(_path).Get("k").Should().BeNull();
+        new DpapiFile(_path, "com.towertail.cloud").Get("k").Should().BeNull();
     }
 }
