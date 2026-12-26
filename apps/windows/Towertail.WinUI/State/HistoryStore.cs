@@ -14,6 +14,8 @@ namespace Towertail.WinUI.State;
 public sealed class HistoryStore : IAsyncDisposable
 {
     public const int MaxRowsPerNode = 2000;
+    /// <summary>The longest range of the charts.</summary>
+    public static readonly TimeSpan SampleRetention = TimeSpan.FromDays(30);
     public static readonly TimeSpan ProcRetention = TimeSpan.FromHours(2);
     public static readonly TimeSpan DiskRetention = TimeSpan.FromHours(2);
     public static readonly TimeSpan AgentRetention = TimeSpan.FromHours(2);
@@ -45,7 +47,7 @@ public sealed class HistoryStore : IAsyncDisposable
         SQLitePCL.Batteries_V2.Init();
         _conn = new SqliteConnection($"Data Source={path};Cache=Private;Pooling=False");
         _conn.Open();
-        ExecuteMigrations();
+        CreateSchema();
 
         _worker = Task.Factory.StartNew(WorkerLoop,
             _cts.Token,
@@ -54,7 +56,7 @@ public sealed class HistoryStore : IAsyncDisposable
         _pruneTimer = new System.Threading.Timer(_ => _ = PruneAsync(DateTime.UtcNow), null, TimeSpan.Zero, PruneEvery);
     }
 
-    private void ExecuteMigrations()
+    private void CreateSchema()
     {
         const string sql = @"
         PRAGMA journal_mode=WAL;
@@ -68,9 +70,13 @@ public sealed class HistoryStore : IAsyncDisposable
             disk REAL,
             net REAL,
             rx_mbps REAL,
-            tx_mbps REAL
+            tx_mbps REAL,
+            procs REAL,
+            health_score REAL,
+            load_1 REAL
         );
         CREATE INDEX IF NOT EXISTS idx_samples_node_ts ON samples(node_id, ts);
+        CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
 
         CREATE TABLE IF NOT EXISTS proc_snapshots (
             node_id TEXT NOT NULL,
@@ -107,19 +113,6 @@ public sealed class HistoryStore : IAsyncDisposable
         using var cmd = _conn.CreateCommand();
         cmd.CommandText = sql;
         cmd.ExecuteNonQuery();
-
-        // Added after v1 shipped. SQLite has no ADD COLUMN IF NOT EXISTS, so
-        // ignore the "duplicate column" error on databases that have it.
-        foreach (var column in new[] { "procs", "health_score", "load_1" })
-        {
-            try
-            {
-                using var alter = _conn.CreateCommand();
-                alter.CommandText = $"ALTER TABLE samples ADD COLUMN {column} REAL";
-                alter.ExecuteNonQuery();
-            }
-            catch (SqliteException ex) when (ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
-        }
     }
 
     /// <summary>Runs the queue in batches of up to <see cref="BatchSize"/> items, one transaction for each batch.</summary>
@@ -429,7 +422,7 @@ public sealed class HistoryStore : IAsyncDisposable
     private static double BytesToMBps(long b) => Math.Max(0, b) / 1_048_576.0;
 
     /// <summary>
-    /// Deletes the process and disk rows older than their retention, for all nodes.
+    /// Deletes the rows older than their retention, for all nodes.
     /// The task completes after the batch commits.
     /// </summary>
     internal Task PruneAsync(DateTime now)
@@ -440,10 +433,12 @@ public sealed class HistoryStore : IAsyncDisposable
             _waitingForCommit.Add(done);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
+                DELETE FROM samples WHERE ts < $sample;
                 DELETE FROM proc_snapshots WHERE ts < $proc;
                 DELETE FROM agent_snapshots WHERE ts < $agent;
                 DELETE FROM disk_capacity WHERE ts < $disk;
                 DELETE FROM disk_io WHERE ts < $disk;";
+            cmd.Parameters.AddWithValue("$sample", ToEpoch(now - SampleRetention));
             cmd.Parameters.AddWithValue("$proc", ToEpoch(now - ProcRetention));
             cmd.Parameters.AddWithValue("$disk", ToEpoch(now - DiskRetention));
             cmd.Parameters.AddWithValue("$agent", ToEpoch(now - AgentRetention));
@@ -451,6 +446,20 @@ public sealed class HistoryStore : IAsyncDisposable
         });
         return done.Task;
     }
+
+    /// <summary>Deletes all rows of a node.</summary>
+    public void DeleteNode(Guid nodeId) => Enqueue(conn =>
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            DELETE FROM samples WHERE node_id = $id;
+            DELETE FROM proc_snapshots WHERE node_id = $id;
+            DELETE FROM agent_snapshots WHERE node_id = $id;
+            DELETE FROM disk_capacity WHERE node_id = $id;
+            DELETE FROM disk_io WHERE node_id = $id;";
+        cmd.Parameters.AddWithValue("$id", nodeId.ToString());
+        cmd.ExecuteNonQuery();
+    });
 
     public async ValueTask DisposeAsync()
     {

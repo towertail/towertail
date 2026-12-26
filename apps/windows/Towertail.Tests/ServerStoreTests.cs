@@ -93,6 +93,18 @@ public sealed class ServerStoreTests : IAsyncLifetime
         vm.MemPressureOverridden.Should().BeTrue();
     }
 
+    [Fact]
+    public void RemovedNodeLosesItsHistory()
+    {
+        var n = _nodes.Nodes[0];
+        _servers.Ingest(n.Id, SampleFixture.Make(diskPct: 10));
+        _store.LoadRecent(n.Id).Should().HaveCount(1);
+
+        _nodes.Remove(n.Id);
+
+        _store.LoadRecent(n.Id).Should().BeEmpty();
+    }
+
     private static LiveSummary Summary(double cpu) => new(DateTime.UtcNow, cpu, 0.1, 0.1, 0, 0, 0);
 
     [Fact]

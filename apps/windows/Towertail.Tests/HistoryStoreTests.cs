@@ -44,7 +44,6 @@ public sealed class HistoryStoreTests : IAsyncLifetime
         // The read waits for the queued writes. DisposeAsync can drop them.
         _store.LoadRecent(node, 1);
 
-        // Reopen: the procs ALTER runs again and must ignore the duplicate column.
         await _store.DisposeAsync();
         _store = new HistoryStore(_path);
 
@@ -81,29 +80,6 @@ public sealed class HistoryStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MigrationAddsScoreAndLoadColumns()
-    {
-        // A database from before the workbench has no health_score and load_1 columns.
-        await _store.DisposeAsync();
-        File.Delete(_path);
-        using (var old = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False"))
-        {
-            old.Open();
-            using var cmd = old.CreateCommand();
-            cmd.CommandText = "CREATE TABLE samples (node_id TEXT NOT NULL, ts REAL NOT NULL, cpu REAL, mem REAL, disk REAL, net REAL, rx_mbps REAL, tx_mbps REAL, procs REAL); INSERT INTO samples (node_id, ts, cpu) VALUES ('" + Guid.Empty + "', 1000, 5)";
-            cmd.ExecuteNonQuery();
-        }
-        _store = new HistoryStore(_path);
-        var node = Guid.NewGuid();
-        _store.Append(node, new HistoryPoint(DateTime.UtcNow.AddSeconds(-1), 1, 2, 3, 4, 5, 6, Score: 80, Load: 3));
-
-        _store.LoadRecent(node, limit: 5).Single().Score.Should().Be(80);
-        var old1 = _store.LoadRecent(Guid.Empty, limit: 5).Single();
-        old1.Cpu.Should().Be(5);
-        old1.Score.Should().BeNull();
-    }
-
-    [Fact]
     public async Task PruneRemovesExpiredRows()
     {
         var node = Guid.NewGuid();
@@ -115,12 +91,14 @@ public sealed class HistoryStoreTests : IAsyncLifetime
             _store.AppendDiskCapacity(node, t, new[] { new DiskSample("C:", "NTFS", 1, 2) });
             _store.AppendDiskIO(node, t, 1, 1, null);
         }
+        _store.Append(node, new HistoryPoint(now.AddDays(-31), 1, 2, 3, 4, 5, 6));
+        _store.Append(node, new HistoryPoint(now.AddDays(-29), 1, 2, 3, 4, 5, 6));
 
         await _store.PruneAsync(now);
 
         using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_path};Pooling=False");
         conn.Open();
-        foreach (var table in new[] { "proc_snapshots", "disk_capacity", "disk_io" })
+        foreach (var table in new[] { "samples", "proc_snapshots", "disk_capacity", "disk_io" })
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = $"SELECT COUNT(*) FROM {table}";

@@ -60,6 +60,7 @@ public sealed partial class ServerStore : ObservableObject
         {
             for (int i = 0; i < Servers.Count; i++)
                 if (Servers[i].Node.Id == id) { Servers.RemoveAt(i); break; }
+            _history.DeleteNode(id);
             UpdateAggregateLevel();
         };
         nodes.NodeUpdated += (_, id) =>
