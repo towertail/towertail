@@ -79,6 +79,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+          # The runner on mini keeps the modules on its disk.
+          cache: ${{ github.event_name == 'pull_request' }}
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Hash the Xcode version
