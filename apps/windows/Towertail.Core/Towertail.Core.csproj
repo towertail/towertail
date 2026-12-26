@@ -16,8 +16,7 @@
 
   <!-- Source-only Core: include the testable business-logic .cs files in-place
        from the Towertail.WinUI folder, so we don't have to physically move
-       files. The Towertail.WinUI.csproj uses <Compile Remove> on the same set
-       and takes a ProjectReference on Towertail.Core. -->
+       files. Only the tests reference Core. The app compiles the same files itself. -->
   <ItemGroup>
     <Compile Include="..\Towertail.WinUI\State\**\*.cs" LinkBase="State" />
     <Compile Include="..\Towertail.WinUI\Backend\**\*.cs" LinkBase="Backend" />
