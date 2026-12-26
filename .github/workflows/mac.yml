@@ -1,18 +1,23 @@
 name: mac
 
+# Each push to main that changes the Mac app makes a signed, notarized release
+# after mac / test passes. Installed apps update to it automatically. The tag is
+# the last tag with the patch number plus one. A higher MARKETING_VERSION in
+# apps/mac/project.yml wins, for minor or major bumps.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release the app after the tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   # The required checks must report on every PR, so path filters live
@@ -25,6 +30,7 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.run == 'true' }}
+      release: ${{ inputs.release || steps.app.outputs.release == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +42,20 @@ jobs:
           filters: |
             run:
               - 'apps/mac/**'
-              - 'scripts/*.sh'
+              - 'scripts/{build,build.app,fetch-samplers,tests}.sh'
               - 'samplers.lock'
               - '.github/workflows/mac.yml'
+      # Only the inputs of the app. Each release restarts every install.
+      - id: app
+        if: github.event_name == 'push'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            release:
+              - '{apps/mac/**,samplers.lock,scripts/{build,build.app,fetch-samplers}.sh}'
+              - '!**/*.md'
+              - '!apps/mac/Tests/**'
 
   # One job compiles the app one time for both suites. Hosted macOS runners
   # have no Docker, so the Go server runs on the host with ClickHouse
@@ -50,6 +67,10 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     # towertail-mac is the self-hosted runner on mini. Pull requests stay on GitHub runners.
     runs-on: ${{ github.event_name == 'pull_request' && 'macos-15' || 'towertail-mac' }}
+    # A new push stops the tests of the older commit, but not a release that runs.
+    concurrency:
+      group: mac-test-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,3 +100,136 @@ jobs:
         with:
           path: apps/mac/DerivedData
           key: mac-dd-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.hash }}-${{ hashFiles('apps/mac/project.yml', 'apps/mac/Towertail.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+
+  release:
+    name: mac / release
+    needs: [changes, test]
+    # Only the owner can release. Runs for other actors, forks and pull requests skip this job.
+    if: >-
+      needs.changes.outputs.release == 'true' && github.ref == 'refs/heads/main'
+      && github.repository == 'towertail/towertail' && github.actor == 'flarco'
+    # The self-hosted runner on mini.
+    runs-on: towertail-mac
+    # The signing secrets live in this environment. It accepts the main branch only.
+    environment: release
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Compute version
+        id: version
+        run: |
+          latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          latest=${latest#v}
+          base=$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\).*"/\1/p' apps/mac/project.yml)
+          if [ -z "$latest" ]; then
+            next=$base
+          else
+            IFS=. read -r major minor patch <<<"$latest"
+            next="$major.$minor.$((patch + 1))"
+            [ "$(printf '%s\n%s\n' "$next" "$base" | sort -V | tail -1)" = "$base" ] && next=$base
+          fi
+          echo "Version: $next"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Import certificate
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kc_pass=$(openssl rand -hex 24)
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          curl -fsSL -o "$RUNNER_TEMP/g2.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security create-keychain -p "$kc_pass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kc_pass" "$kc"
+          security import "$RUNNER_TEMP/g2.cer" -k "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pass" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$kc"
+
+      - name: Fetch samplers
+        run: scripts/fetch-samplers.sh
+
+      - name: Build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          SIGN_IDENTITY: "Developer ID Application: Fritz Larco (Q56WK6TB88)"
+        run: |
+          scripts/build.app.sh Release
+          ditto apps/mac/build/Build/Products/Release/Towertail.app Towertail.app
+          codesign --verify --deep --strict Towertail.app
+
+      - name: Notarize
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key"
+          ditto -c -k --keepParent Towertail.app "$RUNNER_TEMP/submit.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/submit.zip" --key "$key" --key-id "$ASC_KEY_ID" \
+            --issuer "$ASC_ISSUER_ID" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          id=$(plutil -extract id raw "$RUNNER_TEMP/notary.json")
+          status=$(plutil -extract status raw "$RUNNER_TEMP/notary.json")
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID"
+            exit 1
+          fi
+          rm "$key"
+          xcrun stapler staple Towertail.app
+          spctl --assess --type execute -vv Towertail.app
+          ditto -c -k --keepParent Towertail.app Towertail.zip
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        # Hand-written notes in apps/mac/release-notes/v<version>.md win over generated notes.
+        run: |
+          notes="apps/mac/release-notes/v$VERSION.md"
+          if [ -f "$notes" ]; then notes_args=(--notes-file "$notes"); else notes_args=(--generate-notes); fi
+          gh release create "v$VERSION" Towertail.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" "${notes_args[@]}" --latest
+
+      - name: Update Homebrew cask
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        # Pushes version and sha256 to Casks/towertail.rb in towertail/homebrew-tap with a write deploy key.
+        run: |
+          sha=$(shasum -a 256 Towertail.zip | cut -d' ' -f1)
+          key="$RUNNER_TEMP/tap_key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$TAP_DEPLOY_KEY" > "$key")
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git clone --depth 1 git@github.com:towertail/homebrew-tap.git "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/towertail.rb
+          if git diff --quiet; then echo "The cask is current."; exit 0; fi
+          git diff
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -am "Update towertail to $VERSION"
+          git push origin HEAD:main
+
+      - name: Remove keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
