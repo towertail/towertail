@@ -9,46 +9,8 @@ struct LocalSamplerInvoker: SamplerInvoker {
         #endif
     }
 
-    static func bundledBinaryURL() -> URL? {
-        let triple = hostTripleDefault
-        if let url = Bundle.main.url(
-            forResource: "towertail-sampler",
-            withExtension: nil,
-            subdirectory: "samplers/\(triple)"
-        ) {
-            return url
-        }
-        if let resourceURL = Bundle.main.resourceURL {
-            let candidate = resourceURL
-                .appendingPathComponent("samplers", isDirectory: true)
-                .appendingPathComponent(triple, isDirectory: true)
-                .appendingPathComponent("towertail-sampler")
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return nil
-    }
-
-    static func developmentFallbackURL() -> URL? {
-        let triple = hostTripleDefault
-        let fm = FileManager.default
-        var url = URL(fileURLWithPath: fm.currentDirectoryPath)
-        for _ in 0..<8 {
-            let candidate = url
-                .appendingPathComponent("dist/samplers/\(triple)/towertail-sampler")
-            if fm.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-            let parent = url.deletingLastPathComponent()
-            if parent.path == url.path { break }
-            url = parent
-        }
-        return nil
-    }
-
     static func resolveBinary() -> URL? {
-        bundledBinaryURL() ?? developmentFallbackURL()
+        SSHBootstrap.bundledBinary(forTriple: hostTripleDefault)
     }
 
     func invokeOnce(node: Node) async throws -> Sample {

@@ -8,16 +8,8 @@ final class SamplerInvokerTests: XCTestCase {
 
     // MARK: - Local invoker (unchanged path)
 
-    private func resolveLocalBinary() -> URL? {
-        if let bundled = LocalSamplerInvoker.bundledBinaryURL(),
-           FileManager.default.fileExists(atPath: bundled.path) {
-            return bundled
-        }
-        return LocalSamplerInvoker.developmentFallbackURL()
-    }
-
     func testLocalInvokerProducesValidSample() async throws {
-        guard let _ = resolveLocalBinary() else {
+        guard LocalSamplerInvoker.resolveBinary() != nil else {
             throw XCTSkip("darwin binary not available; skipping")
         }
         let invoker = LocalSamplerInvoker()
@@ -30,7 +22,7 @@ final class SamplerInvokerTests: XCTestCase {
 
     /// The bundled sampler accepts the flag and sends no folders with it.
     func testLocalInvokerKeepsFoldersOffWhenAsked() async throws {
-        guard resolveLocalBinary() != nil else { throw XCTSkip("darwin binary not available; skipping") }
+        guard LocalSamplerInvoker.resolveBinary() != nil else { throw XCTSkip("darwin binary not available; skipping") }
         var node = Node.localMac()
         node.sendProcFolders = false
         let sample = try await LocalSamplerInvoker().invokeOnce(node: node)
