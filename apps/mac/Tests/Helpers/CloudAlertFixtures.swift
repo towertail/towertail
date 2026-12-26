@@ -67,35 +67,3 @@ enum CloudAlertFixtures {
         return try JSONDecoder().decode(RemoteAlert.self, from: data(a))
     }
 }
-
-/// A scripted alert server for views and models that need no HTTP.
-@MainActor
-final class FakeCloudAlertAPI: CloudAlertAPI {
-    var alerts: [CloudAlert]
-    var series: [MetricPoint] = []
-    private(set) var marks: [(ids: [UUID], mark: CloudAlertMark)] = []
-
-    init(alerts: [CloudAlert]) { self.alerts = alerts }
-
-    func hostAlerts(nodeID: UUID, from: Date, to: Date) async throws -> CloudAlertPage {
-        CloudAlertPage(alerts: alerts, total: alerts.count)
-    }
-
-    func alertDetail(id: UUID) async throws -> CloudAlertDetail {
-        guard let a = alerts.first(where: { $0.id == id }) else { throw CloudAlertError.gone }
-        return CloudAlertDetail(alert: a, timeline: nil)
-    }
-
-    func markAlert(id: UUID, _ mark: CloudAlertMark) async throws -> CloudAlert {
-        marks.append(([id], mark))
-        guard let a = alerts.first(where: { $0.id == id }) else { throw CloudAlertError.gone }
-        return a
-    }
-
-    func markAlerts(ids: [UUID], _ mark: CloudAlertMark) async throws -> [CloudAlertBulkResult] {
-        marks.append((ids, mark))
-        return ids.map { CloudAlertBulkResult(id: $0) }
-    }
-
-    func alertSeries(_ alert: CloudAlert, from: Date, to: Date) async throws -> [MetricPoint] { series }
-}
