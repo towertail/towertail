@@ -226,9 +226,6 @@ func (s *Server) diskScans(ctx context.Context, _ *sdk.CallToolRequest, in DiskS
 		return nil, DiskScansOut{}, err
 	}
 	orgID := c.Token.OrgID
-	if s.scans == nil {
-		return nil, DiskScansOut{}, badf("disk scans are off")
-	}
 	if strings.TrimSpace(in.Host) == "" {
 		return nil, DiskScansOut{}, badf("host is required")
 	}
@@ -551,9 +548,6 @@ func (s *Server) diskScanDiff(ctx context.Context, _ *sdk.CallToolRequest, in Di
 		return nil, DiskScanDiffOut{}, err
 	}
 	orgID := c.Token.OrgID
-	if s.scans == nil {
-		return nil, DiskScanDiffOut{}, badf("disk scans are off")
-	}
 	if strings.TrimSpace(in.Host) == "" {
 		return nil, DiskScanDiffOut{}, badf("host is required")
 	}
@@ -652,9 +646,6 @@ func (s *Server) startDiskScan(ctx context.Context, _ *sdk.CallToolRequest, in S
 }
 
 func (w *writeCall) startDiskScan(ctx context.Context, in StartDiskScanIn) (StartDiskScanOut, error) {
-	if w.s.scans == nil {
-		return StartDiskScanOut{}, badf("disk scans are off")
-	}
 	node, err := w.s.requireHost(ctx, w.actor.OrgID, in.Host)
 	if err != nil {
 		return StartDiskScanOut{}, err
@@ -721,9 +712,6 @@ func (s *Server) DiskScanRequestFor(ctx context.Context, orgID uuid.UUID, node s
 		return req, badf("path must be an absolute path or start with ~")
 	}
 	req.Root = path
-	if s.scans == nil {
-		return req, badf("disk scans are off")
-	}
 	jobs, err := s.scans.List(ctx, orgID, node.ID)
 	if err != nil {
 		return req, s.toolError("start_disk_scan", err)

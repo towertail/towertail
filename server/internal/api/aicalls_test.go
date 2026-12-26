@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +14,6 @@ import (
 
 	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/assistant"
-	"github.com/towertail/towertail/server/internal/auth"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
@@ -302,18 +299,9 @@ func TestAIToolsRoute(t *testing.T) {
 }
 
 func TestMCPHTTPRecordsCall(t *testing.T) {
-	st, err := store.OpenBolt(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
 	log := &fakeCallLog{}
-	issuer, roles := auth.NewIssuer(st), userRoles{}
-	srv := New(Deps{
-		Config: &config.Config{MCP: config.MCPConfig{Enabled: true}}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Store: st, Issuer: issuer, Roles: roles, Calls: log,
-	})
-	e := &keyEnv{testEnv: &testEnv{t: t, srv: srv, st: st, issuer: issuer}, roles: roles}
+	e := &keyEnv{testEnv: newTestEnv(t), roles: userRoles{}}
+	e.serve(Deps{Config: &config.Config{MCP: config.MCPConfig{Enabled: true}}, Roles: e.roles, Calls: log})
 	user, userID := e.login(t, store.RoleViewer)
 	key := e.create(t, user, "my key").Token
 

@@ -13,7 +13,6 @@ import (
 
 	digest "github.com/towertail/sampler/pkg/cleanup"
 
-	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/cleanup"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
@@ -247,7 +246,7 @@ func TestCleanupOrderRoutesPlanLimit(t *testing.T) {
 func TestCleanupOrderRoutesNoRP(t *testing.T) {
 	e := newTestEnv(t)
 	admin := uuid.New()
-	e.serve(Deps{Roles: mapRoles{admin: store.RoleAdmin}, CleanupOrders: cleanup.NewOrders(nil, nil, e.st, e.st, nil, nil, config.CleanupConfig{}, nil, nil)})
+	e.serve(Deps{Roles: mapRoles{admin: store.RoleAdmin}})
 	raw, _, err := e.issuer.Issue(context.Background(), store.ZeroOrg, store.TokenKindUser, "test", nil, &admin)
 	if err != nil {
 		t.Fatal(err)

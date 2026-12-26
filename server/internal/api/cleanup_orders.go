@@ -32,16 +32,6 @@ type UserEmails interface {
 	UserEmail(ctx context.Context, orgID, userID uuid.UUID) (string, error)
 }
 
-// needOrders gives 503 when the server has no cleanup orders.
-func (s *Server) needOrders(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(c echo.Context) error {
-		if s.orders == nil {
-			return &codedError{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "Cleanup orders are not available on this server."}
-		}
-		return next(c)
-	}
-}
-
 // humanUser gives the token and the user of a session token. Only a
 // session of a user can hold approver passkeys; a token with no user
 // (the bootstrap admin token) gets 403.

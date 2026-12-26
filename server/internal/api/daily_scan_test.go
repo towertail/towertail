@@ -118,10 +118,3 @@ func TestDailyScanFreePlan(t *testing.T) {
 	// Off needs no plan.
 	wantCode(t, e.do(http.MethodPut, "/v1/nodes/"+e.on.String()+"/daily-scan", e.user, []byte(`{"on":false}`)), http.StatusOK)
 }
-
-func TestDailyScanOffServer(t *testing.T) {
-	e := &scanEnv{testEnv: newTestEnv(t)}
-	e.serve(Deps{})
-	tok := e.issue(store.ZeroOrg, store.TokenKindUser, nil)
-	wantCode(t, e.do(http.MethodGet, "/v1/nodes/"+uuid.NewString()+"/daily-scan", tok, nil), http.StatusServiceUnavailable)
-}

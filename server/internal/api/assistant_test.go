@@ -138,23 +138,19 @@ func aiConfig() config.AssistantConfig {
 // a fake writer.
 func newAssistantEnv(t *testing.T, ac config.AssistantConfig, plans AssistantPlans) *assistantEnv {
 	t.Helper()
-	st, err := store.OpenBolt(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	te := newTestEnv(t)
 	logs := &lockedBuf{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	e := &assistantEnv{
-		t: t, st: st, logs: logs, ms: assistant.NewMemoryStore(), model: &fakeAIModel{}, writer: &aiWriter{},
-		issuer: auth.NewIssuer(st), roles: userRoles{},
+		t: t, st: te.st, logs: logs, ms: assistant.NewMemoryStore(), model: &fakeAIModel{}, writer: &aiWriter{},
+		issuer: te.issuer, roles: userRoles{},
 	}
-	e.srv = New(Deps{Config: &config.Config{}, Log: log, Store: st, Issuer: e.issuer, Roles: e.roles})
+	e.srv = te.serve(Deps{Log: log, Roles: e.roles})
 	var ps assistant.PlanSource
 	if plans != nil {
 		ps = plans
 	}
-	e.srv.assistant = assistant.NewService(ac, e.model, noTools{}, e.writer, e.ms, ps, settingsSource{st}, log)
+	e.srv.assistant = assistant.NewService(ac, e.model, noTools{}, e.writer, e.ms, ps, settingsSource{te.st}, log)
 	e.srv.ssePing = time.Hour
 	e.ts = httptest.NewUnstartedServer(e.srv.Handler())
 	return e

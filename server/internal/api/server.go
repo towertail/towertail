@@ -39,8 +39,8 @@ import (
 	"github.com/towertail/towertail/server/wire"
 )
 
-// LeaseIndex tells if a live view lease covers a host.
-type LeaseIndex interface {
+// leaseIndex tells if a live view lease covers a host.
+type leaseIndex interface {
 	Covered(orgID, nodeID uuid.UUID) bool
 }
 
@@ -80,7 +80,7 @@ type Server struct {
 	limits        Limits
 	channels      Channels
 	channelLimits ChannelLimits
-	leases        LeaseIndex
+	leases        leaseIndex
 	roles         Roles
 	ranks         *rankCache
 	netRates      *netRates
@@ -98,50 +98,44 @@ type Server struct {
 	streamCompression websocket.CompressionMode
 }
 
-// Deps is the dependency bundle supplied by main.
+// Deps is the dependency bundle supplied by main. A dependency is required
+// unless its comment tells what nil means.
 type Deps struct {
 	Config  *config.Config
 	Log     *slog.Logger
 	Runtime *runtime.Runtime
 	Store   store.ConfigStore
-	CH      *clickhouse.Client
-	// Journal stores the lines of the alert log. Nil keeps no log.
+	// CH is nil when ClickHouse is off.
+	CH *clickhouse.Client
+	// Journal stores the lines of the alert log.
 	Journal notify.Journal
 	Issuer  *auth.TokenIssuer
 	Hub     *hub.Hub
 	Alerter *alerter.Engine
 	Scans   *scan.Manager
-	// Cleanup keeps the disk cleanup plans. Nil turns off the cleanup
-	// routes (503) and the cleanup tools.
+	// Cleanup keeps the disk cleanup plans.
 	Cleanup *cleanup.Manager
-	// CleanupOrders carries the signed cleanup orders. Nil turns off the
-	// order, approver and pairing routes (503). No MCP or assistant tool
-	// gets it.
+	// CleanupOrders carries the signed cleanup orders. No MCP or assistant
+	// tool gets it.
 	CleanupOrders *cleanup.Orders
 	// UserEmails gives the email of a user for the trust prompt of a host.
 	// Nil sends no email.
 	UserEmails UserEmails
-	// DailyScans starts the daily disk scans. Nil turns off the daily
-	// scan routes (503).
+	// DailyScans starts the daily disk scans.
 	DailyScans *scan.Scheduler
-	// Agents keeps the sampler version and the last agent list of each
-	// node. Nil makes a registry with no storage reader.
+	// Agents keeps the sampler version and the last agent list of each node.
 	Agents *agents.Registry
-	// Details runs the agent detail jobs. Nil makes a manager with no
-	// trace writer.
+	// Details runs the agent detail jobs.
 	Details *agents.DetailManager
 	// OrgInfo gives the org name and the plan to the MCP server. Nil gives
 	// the self-hosted facts.
 	OrgInfo mcp.OrgInfo
 	// Limits gives the plan limits. Nil means no limits.
 	Limits Limits
-	// Channels checks and tests alert channels. Nil turns off the
-	// channel routes.
+	// Channels checks and tests alert channels.
 	Channels Channels
 	// ChannelLimits gives the channel kinds of the plan. Nil permits all.
 	ChannelLimits ChannelLimits
-	// Leases gives the live view leases. Nil turns off the lease interval.
-	Leases LeaseIndex
 	// Roles gives the role of a user in an org. Nil gives the owner role
 	// to every user token.
 	Roles Roles
@@ -218,26 +212,12 @@ func New(d Deps) *Server {
 
 	e.Use(d.Middleware...)
 
+	// A nil *clickhouse.Client in an interface would not be nil.
 	var reader query.Reader
-	if d.CH != nil {
-		reader = d.CH
-	}
-	var peaks query.Peaks
-	if d.Alerter != nil {
-		peaks = d.Alerter
-	}
-	details := d.Details
-	if details == nil {
-		// A nil *hub.Hub in the interface would not be nil.
-		var notify agents.Notifier
-		if d.Hub != nil {
-			notify = d.Hub
-		}
-		details = agents.NewDetailManager(d.Store, notify, nil, d.Log, nil)
-	}
 	var alerts actions.AlertReader
+	var aiCalls aiCallReader
 	if d.CH != nil {
-		alerts = d.CH
+		reader, alerts, aiCalls = d.CH, d.CH, d.CH
 	}
 	s := &Server{
 		alerts:        alerts,
@@ -250,60 +230,34 @@ func New(d Deps) *Server {
 		issuer:        d.Issuer,
 		hub:           d.Hub,
 		alerter:       d.Alerter,
+		overs:         d.Alerter,
+		samples:       d.Hub,
 		scans:         d.Scans,
 		cleanup:       d.Cleanup,
 		orders:        d.CleanupOrders,
 		userEmails:    d.UserEmails,
 		agents:        d.Agents,
-		details:       details,
+		dailyScans:    d.DailyScans,
+		details:       d.Details,
 		limits:        d.Limits,
 		channels:      d.Channels,
 		channelLimits: d.ChannelLimits,
-		leases:        d.Leases,
+		leases:        d.Hub,
 		roles:         d.Roles,
 		ranks:         newRankCache(),
 		netRates:      newNetRates(),
-		query:         query.NewService(reader, d.Store, d.Limits, peaks, query.WithConfig(d.Store), query.WithChannels(d.Store), query.WithTraces(details)),
+		query:         query.NewService(reader, d.Store, d.Limits, d.Alerter, query.WithConfig(d.Store), query.WithChannels(d.Store), query.WithTraces(d.Details)),
 		apiKeyRates:   newKeyLimiters(d.Config.HTTP.APIKeyRateLimitRPS, d.Config.HTTP.APIKeyRateLimitBurst),
+		calls:         d.Calls,
+		aiCalls:       aiCalls,
 	}
-	if s.agents == nil {
-		s.agents = agents.NewRegistry(nil, time.Now)
-	}
-	// A nil *scan.Scheduler in the interface would not be nil.
-	if d.DailyScans != nil {
-		s.dailyScans = d.DailyScans
-	}
-	// A nil pointer in an interface would not be nil.
-	if d.Alerter != nil {
-		s.overs = d.Alerter
-	}
-	if d.Hub != nil {
-		s.samples = d.Hub
-	}
-	var engine actions.Engine
-	if d.Alerter != nil {
-		engine = d.Alerter
-	}
-	var events actions.Broadcaster
-	if d.Hub != nil {
-		events = d.Hub
-	}
-	s.calls = d.Calls
-	if d.CH != nil {
-		s.aiCalls = d.CH
-	}
-	s.actions = actions.NewService(d.Store, alerts, d.Journal, engine, events, d.Log)
+	s.actions = actions.NewService(d.Store, alerts, d.Journal, d.Alerter, d.Hub, d.Log)
 	assistantOn := d.Config.Assistant.Enabled() && d.AssistantStore != nil
 	if d.Config.MCP.Enabled || assistantOn {
-		o := mcp.Options{Version: version.Version, Log: d.Log, Settings: d.Store, OrgInfo: d.OrgInfo, AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls, Agents: s.agents, SamplerAllows: s.samplerAllows}
-		// A nil *scan.Manager in the interface would not be nil.
-		if d.Scans != nil {
-			o.Scans = d.Scans
-		}
-		if d.Cleanup != nil {
-			o.Cleanup = d.Cleanup
-		}
-		m := mcp.New(s.query, o)
+		m := mcp.New(s.query, mcp.Options{
+			Version: version.Version, Log: d.Log, Settings: d.Store, Scans: d.Scans, Cleanup: d.Cleanup, OrgInfo: d.OrgInfo,
+			AppURL: d.Config.MCP.AppURL, Actions: s.actions, Calls: d.Calls, Agents: d.Agents, SamplerAllows: s.samplerAllows,
+		})
 		if d.Config.MCP.Enabled {
 			s.mcp = m
 		}
@@ -415,12 +369,12 @@ func (s *Server) registerRoutes() {
 	read.GET("/disk-scans/:job/result", s.handleGetDiskScanResult)
 	read.GET("/agents/details/:job", s.handleGetAgentDetail)
 	// Cleanup plans delete nothing. Only a signed order deletes (below).
-	read.GET("/nodes/:id/cleanup-plans", s.handleListCleanupPlans, s.needCleanup)
-	read.POST("/nodes/:id/cleanup-plans/draft", s.handleCleanupDraft, s.needCleanup)
-	read.GET("/cleanup-plans/:plan", s.handleGetCleanupPlan, s.needCleanup)
-	read.GET("/cleanup-orders/:order", s.handleGetCleanupOrder, s.needOrders)
-	read.GET("/stop-orders/:order", s.handleGetStopOrder, s.needOrders)
-	read.GET("/nodes/:id/cleanup-policy", s.handleCleanupPolicy, s.needOrders)
+	read.GET("/nodes/:id/cleanup-plans", s.handleListCleanupPlans)
+	read.POST("/nodes/:id/cleanup-plans/draft", s.handleCleanupDraft)
+	read.GET("/cleanup-plans/:plan", s.handleGetCleanupPlan)
+	read.GET("/cleanup-orders/:order", s.handleGetCleanupOrder)
+	read.GET("/stop-orders/:order", s.handleGetStopOrder)
+	read.GET("/nodes/:id/cleanup-policy", s.handleCleanupPolicy)
 
 	viewer := requireRole(store.RoleViewer)
 	write.POST("/auth/logout", s.handleLogout, viewer)
@@ -446,8 +400,8 @@ func (s *Server) registerRoutes() {
 	write.POST("/disk-scans/:job/cancel", s.handleCancelDiskScan, member)
 	write.POST("/nodes/:id/daily-scan/hint", s.handleDailyScanHint, member)
 	write.POST("/nodes/:id/agents/detail", s.handleRequestAgentDetail, member)
-	write.POST("/nodes/:id/cleanup-plans", s.handleRequestCleanupPlan, member, s.needCleanup)
-	write.POST("/cleanup-plans/:plan/dismiss", s.handleDismissCleanupPlan, member, s.needCleanup)
+	write.POST("/nodes/:id/cleanup-plans", s.handleRequestCleanupPlan, member)
+	write.POST("/cleanup-plans/:plan/dismiss", s.handleDismissCleanupPlan, member)
 
 	write.POST("/nodes", s.handleCreateNode, admin)
 	write.PUT("/nodes/:id", s.handleUpdateNode, admin)
@@ -461,27 +415,25 @@ func (s *Server) registerRoutes() {
 	write.POST("/rules/import", s.handleImportRules, admin)
 	// Signed cleanup orders: user sessions only, never an API key or an
 	// OAuth (MCP) token. Each approve needs a passkey assertion.
-	write.GET("/cleanup/approvers", s.handleListApprovers, viewer, s.needOrders)
-	write.POST("/cleanup/approvers/options", s.handleApproverOptions, admin, s.needOrders)
-	write.POST("/cleanup/approvers", s.handleRegisterApprover, admin, s.needOrders)
-	write.DELETE("/cleanup/approvers/:id", s.handleDeleteApprover, admin, s.needOrders)
-	write.GET("/cleanup/pairings/:code", s.handleGetPairing, admin, s.needOrders)
-	write.POST("/cleanup/pairings/:code/options", s.handlePairingOptions, admin, s.needOrders)
-	write.POST("/cleanup/pairings/:code", s.handleCompletePairing, admin, s.needOrders)
-	write.POST("/cleanup-plans/:plan/orders", s.handleCreateCleanupOrder, admin, s.needOrders)
-	write.POST("/cleanup-orders/:order/approve", s.handleApproveCleanupOrder, admin, s.needOrders)
-	write.POST("/nodes/:id/stop-orders", s.handleCreateStopOrder, admin, s.needOrders)
-	write.POST("/stop-orders/:order/approve", s.handleApproveStopOrder, admin, s.needOrders)
+	write.GET("/cleanup/approvers", s.handleListApprovers, viewer)
+	write.POST("/cleanup/approvers/options", s.handleApproverOptions, admin)
+	write.POST("/cleanup/approvers", s.handleRegisterApprover, admin)
+	write.DELETE("/cleanup/approvers/:id", s.handleDeleteApprover, admin)
+	write.GET("/cleanup/pairings/:code", s.handleGetPairing, admin)
+	write.POST("/cleanup/pairings/:code/options", s.handlePairingOptions, admin)
+	write.POST("/cleanup/pairings/:code", s.handleCompletePairing, admin)
+	write.POST("/cleanup-plans/:plan/orders", s.handleCreateCleanupOrder, admin)
+	write.POST("/cleanup-orders/:order/approve", s.handleApproveCleanupOrder, admin)
+	write.POST("/nodes/:id/stop-orders", s.handleCreateStopOrder, admin)
+	write.POST("/stop-orders/:order/approve", s.handleApproveStopOrder, admin)
 	write.GET("/rules/backups", s.handleListRulesBackups, admin)
 	write.POST("/rules/backups/:id/restore", s.handleRestoreRulesBackup, admin)
-	if s.channels != nil {
-		write.GET("/channels", s.handleListChannels, admin)
-		write.POST("/channels", s.handleCreateChannel, admin)
-		write.GET("/channels/:id", s.handleGetChannel, admin)
-		write.PUT("/channels/:id", s.handleUpdateChannel, admin)
-		write.DELETE("/channels/:id", s.handleDeleteChannel, admin)
-		write.POST("/channels/:id/test", s.handleTestChannel, admin)
-	}
+	write.GET("/channels", s.handleListChannels, admin)
+	write.POST("/channels", s.handleCreateChannel, admin)
+	write.GET("/channels/:id", s.handleGetChannel, admin)
+	write.PUT("/channels/:id", s.handleUpdateChannel, admin)
+	write.DELETE("/channels/:id", s.handleDeleteChannel, admin)
+	write.POST("/channels/:id/test", s.handleTestChannel, admin)
 	write.POST("/sampler/enroll", s.handleSamplerEnroll, admin)
 	write.POST("/sampler/join-tokens", s.handleCreateJoinToken, admin)
 	write.GET("/sampler/tokens", s.handleListSamplerTokens, admin)
@@ -517,11 +469,11 @@ func (s *Server) registerRoutes() {
 	samplerGroup.POST("/disk-scans/:job/progress", s.handleDiskScanProgress)
 	samplerGroup.PUT("/disk-scans/:job/result", s.handlePutDiskScanResult)
 	samplerGroup.PUT("/agents/:job/detail", s.handleAgentDetailResult)
-	samplerGroup.POST("/sampler/cleanup-trust", s.handleSamplerTrustStart, s.needOrders)
-	samplerGroup.GET("/sampler/cleanup-trust/:pairing", s.handleSamplerTrustPoll, s.needOrders)
-	samplerGroup.PUT("/sampler/cleanup-policy", s.handlePutCleanupPolicy, s.needOrders)
-	samplerGroup.PUT("/cleanup-orders/:order/report", s.handleCleanupReport, s.needOrders)
-	samplerGroup.PUT("/stop-orders/:order/report", s.handleStopReport, s.needOrders)
+	samplerGroup.POST("/sampler/cleanup-trust", s.handleSamplerTrustStart)
+	samplerGroup.GET("/sampler/cleanup-trust/:pairing", s.handleSamplerTrustPoll)
+	samplerGroup.PUT("/sampler/cleanup-policy", s.handlePutCleanupPolicy)
+	samplerGroup.PUT("/cleanup-orders/:order/report", s.handleCleanupReport)
+	samplerGroup.PUT("/stop-orders/:order/report", s.handleStopReport)
 
 	// MCP: the stateless handler gives 405 for GET and DELETE, so only
 	// POST is routed. /mcp/v1 serves the frozen tool set. The OPTIONS
@@ -641,15 +593,7 @@ func newAssistantService(d Deps, s *Server, m *mcp.Server) *assistant.Service {
 		return nil
 	}
 	model = assistant.WithDSML(model, d.Log)
-	var scans writerScans // stays nil, not a nil *scan.Manager
-	if s.scans != nil {
-		scans = s.scans
-	}
-	var plans writerCleanup // stays nil, not a nil *cleanup.Manager
-	if s.cleanup != nil {
-		plans = s.cleanup
-	}
-	w := newAssistantWriter(s.actions, m, s.query, s.query, scans, plans)
+	w := newAssistantWriter(s.actions, m, s.query, s.query, s.scans, s.cleanup)
 	w.allows = s.samplerAllows
 	return assistant.NewService(d.Config.Assistant, model, m, w, d.AssistantStore, d.AssistantPlans, settingsSource{d.Store}, d.Log)
 }

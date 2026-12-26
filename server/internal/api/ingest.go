@@ -49,12 +49,13 @@ func (s *Server) handleIngest(c echo.Context) error {
 	if s.ch != nil {
 		if err := s.runtime.Require(c.Request().Context(), "clickhouse"); err != nil {
 			ingestRequests.WithLabelValues("503").Inc()
-			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
+			// The server evaluates nothing, but the host is not silent.
+			s.alerter.Seen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "clickhouse not ready")
 		}
 		if !s.ch.Ready() {
 			ingestRequests.WithLabelValues("503").Inc()
-			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
+			s.alerter.Seen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "clickhouse warming up")
 		}
 	}
@@ -122,24 +123,20 @@ func (s *Server) handleIngest(c echo.Context) error {
 			ingestRequests.WithLabelValues("503").Inc()
 			ingestLines.WithLabelValues("busy").Add(float64(len(bundles)))
 			c.Response().Header().Set("Retry-After", "5")
-			s.alerterSeen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
+			s.alerter.Seen(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node)
 			return echo.NewHTTPError(http.StatusServiceUnavailable, "ingest busy")
 		}
 	}
 	order := s.intervalFor(t.OrgID, *t.NodeID)
 	for i, bundle := range bundles {
 		s.evalAlerter(c.Request().Context(), t.OrgID, *t.NodeID, &gate.node, bundle, samples[i])
-		if s.overs != nil && samples[i].Agents != nil {
+		if samples[i].Agents != nil {
 			samples[i].AgentOver = s.overs.AgentOver(t.OrgID, *t.NodeID)
 		}
-		if s.samples != nil {
-			s.samples.PublishSample(t.OrgID, *t.NodeID, samples[i], lines[i])
-		}
+		s.samples.PublishSample(t.OrgID, *t.NodeID, samples[i], lines[i])
 	}
-	if s.alerter != nil {
-		s.alerter.SetOrder(t.OrgID, *t.NodeID, order)
-	}
-	if s.dailyScans != nil && len(bundles) > 0 {
+	s.alerter.SetOrder(t.OrgID, *t.NodeID, order)
+	if len(bundles) > 0 {
 		s.dailyScans.Seen(context.WithoutCancel(c.Request().Context()), t.OrgID, gate.node)
 	}
 	ingestRequests.WithLabelValues("202").Inc()
@@ -155,14 +152,6 @@ func (s *Server) handleIngest(c echo.Context) error {
 		Update:   s.updateFor(req.Header.Get("User-Agent")),
 		ProcCwd:  &sendFolders,
 	})
-}
-
-// alerterSeen tells the alerter about a request that the server did not
-// evaluate, so an ingest 503 does not look like a stopped host.
-func (s *Server) alerterSeen(ctx context.Context, orgID, nodeID uuid.UUID, n *store.Node) {
-	if s.alerter != nil {
-		s.alerter.Seen(ctx, orgID, nodeID, n)
-	}
 }
 
 // decodeSample parses a single NDJSON line into the IngestBundle the
@@ -441,9 +430,6 @@ func echoErrorf(status int, format string, args ...any) error {
 
 // evalAlerter drives the in-memory threshold engine on a per-sample basis.
 func (s *Server) evalAlerter(ctx context.Context, orgID, nodeID uuid.UUID, n *store.Node, b clickhouse.IngestBundle, smp wire.Sample) {
-	if s.alerter == nil {
-		return
-	}
 	cpu := float64(b.Sample.CPUPct) / 100.0
 	var mem float64
 	if b.Sample.MemTotal > 0 {

@@ -63,7 +63,6 @@ func newGatedScanEnv(t *testing.T, gate scan.PlanGate, versions scan.Versions) *
 		Hub:        h,
 		Scans:      scans,
 		DailyScans: scan.NewScheduler(scans, e.st, versions, log, nil),
-		Channels:   &fakeChannels{},
 	})
 	for _, n := range []store.Node{
 		{ID: e.on, DisplayName: "on", Kind: "ssh", AllowDiskScan: true},

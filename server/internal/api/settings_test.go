@@ -86,7 +86,7 @@ func TestPutSettingsDropsAlerterCache(t *testing.T) {
 	e := newIngestEnv(t, config.Config{}, nil)
 	n := make(chanNotifier, 4)
 	e.srv.alerter = alerter.New(nil, nil, nil, &registeredStore{}, e.st, n)
-	e.srv.actions = actions.NewService(e.st, nil, nil, e.srv.alerter, nil, nil)
+	e.srv.actions = actions.NewService(e.st, nil, &fakeJournal{}, e.srv.alerter, e.srv.hub, nil)
 	ctx := t.Context()
 	s := store.DefaultServerSettings()
 	s.Alerts.CPU = store.AlertRule{Notify: store.NotifyOff}

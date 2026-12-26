@@ -213,9 +213,6 @@ func (s *Server) handleDeleteNode(c echo.Context) error {
 }
 
 func (s *Server) broadcastNode(orgID uuid.UUID, n store.Node) {
-	if s.hub == nil {
-		return
-	}
 	raw, err := json.Marshal(n)
 	if err != nil {
 		return

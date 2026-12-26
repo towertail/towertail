@@ -223,7 +223,6 @@ func New(cfg config.Config, opts ...Option) (a *App, err error) {
 		OrgInfo:        orgInfo,
 		Limits:         b.limits,
 		ChannelLimits:  gate,
-		Leases:         a.hub,
 		Roles:          b.roles,
 		Channels:       router,
 		AssistantStore: aiStore,

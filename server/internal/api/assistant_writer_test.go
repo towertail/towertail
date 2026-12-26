@@ -401,14 +401,6 @@ func TestWriterStartDiskScanRefused(t *testing.T) {
 	if _, err = w.Apply(ctx, testActor, ch, nil); !errors.As(err, &ce) || ce.Status != http.StatusBadRequest || len(fs.reqs) != 0 {
 		t.Fatalf("apply with the host switch off: %v", err)
 	}
-
-	w, _ = newScanWriter(true, nil)
-	if _, err = w.Plan(ctx, testActor, "start_disk_scan", in); err == nil || err.Error() != "disk scans are off" {
-		t.Fatalf("plan with no scan manager: %v", err)
-	}
-	if _, err = w.Apply(ctx, testActor, ch, nil); !errors.As(err, &ce) || ce.Message != "disk scans are off" {
-		t.Fatalf("apply with no scan manager: %v", err)
-	}
 }
 
 type fakeWriterCleanup struct {
@@ -473,10 +465,5 @@ func TestAssistantWriterCleanup(t *testing.T) {
 	}
 	if err := w.Undo(ctx, testActor, ch, ap); !errors.As(err, &ce) || ce.Status != http.StatusConflict {
 		t.Fatalf("undo of a plan that was there: %v", err)
-	}
-
-	w = newAssistantWriter(&fakeWriterActions{}, &fakeWriterTools{}, &fakeSuggester{}, fakeHosts{n}, nil, nil)
-	if _, err := w.Plan(ctx, testActor, "request_cleanup_approval", in); err == nil || err.Error() != "cleanup plans are off" {
-		t.Fatalf("off: %v", err)
 	}
 }

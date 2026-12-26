@@ -72,10 +72,6 @@ func TestPlanDiskCleanupTool(t *testing.T) {
 	if msg := failure(t, call(t, key, "plan_disk_cleanup", map[string]any{"host": "web-1", "job_id": "x"})); !strings.Contains(msg, "job_id") {
 		t.Fatalf("bad job: %q", msg)
 	}
-	e.srv.cleanup = nil
-	if msg := failure(t, call(t, key, "plan_disk_cleanup", map[string]any{"host": "web-1"})); msg != "cleanup plans are off" {
-		t.Fatalf("off: %q", msg)
-	}
 }
 
 func TestRequestCleanupApprovalTool(t *testing.T) {

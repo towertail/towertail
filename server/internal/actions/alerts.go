@@ -239,9 +239,7 @@ func (s *Service) applyAlertAction(ctx context.Context, a Actor, row clickhouse.
 		line.Kind = notify.LineClosed
 		return line, al, nil
 	}
-	if s.engine != nil {
-		s.engine.Acked(ctx, ack)
-	}
+	s.engine.Acked(ctx, ack)
 	return line, al, nil
 }
 

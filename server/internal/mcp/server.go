@@ -129,17 +129,14 @@ type Options struct {
 	Version  string
 	Log      *slog.Logger
 	Settings SettingsReader
-	// Scans is nil when disk scans are off.
-	Scans Scans
-	// Cleanup is nil when cleanup plans are off.
-	Cleanup CleanupPlans
+	Scans    Scans
+	Cleanup  CleanupPlans
 	// OrgInfo is nil on a self-hosted server.
 	OrgInfo OrgInfo
 	// AppURL is the base URL of the dashboard. Empty means no url in
 	// search and fetch.
 	AppURL string
-	// Actions runs the write tools. With nil, the tools are listed, and a
-	// call gives an error.
+	// Actions runs the write tools.
 	Actions Actions
 	// Calls takes the record of each tool call. With nil, calls are not
 	// recorded, and write calls go to the log as audit lines.

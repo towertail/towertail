@@ -130,9 +130,6 @@ func (c *rankCache) drop(orgID uuid.UUID) {
 // view lease gives the live interval, and no lease gives the idle
 // interval.
 func (s *Server) intervalFor(orgID, nodeID uuid.UUID) time.Duration {
-	if s.leases == nil {
-		return 0
-	}
 	if s.leases.Covered(orgID, nodeID) {
 		return s.cfg.Stream.LiveInterval
 	}

@@ -40,16 +40,13 @@ func refuses(allows []string, order string) bool {
 // samplerAllows gives the orders that the sampler of the node accepts.
 // Nil means unknown.
 func (s *Server) samplerAllows(orgID, nodeID uuid.UUID) []string {
-	if s.hub == nil {
-		return nil
-	}
 	return s.hub.SamplerAllows(orgID, nodeID)
 }
 
 // noteAllows keeps the allow header of a sampler request. On a change it
 // sends node_updated. node is nil when the caller did not load it.
 func (s *Server) noteAllows(ctx context.Context, h http.Header, orgID, nodeID uuid.UUID, node *store.Node) {
-	if s.hub == nil || !s.hub.SetSamplerAllows(orgID, nodeID, readAllows(h)) {
+	if !s.hub.SetSamplerAllows(orgID, nodeID, readAllows(h)) {
 		return
 	}
 	if node == nil {

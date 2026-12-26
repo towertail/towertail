@@ -71,9 +71,6 @@ func (s *Server) planDiskCleanup(ctx context.Context, _ *sdk.CallToolRequest, in
 	if err != nil {
 		return nil, PlanDiskCleanupOut{}, err
 	}
-	if s.cleanup == nil {
-		return nil, PlanDiskCleanupOut{}, badf("cleanup plans are off")
-	}
 	node, err := s.requireHost(ctx, c.Token.OrgID, in.Host)
 	if err != nil {
 		return nil, PlanDiskCleanupOut{}, s.toolError("plan_disk_cleanup", err)
@@ -141,9 +138,6 @@ func (s *Server) requestCleanupApproval(ctx context.Context, _ *sdk.CallToolRequ
 
 func (w *writeCall) requestCleanupApproval(ctx context.Context, in RequestCleanupApprovalIn) (RequestCleanupApprovalOut, error) {
 	s := w.s
-	if s.cleanup == nil {
-		return RequestCleanupApprovalOut{}, badf("cleanup plans are off")
-	}
 	if len(in.ItemIDs) == 0 || strings.TrimSpace(in.Digest) == "" {
 		return RequestCleanupApprovalOut{}, badf("item_ids and digest are required: call plan_disk_cleanup first")
 	}

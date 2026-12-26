@@ -69,8 +69,8 @@ type Broadcaster interface {
 	BroadcastOrg(orgID uuid.UUID, msg wire.WSMessage)
 }
 
-// Service runs the writes. A nil alerts, journal, engine or events is
-// allowed: the service then skips that part.
+// Service runs the writes. A nil alerts is allowed: the service then skips
+// that part.
 type Service struct {
 	st      Store
 	alerts  AlertReader
@@ -131,31 +131,20 @@ type RulesResult struct {
 }
 
 func (s *Service) writeJournal(ctx context.Context, lines ...notify.Line) {
-	if s.journal == nil {
-		return
-	}
 	if err := s.journal.Write(ctx, lines...); err != nil {
 		s.log.Warn("alert log", "err", err)
 	}
 }
 
 func (s *Service) invalidateSettings(orgID uuid.UUID) {
-	if s.engine != nil {
-		s.engine.InvalidateSettings(orgID)
-	}
+	s.engine.InvalidateSettings(orgID)
 }
 
 func (s *Service) broadcastAlert(orgID uuid.UUID, a wire.Alert) {
-	if s.events == nil {
-		return
-	}
 	s.events.BroadcastOrg(orgID, wire.WSMessage{Type: "alert_updated", NodeID: &a.NodeID, Alert: &a})
 }
 
 func (s *Service) broadcastNode(orgID uuid.UUID, n store.Node) {
-	if s.events == nil {
-		return
-	}
 	raw, err := json.Marshal(n)
 	if err != nil {
 		return
@@ -164,9 +153,6 @@ func (s *Service) broadcastNode(orgID uuid.UUID, n store.Node) {
 }
 
 func (s *Service) broadcastSettings(orgID uuid.UUID, cfg store.ServerSettings) {
-	if s.events == nil {
-		return
-	}
 	if raw, err := json.Marshal(cfg); err == nil {
 		s.events.BroadcastOrg(orgID, wire.WSMessage{Type: "settings_updated", Setting: raw})
 	}

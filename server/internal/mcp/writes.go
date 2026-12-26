@@ -135,9 +135,6 @@ func (s *Server) begin(ctx context.Context, tool string, n need) (*writeCall, er
 		s.auditLog(c, tool, nil, err)
 		return nil, err
 	}
-	if s.actions == nil {
-		return nil, badf("Changes are not available on this server.")
-	}
 	return &writeCall{s: s, tool: tool, c: c, actor: actorOf(c)}, nil
 }
 
@@ -1010,9 +1007,6 @@ func (s *Server) RulesEditFor(ctx context.Context, tool string, args json.RawMes
 		id, err := parseBackupID(in.BackupID)
 		if err != nil {
 			return actions.RulesEdit{}, err
-		}
-		if s.actions == nil {
-			return actions.RulesEdit{}, badf("Changes are not available on this server.")
 		}
 		return s.actions.RestoreEdit(ctx, actorOf(c), id)
 	}

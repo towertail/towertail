@@ -14,16 +14,6 @@ import (
 	"github.com/towertail/towertail/server/wire"
 )
 
-// needCleanup gives 503 when the server has no cleanup plans.
-func (s *Server) needCleanup(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(c echo.Context) error {
-		if s.cleanup == nil {
-			return &codedError{Status: http.StatusServiceUnavailable, Code: "cleanup_unavailable", Message: "Cleanup plans are not available on this server."}
-		}
-		return next(c)
-	}
-}
-
 // cleanupNode gives the org and the node of the path. An unknown node gives 404.
 func (s *Server) cleanupNode(c echo.Context) (store.Token, uuid.UUID, error) {
 	t, _ := authctx.TokenFrom(c)

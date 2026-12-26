@@ -81,8 +81,8 @@ type assistantWriter struct {
 	tools   writerTools
 	suggest Suggester
 	hosts   HostResolver
-	scans   writerScans   // nil when disk scans are off
-	cleanup writerCleanup // nil when cleanup plans are off
+	scans   writerScans
+	cleanup writerCleanup
 	// allows gives the allow list of the sampler of a node. Nil: unknown.
 	allows func(orgID, nodeID uuid.UUID) []string
 	now    func() time.Time
@@ -219,11 +219,8 @@ func (w *assistantWriter) Plan(ctx context.Context, a assistant.Actor, tool stri
 }
 
 // scanHost resolves the host of a disk scan. It refuses when disk scans are
-// off for the server or for the host.
+// off for the host.
 func (w *assistantWriter) scanHost(ctx context.Context, orgID uuid.UUID, ref string) (store.Node, error) {
-	if w.scans == nil {
-		return store.Node{}, &codedError{Status: http.StatusBadRequest, Code: "bad_request", Message: "disk scans are off"}
-	}
 	n, err := w.hosts.ResolveHost(ctx, orgID, ref)
 	if err != nil {
 		return store.Node{}, err
@@ -244,12 +241,8 @@ type cleanupIn struct {
 }
 
 // cleanupInput decodes the input of request_cleanup_approval and resolves
-// its host. It refuses when cleanup plans are off.
+// its host.
 func (w *assistantWriter) cleanupInput(ctx context.Context, orgID uuid.UUID, input json.RawMessage) (cleanupIn, store.Node, error) {
-	off := &codedError{Status: http.StatusBadRequest, Code: "bad_request", Message: "cleanup plans are off"}
-	if w.cleanup == nil {
-		return cleanupIn{}, store.Node{}, off
-	}
 	raw, err := decodeInput[mcp.RequestCleanupApprovalIn](input)
 	if err != nil {
 		return cleanupIn{}, store.Node{}, err
@@ -527,7 +520,7 @@ func (w *assistantWriter) Apply(ctx context.Context, a assistant.Actor, c assist
 func (w *assistantWriter) Undo(ctx context.Context, a assistant.Actor, c assistant.Change, ap assistant.Applied) error {
 	actor := assistantActor(a)
 	if c.Tool == "request_cleanup_approval" {
-		if ap.PlanID == uuid.Nil || w.cleanup == nil {
+		if ap.PlanID == uuid.Nil {
 			return &codedError{Status: http.StatusConflict, Code: "conflict", Message: "This plan was there before this change. Dismiss it in the plan list."}
 		}
 		_, err := w.cleanup.Dismiss(ctx, actor.OrgID, ap.PlanID, actor.By)

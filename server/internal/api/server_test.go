@@ -12,7 +12,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/config"
+	"github.com/towertail/towertail/server/internal/agents"
+	"github.com/towertail/towertail/server/internal/alerter"
 	"github.com/towertail/towertail/server/internal/auth"
+	"github.com/towertail/towertail/server/internal/cleanup"
+	"github.com/towertail/towertail/server/internal/hub"
+	"github.com/towertail/towertail/server/internal/scan"
 	"github.com/towertail/towertail/server/store"
 )
 
@@ -36,7 +41,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	return &testEnv{t: t, st: st, issuer: auth.NewIssuer(st)}
 }
 
-// serve fills the empty fields of d and makes the Server.
+// serve fills the required fields of d that are empty and makes the Server.
 func (e *testEnv) serve(d Deps) *Server {
 	if d.Config == nil {
 		d.Config = &config.Config{}
@@ -46,6 +51,42 @@ func (e *testEnv) serve(d Deps) *Server {
 	}
 	d.Store = e.st
 	d.Issuer = e.issuer
+	if d.Hub == nil {
+		d.Hub = hub.New(d.Log, hub.Options{})
+	}
+	if d.Journal == nil {
+		d.Journal = &fakeJournal{}
+	}
+	if d.Alerter == nil {
+		d.Alerter = alerter.New(d.Log, nil, nil, &registeredStore{}, e.st)
+	}
+	if d.Channels == nil {
+		d.Channels = &fakeChannels{}
+	}
+	if d.Agents == nil {
+		d.Agents = agents.NewRegistry(nil, nil)
+	}
+	if d.Details == nil {
+		d.Details = agents.NewDetailManager(e.st, d.Hub, nil, d.Log, nil)
+	}
+	if d.Scans == nil {
+		scans, err := scan.NewStore(e.st.DB())
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		d.Scans = scan.NewManager(scans, e.st, d.Hub, nil, d.Agents, d.Log, nil)
+	}
+	if d.DailyScans == nil {
+		d.DailyScans = scan.NewScheduler(d.Scans, e.st, d.Agents, d.Log, nil)
+	}
+	if d.Cleanup == nil {
+		plans, err := cleanup.NewStore(e.st.DB())
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		d.Cleanup = cleanup.NewManager(plans, d.Scans, d.Scans, d.Hub, d.Log, nil)
+		d.CleanupOrders = cleanup.NewOrders(plans, d.Cleanup, e.st, e.st, d.Scans, d.Hub, config.CleanupConfig{}, d.Log, nil)
+	}
 	e.srv = New(d)
 	return e.srv
 }

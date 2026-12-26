@@ -16,9 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
-	"github.com/towertail/towertail/server/config"
 	"github.com/towertail/towertail/server/internal/actions"
-	"github.com/towertail/towertail/server/internal/auth"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/hub"
 	"github.com/towertail/towertail/server/internal/query"
@@ -102,13 +100,8 @@ type alertEnv struct {
 func newAlertEnv(t *testing.T) *alertEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.OpenBolt(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	issuer := auth.NewIssuer(st)
+	te := newTestEnv(t)
+	st := te.st
 	e := &alertEnv{t: t, store: st, journal: &fakeJournal{}, node: uuid.New(), cpu: uuid.New(), long: uuid.New(), closed: uuid.New(), tokens: map[store.Role]string{}}
 	if err := st.PutNode(ctx, store.ZeroOrg, store.Node{ID: e.node, DisplayName: "web1", Kind: "ssh", Enabled: true}); err != nil {
 		t.Fatal(err)
@@ -125,22 +118,14 @@ func newAlertEnv(t *testing.T) *alertEnv {
 	for _, r := range []store.Role{store.RoleViewer, store.RoleMember, store.RoleAdmin} {
 		u := uuid.New()
 		roles[u] = r
-		raw, _, err := issuer.Issue(ctx, store.ZeroOrg, store.TokenKindUser, "test", nil, &u)
+		raw, _, err := te.issuer.Issue(ctx, store.ZeroOrg, store.TokenKindUser, "test", nil, &u)
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.tokens[r] = raw
 	}
-	e.hub = hub.New(log, hub.Options{})
-	srv := New(Deps{
-		Config:  &config.Config{},
-		Log:     log,
-		Store:   st,
-		Issuer:  issuer,
-		Hub:     e.hub,
-		Roles:   roles,
-		Journal: e.journal,
-	})
+	e.hub = hub.New(slog.New(slog.DiscardHandler), hub.Options{})
+	srv := te.serve(Deps{Hub: e.hub, Roles: roles, Journal: e.journal})
 	srv.alerts = alerts
 	e.srv, e.rows = srv, alerts.rows
 	e.rewire(st)
@@ -153,7 +138,7 @@ func newAlertEnv(t *testing.T) *alertEnv {
 // env. New built it before the test set them.
 func (e *alertEnv) rewire(st store.ConfigStore) {
 	e.srv.store = st
-	e.srv.actions = actions.NewService(st, e.srv.alerts, e.journal, nil, e.hub, nil)
+	e.srv.actions = actions.NewService(st, e.srv.alerts, e.journal, e.srv.alerter, e.hub, nil)
 }
 
 func (e *alertEnv) do(role store.Role, method, path, body string) (int, []byte) {

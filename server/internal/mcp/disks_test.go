@@ -432,13 +432,6 @@ func TestDiskScansTool(t *testing.T) {
 			t.Fatalf("out = %+v", out)
 		}
 	})
-	t.Run("scans off", func(t *testing.T) {
-		cs := connect(t, f, tokenA())
-		res := call(t, cs, "disk_scans", map[string]any{"host": "web-1"})
-		if !res.IsError || text(res) != "disk scans are off" {
-			t.Fatalf("IsError = %v, text = %q", res.IsError, text(res))
-		}
-	})
 	t.Run("host", func(t *testing.T) {
 		if res := call(t, cs, "disk_scans", map[string]any{"host": ""}); !res.IsError || !strings.Contains(text(res), "host is required") {
 			t.Fatalf("text = %q", text(res))
@@ -545,14 +538,6 @@ func TestStartDiskScanChangesByAIOff(t *testing.T) {
 	msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"}))
 	if !strings.Contains(msg, "Changes by AI is off") || len(fs.reqs) != 0 {
 		t.Fatalf("text = %q, requests = %d", msg, len(fs.reqs))
-	}
-}
-
-func TestStartDiskScanScansNil(t *testing.T) {
-	e, _ := scanEnv(t, store.AIChangesAlerts)
-	e.srv.scans = nil
-	if msg := failure(t, call(t, e.member(t), "start_disk_scan", map[string]any{"host": "web-1"})); msg != "disk scans are off" {
-		t.Fatalf("text = %q", msg)
 	}
 }
 

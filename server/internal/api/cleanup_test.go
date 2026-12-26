@@ -161,8 +161,3 @@ func TestCleanupRoutesPlanLimit(t *testing.T) {
 	}
 	wantCode(t, e.do(http.MethodPost, e.path(""), e.member, nil), http.StatusPaymentRequired)
 }
-
-func TestCleanupRoutesOff(t *testing.T) {
-	e := newScanEnv(t)
-	wantCode(t, e.do(http.MethodGet, "/v1/nodes/"+e.on.String()+"/cleanup-plans", e.user, nil), http.StatusServiceUnavailable)
-}

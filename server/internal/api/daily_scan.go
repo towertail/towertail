@@ -136,11 +136,8 @@ func (s *Server) handleDailyScanHint(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// dailyNode loads the node of the path. 503 when daily scans are off.
+// dailyNode loads the node of the path.
 func (s *Server) dailyNode(c echo.Context) (store.Node, error) {
-	if s.dailyScans == nil || s.scans == nil {
-		return store.Node{}, echo.NewHTTPError(http.StatusServiceUnavailable, "disk scans are off on this server")
-	}
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return store.Node{}, echo.NewHTTPError(http.StatusBadRequest, "bad id")

@@ -638,29 +638,6 @@ func TestWriteChangeOutput(t *testing.T) {
 	}
 }
 
-func TestWriteToolsNeedActions(t *testing.T) {
-	st, err := store.OpenBolt(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	f := newFake()
-	user := uuid.New()
-	tok := store.Token{ID: uuid.New(), OrgID: orgA, Kind: store.TokenKindOAuth, UserID: &user, Scopes: []store.Scope{store.ScopeAlertsWrite}}
-	s := New(f, Options{Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Settings: st})
-	if got := len(s.Tools(ToolSetLatest)); got != 30 {
-		t.Fatalf("%d tools, want 30", got)
-	}
-	_, _, err = s.ackAlert(ctxOf(tok, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
-	if err == nil || err.Error() != "Changes are not available on this server." {
-		t.Fatalf("err = %v", err)
-	}
-	_, _, err = s.ackAlert(ctxOf(store.Token{OrgID: orgA, Kind: store.TokenKindAPI}, store.RoleAdmin), nil, AckAlertIn{AlertID: uuid.NewString()})
-	if !errors.Is(err, ErrNoScope) {
-		t.Fatalf("api key: err = %v, want ErrNoScope", err)
-	}
-}
-
 func TestWhoamiCan(t *testing.T) {
 	e := newWriteEnv(t, store.AIChangesAlertsAndRules)
 	cs := e.session(t, e.token(alertsScope...), store.RoleAdmin)

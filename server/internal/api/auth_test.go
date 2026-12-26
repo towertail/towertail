@@ -79,7 +79,6 @@ func newRoleServer(t *testing.T, roles Roles) *Server {
 	return newTestEnv(t).serve(Deps{
 		Config:     &config.Config{HTTP: config.HTTPConfig{RateLimitRPS: 1000}},
 		Roles:      roles,
-		Channels:   &fakeChannels{},
 		Middleware: []echo.MiddlewareFunc{session},
 	})
 }

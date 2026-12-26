@@ -194,21 +194,18 @@ func (e *ingestEnv) intervalOf(tok string) (string, bool) {
 func TestIngestInterval(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		leases LeaseIndex
+		leases fakeLeases
 		want   string
-		hasKey bool
 	}{
-		{"live when covered", fakeLeases(true), "5s", true},
-		{"idle when not covered", fakeLeases(false), "30s", true},
-		{"no key without index", nil, "", false},
+		{"live when covered", fakeLeases(true), "5s"},
+		{"idle when not covered", fakeLeases(false), "30s"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newIngestEnv(t, config.Config{Stream: streamIntervals}, nil)
 			e.srv.leases = c.leases
 			_, tok := e.node(nil)
-			got, ok := e.intervalOf(tok)
-			if got != c.want || ok != c.hasKey {
-				t.Fatalf("interval %q (key %v), want %q (key %v)", got, ok, c.want, c.hasKey)
+			if got, _ := e.intervalOf(tok); got != c.want {
+				t.Fatalf("interval %q, want %q", got, c.want)
 			}
 		})
 	}
