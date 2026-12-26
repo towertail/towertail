@@ -55,4 +55,5 @@ Contract-test fixture shared with Swift + Go: `sample-v1.json` from the sampler 
 ## Settings interoperability
 
 The schema carries a top-level `platform.{darwin,windows,...}` envelope so a `settings.json`
-copied between Mac and Windows round-trips cleanly. Mac v1.1 reads/writes the same form.
+copied between Mac and Windows round-trips cleanly. Each app keeps the block of the other
+system unchanged. A Mac file from before v0.1.0 has no envelope, so it loses its Mac-only settings.

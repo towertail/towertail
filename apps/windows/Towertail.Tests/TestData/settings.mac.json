@@ -29,5 +29,8 @@
   "autoUpdateSamplersEnabled": false,
   "postWakeGraceSeconds": 15,
   "launchAtLogin": true,
-  "defaultTerminalApp": "iTerm"
+  "defaultTerminalApp": "iTerm",
+  "platform": {
+    "darwin": { "launchAtLogin": true, "defaultTerminalApp": "iTerm", "menuBarIconStyle": "full", "welcomeDone": true }
+  }
 }
