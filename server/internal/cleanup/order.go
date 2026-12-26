@@ -356,14 +356,10 @@ func (o *Orders) Approve(ctx context.Context, orgID, userID, orderID uuid.UUID, 
 	if err != nil {
 		return Order{}, err
 	}
-	if !ok || !pinned(pol, ap) {
+	if !ok {
 		return Order{}, digest.ErrUnknownKey
 	}
-	key, err := ap.Key(o.cfg.Origins)
-	if err != nil {
-		return Order{}, err
-	}
-	if err := digest.VerifyAssertion(key, ord.Hash[:], a); err != nil {
+	if err := o.verify(pol, ap, ord.Hash, a); err != nil {
 		return Order{}, err
 	}
 	var plan Plan
@@ -411,6 +407,19 @@ func (o *Orders) Approve(ctx context.Context, orgID, userID, orderID uuid.UUID, 
 	}
 	o.publish(ord)
 	return ord, nil
+}
+
+// verify checks the assertion of the approver over the hash. The host must
+// have pinned the passkey.
+func (o *Orders) verify(pol StoredPolicy, ap Approver, hash [32]byte, a schema.CleanupApproval) error {
+	if !pinned(pol, ap) {
+		return digest.ErrUnknownKey
+	}
+	key, err := ap.Key(o.cfg.Origins)
+	if err != nil {
+		return err
+	}
+	return digest.VerifyAssertion(key, hash[:], a)
 }
 
 func (o *Orders) enqueue(ctx context.Context, ord Order) error {
@@ -553,22 +562,6 @@ func (o *Orders) Sweep(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
-}
-
-// Run calls Sweep at each tick until ctx is done.
-func (o *Orders) Run(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := o.Sweep(ctx); err != nil {
-				o.log.Warn("cleanup: order sweep", "err", err)
-			}
-		}
-	}
 }
 
 func (o *Orders) publish(ord Order) {

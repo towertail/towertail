@@ -508,22 +508,6 @@ func (m *Manager) Sweep(ctx context.Context) error {
 	return err
 }
 
-// Run calls Sweep at each tick until ctx is done.
-func (m *Manager) Run(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := m.Sweep(ctx); err != nil {
-				m.log.Warn("scan: sweep", "err", err)
-			}
-		}
-	}
-}
-
 func (j Job) lastProgress() time.Time {
 	if j.ProgressTS != nil {
 		return *j.ProgressTS

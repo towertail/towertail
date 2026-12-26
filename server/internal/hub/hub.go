@@ -198,75 +198,44 @@ func (h *Hub) nodeStateLocked(orgID, nodeID uuid.UUID) *nodeState {
 
 // Publish (EventSink satisfied) pushes an event to all clients in the org.
 func (h *Hub) Publish(orgID uuid.UUID, e wire.Event) {
-	msg := wire.WSMessage{Type: "event", Event: &e}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		h.log.Error("hub: marshal event", "err", err)
-		return
-	}
-	h.broadcastTo(orgID, "event", data, &e.NodeID)
+	h.publish(orgID, e.NodeID, wire.WSMessage{Type: "event", Event: &e})
 }
 
 // PublishDiskScan sends disk_scan_updated to the clients of the org
 // that see the node of the job.
 func (h *Hub) PublishDiskScan(orgID uuid.UUID, job wire.DiskScanJob) {
-	nodeID := job.NodeID
-	msg := wire.WSMessage{Type: "disk_scan_updated", NodeID: &nodeID, Job: &job}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		h.log.Error("hub: marshal disk scan", "err", err)
-		return
-	}
-	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+	h.publish(orgID, job.NodeID, wire.WSMessage{Type: "disk_scan_updated", NodeID: &job.NodeID, Job: &job})
 }
 
 // PublishAgentDetail sends agent_detail_updated to the clients of the org
 // that see the node of the job.
 func (h *Hub) PublishAgentDetail(orgID uuid.UUID, job wire.AgentDetailJob) {
-	nodeID := job.NodeID
-	msg := wire.WSMessage{Type: "agent_detail_updated", NodeID: &nodeID, AgentJob: &job}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		h.log.Error("hub: marshal agent detail", "err", err)
-		return
-	}
-	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+	h.publish(orgID, job.NodeID, wire.WSMessage{Type: "agent_detail_updated", NodeID: &job.NodeID, AgentJob: &job})
 }
 
 // PublishCleanupPlan sends cleanup_plan_updated to the clients of the
 // org that see the node of the plan.
 func (h *Hub) PublishCleanupPlan(orgID uuid.UUID, p wire.CleanupPlan) {
-	nodeID := p.NodeID
-	msg := wire.WSMessage{Type: "cleanup_plan_updated", NodeID: &nodeID, Plan: &p}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		h.log.Error("hub: marshal cleanup plan", "err", err)
-		return
-	}
-	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+	h.publish(orgID, p.NodeID, wire.WSMessage{Type: "cleanup_plan_updated", NodeID: &p.NodeID, Plan: &p})
 }
 
 // PublishCleanupOrder sends cleanup_order_updated to the clients of the
 // org that see the node of the order.
 func (h *Hub) PublishCleanupOrder(orgID uuid.UUID, o wire.CleanupOrder) {
-	nodeID := o.NodeID
-	msg := wire.WSMessage{Type: "cleanup_order_updated", NodeID: &nodeID, Order: &o}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		h.log.Error("hub: marshal cleanup order", "err", err)
-		return
-	}
-	h.broadcastTo(orgID, msg.Type, data, &nodeID)
+	h.publish(orgID, o.NodeID, wire.WSMessage{Type: "cleanup_order_updated", NodeID: &o.NodeID, Order: &o})
 }
 
 // PublishStopOrder sends stop_order_updated to the clients of the org
 // that see the node of the stop.
 func (h *Hub) PublishStopOrder(orgID uuid.UUID, o wire.StopOrder) {
-	nodeID := o.NodeID
-	msg := wire.WSMessage{Type: "stop_order_updated", NodeID: &nodeID, Stop: &o}
+	h.publish(orgID, o.NodeID, wire.WSMessage{Type: "stop_order_updated", NodeID: &o.NodeID, Stop: &o})
+}
+
+// publish sends msg to the clients of the org that see the node.
+func (h *Hub) publish(orgID, nodeID uuid.UUID, msg wire.WSMessage) {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		h.log.Error("hub: marshal stop order", "err", err)
+		h.log.Error("hub: marshal message", "type", msg.Type, "err", err)
 		return
 	}
 	h.broadcastTo(orgID, msg.Type, data, &nodeID)

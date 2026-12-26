@@ -248,20 +248,6 @@ func (m *DetailManager) Sweep() {
 	}
 }
 
-// Run calls Sweep at each tick until ctx is done.
-func (m *DetailManager) Run(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			m.Sweep()
-		}
-	}
-}
-
 func (m *DetailManager) writeTrace(ctx context.Context, orgID uuid.UUID, j wire.AgentDetailJob, alertID uuid.UUID) {
 	if m.traces == nil || j.Detail == nil {
 		return

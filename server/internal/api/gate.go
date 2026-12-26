@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 
+	"github.com/towertail/towertail/server/internal/version"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -150,7 +151,7 @@ func orderKey(d time.Duration) string {
 // in the User-Agent header is older. Else it gives "".
 func (s *Server) updateFor(userAgent string) string {
 	want := s.cfg.Sampler.Latest()
-	latest, ok := parseSemver(want)
+	latest, ok := version.Parse(want)
 	if !ok {
 		return ""
 	}
@@ -159,32 +160,11 @@ func (s *Server) updateFor(userAgent string) string {
 		return ""
 	}
 	rest, _, _ = strings.Cut(rest, " ")
-	cur, ok := parseSemver(rest)
+	cur, ok := version.Parse(rest)
 	if !ok || slices.Compare(cur[:], latest[:]) >= 0 {
 		return ""
 	}
 	return want
-}
-
-// parseSemver reads MAJOR.MINOR.PATCH. A "v" prefix and a "-" or "+"
-// suffix are ignored.
-func parseSemver(v string) (out [3]int, ok bool) {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
-	}
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
 }
 
 // reply writes the 410 or 402 order. It reports whether it wrote one.

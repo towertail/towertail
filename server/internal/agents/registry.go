@@ -3,14 +3,14 @@ package agents
 
 import (
 	"context"
-	"strconv"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/internal/clickhouse"
+	"github.com/towertail/towertail/server/internal/version"
 	"github.com/towertail/towertail/server/wire"
 )
 
@@ -172,37 +172,13 @@ func (r *Registry) Sweep(maxAge time.Duration) {
 // prefix and a "+" or "-" suffix. A dev build (0.0.0) counts as new. An
 // unreadable version counts as old.
 func versionAtLeast(have, min string) bool {
-	h, ok := parseVersion(have)
+	h, ok := version.Parse(have)
 	if !ok {
 		return false
 	}
 	if h == [3]int{} {
 		return true
 	}
-	m, _ := parseVersion(min)
-	for i := range h {
-		if h[i] != m[i] {
-			return h[i] > m[i]
-		}
-	}
-	return true
-}
-
-func parseVersion(v string) (out [3]int, ok bool) {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
-	}
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return out, false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
+	m, _ := version.Parse(min)
+	return slices.Compare(h[:], m[:]) >= 0
 }

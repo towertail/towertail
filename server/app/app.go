@@ -278,12 +278,12 @@ func (a *App) Run(ctx context.Context) error {
 			}
 		}()
 	}
-	go a.scans.Run(ctx, scanSweepInterval)
-	go a.cleanup.Run(ctx, cleanupSweepInterval)
-	go a.orders.Run(ctx, orderSweepInterval)
 	go a.alerter.Run(ctx, reachabilitySweepInterval)
-	go a.details.Run(ctx, detailSweepInterval)
-	go a.sweepAgents(ctx)
+	go a.sweep(ctx, "scan: sweep", scanSweepInterval, a.scans.Sweep)
+	go a.sweep(ctx, "cleanup: sweep", cleanupSweepInterval, a.cleanup.Sweep)
+	go a.sweep(ctx, "cleanup: order sweep", orderSweepInterval, a.orders.Sweep)
+	go a.sweep(ctx, "agents: detail sweep", detailSweepInterval, func(context.Context) error { a.details.Sweep(); return nil })
+	go a.sweep(ctx, "agents: sweep", agentSweepInterval, func(context.Context) error { a.agents.Sweep(agentMaxAge); return nil })
 	callsCtx, stopCalls := context.WithCancel(ctx)
 	defer stopCalls()
 	callsDone := make(chan struct{})
@@ -306,16 +306,19 @@ func (a *App) Run(ctx context.Context) error {
 	return err
 }
 
-// sweepAgents drops the agent state of nodes with no recent sample.
-func (a *App) sweepAgents(ctx context.Context) {
-	t := time.NewTicker(agentSweepInterval)
+// sweep calls fn at each tick until ctx is done. Name starts the log line
+// of an error.
+func (a *App) sweep(ctx context.Context, name string, every time.Duration, fn func(context.Context) error) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			a.agents.Sweep(agentMaxAge)
+			if err := fn(ctx); err != nil {
+				a.log.Warn(name, "err", err)
+			}
 		}
 	}
 }

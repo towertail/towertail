@@ -154,15 +154,7 @@ func (o *Orders) ApproveStop(ctx context.Context, orgID, userID, id uuid.UUID, a
 	if err != nil {
 		return none, err
 	}
-	if !pinned(pol, ap) {
-		return none, digest.ErrUnknownKey
-	}
-	key, err := ap.Key(o.cfg.Origins)
-	if err != nil {
-		return none, err
-	}
-	h := digest.StopHash(s.Wire)
-	if err := digest.VerifyAssertion(key, h[:], a); err != nil {
+	if err := o.verify(pol, ap, digest.StopHash(s.Wire), a); err != nil {
 		return none, err
 	}
 	s, err = o.updateStop(id, func(s *StopOrder) error {
