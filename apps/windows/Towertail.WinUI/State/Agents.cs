@@ -51,11 +51,7 @@ public sealed record AgentList(
     [property: JsonPropertyName("idle")] AgentIdle Idle,
     [property: JsonPropertyName("items")] IReadOnlyList<AgentItem> Items,
     // Only a lease frame of a cloud host has it.
-    [property: JsonPropertyName("over")] IReadOnlyList<AgentOver>? Over = null)
-{
-    public AgentOver? OverFor(AgentKey key)
-        => Over?.FirstOrDefault(o => o.Pid == key.Pid && o.StartTs == key.Start);
-}
+    [property: JsonPropertyName("over")] IReadOnlyList<AgentOver>? Over = null);
 
 public sealed record AgentIdle(
     [property: JsonPropertyName("count")] int Count,

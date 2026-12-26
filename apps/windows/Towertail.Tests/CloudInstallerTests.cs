@@ -68,15 +68,13 @@ public sealed class CloudInstallerTests : IAsyncLifetime
     {
         var host = AddHost("web");
         var installer = Installer();
-        var steps = new List<(InstallStep, InstallState)>();
-        installer.StepChanged += (_, s, st) => { lock (steps) steps.Add((s, st)); };
+        var lines = new List<string>();
+        installer.Changed += () => { lock (lines) lines.Add(installer.LineOf(host.Id).Text); };
 
         await installer.RunAsync([host]);
 
-        foreach (var step in Enum.GetValues<InstallStep>())
-            installer.StateOf(host.Id, step).Should().Be(InstallState.Done);
-        steps.Where(s => s.Item2 == InstallState.Running).Select(s => s.Item1)
-            .Should().Equal(InstallStep.Copy, InstallStep.Register, InstallStep.Start, InstallStep.Reboot, InstallStep.Sample);
+        lines.Should().Equal("Waits for its turn…", "Copies the sampler…", "Registers the host…", "Starts the service…",
+            "Sets the start at boot…", "Waits for the first sample…", CloudInstaller.ReportingText);
         installer.LineOf(host.Id).Should().Be(new InstallLine(CloudInstaller.ReportingText, InstallLineKind.Done));
         var link = _nodes.ById(host.Id)!.Cloud!;
         link.Reboot.Should().Be("systemd");
@@ -138,7 +136,6 @@ public sealed class CloudInstallerTests : IAsyncLifetime
         await installer.RunAsync([host]);
 
         waited.Should().Be(CloudInstaller.SampleWait);
-        installer.StateOf(host.Id, InstallStep.Sample).Should().Be(InstallState.Failed);
         installer.LineOf(host.Id).Kind.Should().Be(InstallLineKind.Failed);
         _lease.Current.Should().Be(LiveView.Empty);
     }
@@ -156,7 +153,6 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         await installer.RunAsync([host]);
 
-        installer.StateOf(host.Id, InstallStep.Reboot).Should().Be(InstallState.Failed);
         installer.LineOf(host.Id).Kind.Should().Be(InstallLineKind.Done);
     }
 
@@ -173,9 +169,7 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         await installer.RunAsync([host]);
 
-        installer.StateOf(host.Id, InstallStep.Start).Should().Be(InstallState.Failed);
-        installer.StateOf(host.Id, InstallStep.Sample).Should().Be(InstallState.Waiting);
-        installer.ResultOf(host.Id).Should().Contain("port busy");
+        installer.LineOf(host.Id).Should().Be(new InstallLine("The sampler did not start: port busy", InstallLineKind.Failed));
     }
 
     [Fact]
@@ -187,8 +181,7 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         await installer.RunAsync([host]);
 
-        installer.StateOf(host.Id, InstallStep.Copy).Should().Be(InstallState.Failed);
-        installer.ResultOf(host.Id).Should().Be("Not supported on this host");
+        installer.LineOf(host.Id).Should().Be(new InstallLine("Not supported on this host", InstallLineKind.Failed));
     }
 
     [Fact]
@@ -201,9 +194,7 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         await installer.RunAsync([host]);
 
-        installer.IsPlanFull(host.Id).Should().BeTrue();
-        installer.ResultOf(host.Id).Should().Be("Free plan is full (3 of 3)");
-        installer.NoteOf(host.Id).Should().Be("Live view over SSH still works");
+        installer.LineOf(host.Id).Should().Be(new InstallLine("Free plan is full (3 of 3)", InstallLineKind.Failed));
         _nodes.ById(host.Id)!.Cloud.Should().BeNull();
     }
 
@@ -219,7 +210,6 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         installer.LineOf(a.Id).Kind.Should().Be(InstallLineKind.Done);
         installer.LineOf(b.Id).Should().Be(new InstallLine(CloudInstaller.StayedText, InstallLineKind.Stayed));
-        installer.Stayed(b.Id).Should().BeTrue();
         _sessions.Should().NotContainKey(b.Id);
     }
 
@@ -231,7 +221,7 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         await installer.RunAsync([host]);
 
-        installer.ResultOf(host.Id).Should().Be("Sign in to Towertail Cloud first.");
+        installer.LineOf(host.Id).Text.Should().Be("Sign in to Towertail Cloud first.");
         _sessions.Should().BeEmpty();
     }
 
@@ -308,30 +298,6 @@ public sealed class CloudInstallerTests : IAsyncLifetime
 
         failures.Should().ContainKey(host.Id);
         _nodes.ById(host.Id)!.Cloud.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task TurnOffFreesTheSlot()
-    {
-        var host = AddHost("web");
-        _nodes.Update(host with { Cloud = new CloudLink(DateTime.UtcNow) });
-
-        await Installer().TurnOffAsync(_nodes.ById(host.Id)!);
-
-        _nodes.ById(host.Id)!.Cloud.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task StatusSavesTheJsonOnTheLink()
-    {
-        var host = AddHost("web");
-        _nodes.Update(host with { Cloud = new CloudLink(DateTime.UtcNow) });
-        _tune = s => { s.Handler = _ => (0, """{"running":true,"version":"1.0"}""", ""); return s; };
-
-        var status = await Installer().StatusAsync(_nodes.ById(host.Id)!);
-
-        status.Running.Should().BeTrue();
-        _nodes.ById(host.Id)!.Cloud!.LastStatus!.Value.GetProperty("running").GetBoolean().Should().BeTrue();
     }
 
     [Fact]

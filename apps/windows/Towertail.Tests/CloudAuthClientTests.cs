@@ -92,7 +92,7 @@ public sealed class CloudAuthClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task BillingDecodesRoomAndPayments()
+    public async Task BillingDecodesRoom()
     {
         Reply("GET /v1/billing", 200, """{"plan":{"id":"free","maxNodes":3},"nodes":2,"maxNodes":5,"payments":false}""");
 
@@ -100,7 +100,6 @@ public sealed class CloudAuthClientTests : IAsyncLifetime
 
         billing.Plan.MaxNodes.Should().Be(3);
         billing.Room.Should().Be(3);
-        billing.CanBuy.Should().BeFalse();
     }
 
     [Fact]

@@ -10,8 +10,6 @@ namespace Towertail.WinUI.State;
 public sealed class MetricSeries
 {
     public static readonly TimeSpan Retention = TimeSpan.FromHours(2);
-    /// <summary>Window of raw, undecimated points near "now" (kept dense for sparkline fidelity).</summary>
-    public static readonly TimeSpan FreshWindow = TimeSpan.FromSeconds(120);
 
     public ObservableCollection<TimedValue> Points { get; } = new();
 

@@ -15,7 +15,6 @@ namespace Towertail.WinUI.FullView;
 public sealed class AgentTreeList : UserControl
 {
     public static readonly double[] Widths = { 0, 150, 90, 64, 90 };
-    private const double Indent = 16;
 
     private readonly ListView _list = new()
     {

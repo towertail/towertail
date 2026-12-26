@@ -9,15 +9,6 @@ public enum AiSessionLimitKind { SessionCpu, SessionHostShare, SessionMemory, Al
 public static class AiSessionLimitKinds
 {
     /// <summary>The limit names of the server <c>AgentOver</c>.</summary>
-    public static AiSessionLimitKind? FromWire(string limit) => limit switch
-    {
-        "sessionCpu" => AiSessionLimitKind.SessionCpu,
-        "sessionHost" => AiSessionLimitKind.SessionHostShare,
-        "sessionMem" => AiSessionLimitKind.SessionMemory,
-        "totalCpu" => AiSessionLimitKind.AllAi,
-        _ => null,
-    };
-
     public static string Wire(this AiSessionLimitKind kind) => kind switch
     {
         AiSessionLimitKind.SessionCpu => "sessionCpu",

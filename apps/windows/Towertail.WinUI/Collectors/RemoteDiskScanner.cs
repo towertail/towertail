@@ -66,13 +66,6 @@ public sealed class RemoteDiskScanner : IDiskScanner
         }
     }
 
-    /// <summary>The newest job of the node, or null. Use it to show a scan that started on another device.</summary>
-    public async Task<DiskScanJob?> LatestJobAsync(Guid nodeId, CancellationToken ct = default)
-    {
-        try { return (await _client.ListDiskScansAsync(nodeId, ct).ConfigureAwait(false)).FirstOrDefault(); }
-        catch { return null; }
-    }
-
     /// <summary>Follow a job until it is in a final state.</summary>
     public async IAsyncEnumerable<DiskScanEvent> FollowAsync(
         DiskScanJob job, [EnumeratorCancellation] CancellationToken ct = default)

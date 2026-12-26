@@ -126,11 +126,6 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
         }
     }
 
-    /// <summary>The disk-scan jobs of a node, the newest first.</summary>
-    public async Task<IReadOnlyList<DiskScanJob>> ListDiskScansAsync(Guid nodeId, CancellationToken ct = default)
-        => (await GetJsonAsync<DiskScanJobList>($"/v1/nodes/{nodeId}/disk-scans", ct).ConfigureAwait(false))?.Jobs
-           ?? Array.Empty<DiskScanJob>();
-
     public async Task<DiskScanJob> GetDiskScanAsync(Guid jobId, CancellationToken ct = default)
         => (await GetJsonAsync<DiskScanJob>($"/v1/disk-scans/{jobId}", ct).ConfigureAwait(false))
            ?? throw new RemoteException(200, "empty job");

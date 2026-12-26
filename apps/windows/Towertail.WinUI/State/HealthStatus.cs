@@ -52,10 +52,6 @@ public sealed record HealthStatus(
     public HealthLevel TintOf(HealthSignal signal)
         => Reasons.Where(r => r.Signal == signal).Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
 
-    /// <summary>Worst level among the reasons not from <paramref name="signal"/>.</summary>
-    public HealthLevel LevelExcluding(HealthSignal signal)
-        => Alerting.Where(r => r.Signal != signal).Select(r => r.Level).DefaultIfEmpty(HealthLevel.Nominal).Max();
-
     /// <summary>
     /// Level for the health sustain window. Inodes alert at once like disk space, and long
     /// processes have their own sustain time. NFS and panic signals have their own alerts.

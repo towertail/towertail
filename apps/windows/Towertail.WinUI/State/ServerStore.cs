@@ -30,7 +30,6 @@ public sealed partial class ServerStore : ObservableObject
     private Logger? _logger;
     private readonly object _hydrationLock = new();
     private readonly HashSet<Guid> _hydratedProcs = new();
-    private CancellationTokenSource? _watchdog;
     private DateTime? _lastStaleCheck;
 
     /// <summary>Watchdog period.</summary>
@@ -231,32 +230,20 @@ public sealed partial class ServerStore : ObservableObject
     }
 
     /// <summary>
-    /// Runs <see cref="CheckStale"/> every 5 s until <see cref="StopStaleWatchdog"/>.
+    /// Runs <see cref="CheckStale"/> every 5 s.
     /// <paramref name="marshal"/> moves each check to the UI thread; null runs it in place.
     /// </summary>
     public void StartStaleWatchdog(Func<Action, Task>? marshal)
     {
-        if (_watchdog != null) return;
-        var cts = _watchdog = new CancellationTokenSource();
         _ = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(StaleCheckEvery);
-            try
+            while (await timer.WaitForNextTickAsync().ConfigureAwait(false))
             {
-                while (await timer.WaitForNextTickAsync(cts.Token).ConfigureAwait(false))
-                {
-                    if (marshal is null) CheckStale(DateTime.UtcNow);
-                    else await marshal(() => CheckStale(DateTime.UtcNow)).ConfigureAwait(false);
-                }
+                if (marshal is null) CheckStale(DateTime.UtcNow);
+                else await marshal(() => CheckStale(DateTime.UtcNow)).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { }
         });
-    }
-
-    public void StopStaleWatchdog()
-    {
-        _watchdog?.Cancel();
-        _watchdog = null;
     }
 
     /// <summary>

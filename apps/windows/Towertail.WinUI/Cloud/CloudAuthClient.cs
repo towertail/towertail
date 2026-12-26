@@ -38,13 +38,10 @@ public sealed record CloudBilling(
     [property: JsonPropertyName("plan")] CloudPlan Plan,
     [property: JsonPropertyName("nodes")] int Nodes,
     // The host cap of the org with packs. Null when the server is older.
-    [property: JsonPropertyName("maxNodes")] int? MaxNodes = null,
-    // Null when the server is older than the payments flag. Null means on.
-    [property: JsonPropertyName("payments")] bool? Payments = null)
+    [property: JsonPropertyName("maxNodes")] int? MaxNodes = null)
 {
     /// <summary>Hosts that the org can still add. Null when the cap is not known.</summary>
     [JsonIgnore] public int? Room => MaxNodes is int max ? Math.Max(0, max - Nodes) : null;
-    [JsonIgnore] public bool CanBuy => Payments ?? true;
 }
 
 public sealed record CloudOrgDeletion(

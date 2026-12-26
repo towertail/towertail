@@ -104,8 +104,8 @@ public sealed class LiveWireTests
         var agents = d.Agents!;
         agents.Items[0].Pid.Should().Be(10);
         agents.Over.Should().HaveCount(2);
-        agents.OverFor(agents.Items[0].Key)!.Limit.Should().Be("sessionCpu");
-        agents.Over![1].Pid.Should().Be(0);
+        agents.Over![0].Should().BeEquivalentTo(new { Pid = 10, agents.Items[0].StartTs, Limit = "sessionCpu" });
+        agents.Over[1].Pid.Should().Be(0);
         agents.Over[1].StartTs.Should().BeNull();
         d.Procs!.Items[0].AgentPid.Should().Be(10);
         JsonSerializer.Deserialize<DetailTab>("\"agents\"", SampleCodec.Options).Should().Be(DetailTab.Agents);

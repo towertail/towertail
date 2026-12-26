@@ -205,15 +205,6 @@ public sealed class RemoteDiskScannerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ListsJobsNewestFirst()
-    {
-        _server.Handlers[$"GET /v1/nodes/{_node.Id}/disk-scans"] =
-            ctx => WriteJson(ctx, new { jobs = new[] { Job(DiskScanJob.Running), Job(DiskScanJob.Done) } });
-        var scanner = new RemoteDiskScanner(_client, _updates);
-        (await scanner.LatestJobAsync(_node.Id, TestContext.Current.CancellationToken))!.State.Should().Be(DiskScanJob.Running);
-    }
-
-    [Fact]
     public void StreamFrameCarriesTheJob()
     {
         var json = $$$"""{"type":"disk_scan_updated","nodeId":"{{{_node.Id}}}","job":{"id":"{{{_jobId}}}","node_id":"{{{_node.Id}}}","state":"running","cancel_requested":false}}""";

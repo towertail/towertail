@@ -111,8 +111,6 @@ public sealed partial class WorkbenchCursor : ObservableObject
         }
     }
 
-    public bool IsLive => PinnedAt is null;
-
     public CursorState State => HoverAt is not null ? CursorState.Hover : PinnedAt is not null ? CursorState.Pinned : CursorState.Live;
 
     /// <summary>The window of the charts: the zoom, or the range that ends now.</summary>

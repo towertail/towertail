@@ -106,7 +106,7 @@ public sealed class CloudMoveTests : IDisposable
         await _move.StartAsync();
 
         _move.Phase.Should().Be(MovePhase.Install);
-        _move.Installer.ResultOf(a.Id).Should().NotBeNull();
+        _move.Installer.LineOf(a.Id).Kind.Should().NotBe(InstallLineKind.Waiting);
     }
 
     [Fact]
@@ -190,15 +190,6 @@ public sealed class CloudMoveTests : IDisposable
 public sealed class CloudPicksTests
 {
     private static Node N(string name) => new() { DisplayName = name, Kind = NodeKind.Ssh };
-
-    [Fact]
-    public void CounterNamesTheRoom()
-    {
-        var picks = new CloudPicks([N("a"), N("b")], 3);
-        picks.Counter.Should().Be("2 of 3 Cloud hosts selected");
-        new CloudPicks([N("a")], 1).Counter.Should().Be("1 of 1 Cloud host selected");
-        new CloudPicks([N("a")]).Counter.Should().Be("1 Cloud host selected");
-    }
 
     [Fact]
     public void NoteTellsTheRoom()

@@ -56,10 +56,6 @@ public sealed record RemoteAlert(
 public sealed record RemoteAlertList(
     [property: JsonPropertyName("alerts")] IReadOnlyList<RemoteAlert>? Alerts);
 
-/// <summary>Body of <c>GET /v1/nodes/{id}/disk-scans</c>.</summary>
-public sealed record DiskScanJobList(
-    [property: JsonPropertyName("jobs")] IReadOnlyList<Towertail.WinUI.State.DiskScanJob>? Jobs);
-
 /// <summary>Body of a 409 on <c>POST …/disk-scans</c>: the job that runs now.</summary>
 public sealed record DiskScanConflict(
     [property: JsonPropertyName("job")] Towertail.WinUI.State.DiskScanJob? Job);

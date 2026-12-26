@@ -56,11 +56,6 @@ public sealed class SamplerUpdateCoordinator
         _now = now ?? (() => DateTime.UtcNow);
     }
 
-    public bool IsUpdating(Guid id)
-    {
-        lock (_lock) return _updating.Contains(id);
-    }
-
     public string? LastError(Guid id)
     {
         lock (_lock) return _lastError.GetValueOrDefault(id);

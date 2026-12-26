@@ -1,13 +1,8 @@
-using System.Text.Json;
 using Towertail.WinUI.Backend;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Cloud;
-
-public enum InstallStep { Copy, Register, Start, Reboot, Sample }
-
-public enum InstallState { Waiting, Running, Done, Failed }
 
 public enum InstallLineKind { Waiting, Running, Done, Failed, Stayed }
 
@@ -37,11 +32,8 @@ public sealed class CloudInstaller
     private readonly Func<string?> _planName;
     private readonly Func<DateTime> _now;
     private readonly object _gate = new();
-    private readonly Dictionary<Guid, Dictionary<InstallStep, InstallState>> _rows = [];
-    private readonly Dictionary<Guid, InstallStep> _active = [];
+    private readonly Dictionary<Guid, string> _active = [];
     private readonly Dictionary<Guid, string> _results = [];
-    private readonly Dictionary<Guid, string> _notes = [];
-    private readonly HashSet<Guid> _planFull = [];
     private readonly HashSet<Guid> _stayed = [];
 
     /// <param name="firstSample">The sampler version of the first summary that came after a date. Null when there is none.</param>
@@ -64,10 +56,7 @@ public sealed class CloudInstaller
         _now = now ?? (() => DateTime.UtcNow);
     }
 
-    /// <summary>Raised for each step change. It can run on any thread.</summary>
-    public event Action<Guid, InstallStep, InstallState>? StepChanged;
-
-    /// <summary>Raised for each change of a row, a result or a note. It can run on any thread.</summary>
+    /// <summary>Raised for each change of a step or a result. It can run on any thread.</summary>
     public event Action? Changed;
 
     /// <summary>The path of the sampler that the app bundles for a triple. Null when the app has none.</summary>
@@ -77,19 +66,6 @@ public sealed class CloudInstaller
         return File.Exists(path) ? path : null;
     }
 
-    public InstallState StateOf(Guid host, InstallStep step)
-    {
-        lock (_gate) return _rows.TryGetValue(host, out var row) && row.TryGetValue(step, out var s) ? s : InstallState.Waiting;
-    }
-
-    public string? ResultOf(Guid host) { lock (_gate) return _results.GetValueOrDefault(host); }
-
-    public string? NoteOf(Guid host) { lock (_gate) return _notes.GetValueOrDefault(host); }
-
-    public bool IsPlanFull(Guid host) { lock (_gate) return _planFull.Contains(host); }
-
-    public bool Stayed(Guid host) { lock (_gate) return _stayed.Contains(host); }
-
     /// <summary>The line of a host in the move window.</summary>
     public InstallLine LineOf(Guid host)
     {
@@ -98,20 +74,11 @@ public sealed class CloudInstaller
             if (_stayed.Contains(host)) return new InstallLine(StayedText, InstallLineKind.Stayed);
             if (_results.TryGetValue(host, out var result))
                 return new InstallLine(result, result == ReportingText ? InstallLineKind.Done : InstallLineKind.Failed);
-            if (_active.TryGetValue(host, out var step) && _rows.TryGetValue(host, out var row) && row.GetValueOrDefault(step) == InstallState.Running)
-                return new InstallLine(RunningText(step), InstallLineKind.Running);
+            if (_active.TryGetValue(host, out var step))
+                return new InstallLine(step, InstallLineKind.Running);
             return new InstallLine("Waits for its turn…", InstallLineKind.Waiting);
         }
     }
-
-    private static string RunningText(InstallStep step) => step switch
-    {
-        InstallStep.Copy => "Copies the sampler…",
-        InstallStep.Register => "Registers the host…",
-        InstallStep.Start => "Starts the service…",
-        InstallStep.Reboot => "Sets the start at boot…",
-        _ => "Waits for the first sample…",
-    };
 
     /// <summary>The number of hosts that the plan can still take. Null means no cap.</summary>
     public async Task<int?> AvailableRoomAsync() => (await _billing().ConfigureAwait(false))?.Room;
@@ -123,15 +90,13 @@ public sealed class CloudInstaller
     public async Task RunAsync(IReadOnlyList<Node> hosts, CancellationToken ct = default)
     {
         var take = await AvailableRoomAsync().ConfigureAwait(true) is { } room ? hosts.Take(room).ToList() : hosts.ToList();
-        foreach (var node in hosts.Skip(take.Count)) KeepOnSsh(node.Id);
         lock (_gate)
         {
+            foreach (var node in hosts.Skip(take.Count)) _stayed.Add(node.Id);
             foreach (var node in take)
             {
-                _rows[node.Id] = [];
+                _active.Remove(node.Id);
                 _results.Remove(node.Id);
-                _notes.Remove(node.Id);
-                _planFull.Remove(node.Id);
                 _stayed.Remove(node.Id);
             }
         }
@@ -154,42 +119,18 @@ public sealed class CloudInstaller
         return outcomes.Where(o => o.Item2 is not null).ToDictionary(o => o.Item1, o => o.Item2!);
     }
 
-    /// <summary>Stops 24/7 monitoring. The host leaves the cloud and its slot is free.</summary>
-    public Task TurnOffAsync(Node node, CancellationToken ct = default) => RemoveAsync(node, ct);
-
-    /// <summary>Reads the sampler status over SSH and saves it on the host link.</summary>
-    public async Task<SamplerStatus> StatusAsync(Node node, CancellationToken ct = default)
-    {
-        var status = await WithLifecycleAsync(node, l => l.StatusAsync(ct));
-        UpdateCloud(node.Id, link => link with { LastStatus = JsonSerializer.SerializeToElement(status) });
-        return status;
-    }
-
-    /// <summary>Starts a stopped sampler with its saved config.</summary>
-    public Task<string> RestartAsync(Node node, CancellationToken ct = default)
-        => WithLifecycleAsync(node, l => l.RestartAsync(ct));
-
     /// <summary>Removes the sampler from the host (when SSH answers) and the host from the cloud.</summary>
-    public async Task RemoveAsync(Node node, CancellationToken ct = default)
+    private async Task RemoveAsync(Node node, CancellationToken ct)
     {
         var client = _client() ?? throw SamplerLifecycleException.NotSignedIn();
-        if (node.Kind == NodeKind.Ssh)
+        try
         {
-            try
-            {
-                await using var session = _connect(node);
-                await new SamplerLifecycle(session).RemoveAsync(ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException) { /* the host can be down: the cloud delete still runs */ }
+            await using var session = _connect(node);
+            await new SamplerLifecycle(session).RemoveAsync(ct);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* the host can be down: the cloud delete still runs */ }
         await client.DeleteNodeAsync(node.Id, ct);
         UpdateNode(node.Id, n => n with { Cloud = null });
-    }
-
-    private async Task<T> WithLifecycleAsync<T>(Node node, Func<SamplerLifecycle, Task<T>> body)
-    {
-        await using var session = _connect(node);
-        return await body(new SamplerLifecycle(session));
     }
 
     /// <summary>Runs <paramref name="work"/> on the hosts, <see cref="MaxParallel"/> at a time.</summary>
@@ -205,29 +146,15 @@ public sealed class CloudInstaller
         return [.. await Task.WhenAll(tasks)];
     }
 
-    private void KeepOnSsh(Guid id)
-    {
-        lock (_gate)
-        {
-            _rows.Remove(id);
-            _notes.Remove(id);
-            _planFull.Remove(id);
-            _results[id] = StayedText;
-            _stayed.Add(id);
-        }
-    }
-
-    // One host.
-
     private async Task InstallAsync(Node node, CancellationToken ct)
     {
         var id = node.Id;
         if (_client() is not { } client)
         {
-            Fail(id, InstallStep.Copy, SamplerLifecycleException.NotSignedIn());
+            Finish(id, SamplerLifecycleException.NotSignedIn().Message);
             return;
         }
-        Set(id, InstallStep.Copy, InstallState.Running);
+        Begin(id, "Copies the sampler…");
         await using var session = _connect(node);
         var lifecycle = new SamplerLifecycle(session, client);
 
@@ -236,71 +163,58 @@ public sealed class CloudInstaller
             var triple = await lifecycle.DetectAsync(ct);
             var file = _binary(triple) ?? throw new SamplerLifecycleException(LifecycleFailure.UnsupportedHost, $"No bundled sampler for {triple}");
             await lifecycle.InstallAsync(file, ct);
-            Set(id, InstallStep.Copy, InstallState.Done);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Fail(id, InstallStep.Copy, ex);
+            Finish(id, ex.Message);
             return;
         }
 
-        Set(id, InstallStep.Register, InstallState.Running);
+        Begin(id, "Registers the host…");
         EnrollResponse enrollment;
         try
         {
             enrollment = await lifecycle.EnrollAsync(node, ct);
-            Set(id, InstallStep.Register, InstallState.Done);
         }
         catch (SamplerLifecycleException ex) when (ex.Kind == LifecycleFailure.PlanFull)
         {
-            var text = PlanFullText(ex.PlanMax);
-            Set(id, InstallStep.Register, InstallState.Failed);
-            lock (_gate)
-            {
-                _results[id] = text;
-                _notes[id] = "Live view over SSH still works";
-                _planFull.Add(id);
-            }
-            Changed?.Invoke();
+            Finish(id, PlanFullText(ex.PlanMax));
             return;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Fail(id, InstallStep.Register, ex);
+            Finish(id, ex.Message);
             return;
         }
 
-        Set(id, InstallStep.Start, InstallState.Running);
+        Begin(id, "Starts the service…");
         var since = _now();
         try
         {
             await lifecycle.StartAsync(
                 Uri.TryCreate(enrollment.Endpoint, UriKind.Absolute, out var endpoint) ? endpoint : client.BaseUri,
                 enrollment.SamplerToken, ct);
-            Set(id, InstallStep.Start, InstallState.Done);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Fail(id, InstallStep.Start, ex);
+            Finish(id, ex.Message);
             return;
         }
         // The feed drops samples of a host with no link, so the link comes now.
         UpdateCloud(id, link => link);
 
-        Set(id, InstallStep.Reboot, InstallState.Running);
+        Begin(id, "Sets the start at boot…");
         try
         {
             var mode = await lifecycle.EnableBootAsync(ct);
-            Set(id, InstallStep.Reboot, InstallState.Done);
             UpdateCloud(id, link => link with { Reboot = mode });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The sampler runs until the next reboot, so the install goes on.
-            Set(id, InstallStep.Reboot, InstallState.Failed);
         }
 
-        Set(id, InstallStep.Sample, InstallState.Running);
+        Begin(id, "Waits for the first sample…");
         // The cloud sends data only for leased hosts, and the popover can be closed.
         _lease.SetWatched(id, true);
         try
@@ -311,19 +225,15 @@ public sealed class CloudInstaller
             {
                 if (_firstSample(id, since) is { } version)
                 {
-                    Set(id, InstallStep.Sample, InstallState.Done);
-                    lock (_gate) _results[id] = ReportingText;
                     UpdateCloud(id, link => link with { SamplerVersion = version.Length > 0 ? version : link.SamplerVersion });
-                    Changed?.Invoke();
+                    Finish(id, ReportingText);
                     return;
                 }
                 if (waited >= SampleWait) break;
                 await _delay(step, ct);
                 waited += step;
             }
-            Set(id, InstallStep.Sample, InstallState.Failed);
-            lock (_gate) _results[id] = "No sample yet. Check the sampler log.";
-            Changed?.Invoke();
+            Finish(id, "No sample yet. Check the sampler log.");
         }
         finally { _lease.SetWatched(id, false); }
     }
@@ -331,22 +241,16 @@ public sealed class CloudInstaller
     private string PlanFullText(int? max)
         => max is { } m ? $"{PlanLabel} is full ({m} of {m})" : $"{PlanLabel} is full";
 
-    private void Set(Guid id, InstallStep step, InstallState state)
+    private void Begin(Guid id, string step)
     {
-        lock (_gate)
-        {
-            if (!_rows.TryGetValue(id, out var row)) _rows[id] = row = [];
-            row[step] = state;
-            if (state == InstallState.Running) _active[id] = step;
-        }
-        StepChanged?.Invoke(id, step, state);
+        lock (_gate) _active[id] = step;
         Changed?.Invoke();
     }
 
-    private void Fail(Guid id, InstallStep step, Exception error)
+    private void Finish(Guid id, string result)
     {
-        lock (_gate) _results[id] = error.Message;
-        Set(id, step, InstallState.Failed);
+        lock (_gate) _results[id] = result;
+        Changed?.Invoke();
     }
 
     private void UpdateCloud(Guid id, Func<CloudLink, CloudLink> edit)

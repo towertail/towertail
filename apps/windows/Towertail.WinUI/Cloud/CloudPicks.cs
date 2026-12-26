@@ -29,15 +29,6 @@ public sealed class CloudPicks
 
     public void Clear() => _ids.Clear();
 
-    public string Counter
-    {
-        get
-        {
-            var n = _ids.Count;
-            return Room is { } room ? $"{n} of {room} Cloud {(room == 1 ? "host" : "hosts")} selected" : $"{n} Cloud {(n == 1 ? "host" : "hosts")} selected";
-        }
-    }
-
     /// <summary>The text above the hosts.</summary>
     public static string Note(int? room, string planLabel, bool used)
     {

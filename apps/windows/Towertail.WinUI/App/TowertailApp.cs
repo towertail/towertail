@@ -15,11 +15,9 @@ public static class TowertailApp
     /// </summary>
     public static DispatcherQueue? MainDispatcher { get; internal set; }
 
-    public const string AppDisplayName = "Towertail";
     public const string SettingsSubdirectory = "Towertail";
     public const string HistoryFileName = "history.sqlite";
     public const string SettingsFileName = "settings.json";
-    public const string LogsSubdirectory = "logs";
 
     /// <summary>
     /// Build the absolute path to a file under the user's <c>%APPDATA%\Towertail</c> directory,
@@ -29,15 +27,6 @@ public static class TowertailApp
     {
         var dir = Path.Combine(
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
-            SettingsSubdirectory);
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, fileName);
-    }
-
-    public static string LocalAppDataPath(string fileName)
-    {
-        var dir = Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
             SettingsSubdirectory);
         Directory.CreateDirectory(dir);
         return Path.Combine(dir, fileName);

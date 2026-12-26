@@ -45,10 +45,7 @@ public sealed class AiSessionRuleTests
         var r = AiSessionRule.Defaults;
         AiSessionLimitKind.SessionHostShare.RuleText(r).Should().Be("Session CPU ≥ 50% of host for 2 min");
         AiSessionLimitKind.AllAi.RuleText(r).Should().Be("All AI sessions ≥ 80% of host CPU for 5 min");
-        AiSessionLimitKinds.FromWire("sessionMem").Should().Be(AiSessionLimitKind.SessionMemory);
-        AiSessionLimitKinds.FromWire("totalCpu").Should().Be(AiSessionLimitKind.AllAi);
-        AiSessionLimitKinds.FromWire("other").Should().BeNull();
-        foreach (var k in Enum.GetValues<AiSessionLimitKind>()) AiSessionLimitKinds.FromWire(k.Wire()).Should().Be(k);
+        Enum.GetValues<AiSessionLimitKind>().Select(k => k.Wire()).Should().Equal("sessionCpu", "sessionHost", "sessionMem", "totalCpu");
     }
 
     [Fact]

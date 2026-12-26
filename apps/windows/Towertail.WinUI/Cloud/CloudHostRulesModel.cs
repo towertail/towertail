@@ -70,9 +70,6 @@ public sealed class CloudHostRulesModel
 
     public Task SetMuteAsync(AlertSignal signal, bool muted) => RunAsync(() => _rules.SetMuteAsync(signal, _nodeId, muted));
 
-    /// <summary>Waits for the saves that are on their way.</summary>
-    public Task IdleAsync() => _chain;
-
     private async Task SaveAsync(Task previous, RemoteHostRules next)
     {
         await previous.ConfigureAwait(true);

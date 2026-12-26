@@ -22,8 +22,6 @@ public sealed class DisksTab : UserControl
 
     public event Action<bool>? UsageShown;
 
-    public bool ShowsUsage => _mode.Selected == 1;
-
     public DisksTab()
     {
         var root = new Grid { RowSpacing = 12 };

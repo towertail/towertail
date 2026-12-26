@@ -10,13 +10,12 @@ public enum TrayIconStyle { Pulse, Full }
 
 /// <summary>
 /// Local-only client preferences. These never live on a Towertail server — they describe
-/// how *this* PC renders the app (density, terminal choice, launch-at-startup).
+/// how *this* PC renders the app (density, tray icon, launch-at-startup).
 /// </summary>
 public sealed partial class ClientSettings : ObservableObject
 {
     [ObservableProperty] private CardDensity _cardDensity;
     [ObservableProperty] private bool _launchAtStartup;
-    [ObservableProperty] private string _defaultTerminalApp = "WindowsTerminal";
     [ObservableProperty] private TrayIconStyle _trayIconStyle;
 
     private readonly string _path;
@@ -27,7 +26,6 @@ public sealed partial class ClientSettings : ObservableObject
         var p = SettingsPersistence.Load(path);
         _cardDensity = p.CardDensity == "b" ? CardDensity.B : CardDensity.A;
         _launchAtStartup = p.Platform.Windows.LaunchAtStartup;
-        _defaultTerminalApp = p.Platform.Windows.DefaultTerminalApp;
         _trayIconStyle = p.Platform.Windows.TrayIconStyle == "full" ? TrayIconStyle.Full : TrayIconStyle.Pulse;
     }
 
@@ -36,7 +34,6 @@ public sealed partial class ClientSettings : ObservableObject
         var p = SettingsPersistence.Load(_path);
         CardDensity = p.CardDensity == "b" ? CardDensity.B : CardDensity.A;
         LaunchAtStartup = p.Platform.Windows.LaunchAtStartup;
-        DefaultTerminalApp = p.Platform.Windows.DefaultTerminalApp;
         TrayIconStyle = p.Platform.Windows.TrayIconStyle == "full" ? TrayIconStyle.Full : TrayIconStyle.Pulse;
     }
 
@@ -45,7 +42,6 @@ public sealed partial class ClientSettings : ObservableObject
         var p = SettingsPersistence.Load(_path);
         p.CardDensity = CardDensity == CardDensity.B ? "b" : "a";
         p.Platform.Windows.LaunchAtStartup = LaunchAtStartup;
-        p.Platform.Windows.DefaultTerminalApp = DefaultTerminalApp;
         p.Platform.Windows.TrayIconStyle = TrayIconStyle == TrayIconStyle.Full ? "full" : "pulse";
         SettingsPersistence.Save(p, _path);
     }

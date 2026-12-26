@@ -122,11 +122,6 @@ public sealed class WorkbenchSeries
         return rest.Concat(now.Where(p => p.T > last)).ToList();
     }
 
-    /// <summary>The used share of one mount, in percent.</summary>
-    public IReadOnlyList<TimedValue> MountPoints(string mount)
-        => Disks?.Mounts.FirstOrDefault(m => m.Mount == mount)?.Points.Select(p => new TimedValue(p.Ts, p.Ratio * 100)).ToList()
-           ?? new List<TimedValue>();
-
     /// <summary>The inode use of a mount at its newest point.</summary>
     public double? InodeRatio(string mount) => Disks?.Mounts.FirstOrDefault(m => m.Mount == mount)?.Points.LastOrDefault()?.InodeRatio;
 

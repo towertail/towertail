@@ -27,15 +27,6 @@ public sealed class OffenderFromRemoteTests
     }
 
     [Fact]
-    public void PointTimeUsesSeriesStart()
-    {
-        var o = Offender.FromRemote(Response.Processes[0], Response);
-        var window = (Response.From.AddHours(-5), Response.To);
-
-        o.TimeOf(2, window).Should().Be(new DateTime(2026, 4, 20, 11, 2, 0, DateTimeKind.Utc));
-    }
-
-    [Fact]
     public void SameKeyInTwoReposHasTwoIds()
     {
         var a = Offender.FromRemote(Response.Processes[0], Response);
