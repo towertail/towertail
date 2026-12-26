@@ -55,6 +55,9 @@ jobs:
           dotnet-version: '9.0.x'
       - name: Fetch sampler binaries
         run: bash scripts/fetch-samplers.sh windows-amd64
+      # The tests do not compile the WinUI project.
+      - name: Build the app
+        run: dotnet build apps/windows/Towertail.WinUI -c Debug -p:Platform=x64
       - name: Tier 1 unit tests
         run: pwsh scripts/test.ps1 --unit
         shell: pwsh

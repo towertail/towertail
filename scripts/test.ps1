@@ -217,7 +217,7 @@ function Run-Unit {
 }
 
 function Run-RemoteIntegration {
-  Write-Section 'windows client: tier 2 (RemoteBackend against real server)'
+  Write-Section 'windows client: tier 2 (server client against a real server)'
 
   # Prefer the Docker path when Docker is installed. Otherwise drop to the
   # local-server mode (no-Docker): the fixture boots a real go binary with
