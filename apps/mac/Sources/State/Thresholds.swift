@@ -25,15 +25,15 @@ struct HealthLimits: Codable, Sendable, Equatable {
     var memPressure: ThresholdPair
     var ioPressure: ThresholdPair
     /// macOS memory in use (`mem_pressure_pct`), in percent.
-    var macMemPressure: ThresholdPair
-    var dockerVolumes: ThresholdPair
-    var dockerSpace: ThresholdPair
-    var networkMounts: ThresholdPair
-    var collectorTimeouts: ThresholdPair
-    var sampleTime: ThresholdPair
-    var nfsMounts: ThresholdPair
-    var nfsResets: ThresholdPair
-    var kernelPanics: ThresholdPair
+    var macMemPressure: ThresholdPair = HealthLimits.macMemPressureDefault
+    var dockerVolumes: ThresholdPair = HealthLimits.dockerVolumesDefault
+    var dockerSpace: ThresholdPair = HealthLimits.dockerSpaceDefault
+    var networkMounts: ThresholdPair = HealthLimits.networkMountsDefault
+    var collectorTimeouts: ThresholdPair = HealthLimits.collectorTimeoutsDefault
+    var sampleTime: ThresholdPair = HealthLimits.sampleTimeDefault
+    var nfsMounts: ThresholdPair = HealthLimits.nfsMountsDefault
+    var nfsResets: ThresholdPair = HealthLimits.nfsResetsDefault
+    var kernelPanics: ThresholdPair = HealthLimits.kernelPanicsDefault
 
     static let macMemPressureDefault = ThresholdPair(warn: 80, critical: 90)
     static let dockerVolumesDefault = ThresholdPair(warn: 50, critical: 200)
@@ -53,39 +53,14 @@ struct HealthLimits: Codable, Sendable, Equatable {
         ioPressure: ThresholdPair(warn: 20, critical: 40)
     )
 
-    init(pids: ThresholdPair, files: ThresholdPair, inodes: ThresholdPair,
-         memPressure: ThresholdPair, ioPressure: ThresholdPair,
-         macMemPressure: ThresholdPair = HealthLimits.macMemPressureDefault,
-         dockerVolumes: ThresholdPair = HealthLimits.dockerVolumesDefault,
-         dockerSpace: ThresholdPair = HealthLimits.dockerSpaceDefault,
-         networkMounts: ThresholdPair = HealthLimits.networkMountsDefault,
-         collectorTimeouts: ThresholdPair = HealthLimits.collectorTimeoutsDefault,
-         sampleTime: ThresholdPair = HealthLimits.sampleTimeDefault,
-         nfsMounts: ThresholdPair = HealthLimits.nfsMountsDefault,
-         nfsResets: ThresholdPair = HealthLimits.nfsResetsDefault,
-         kernelPanics: ThresholdPair = HealthLimits.kernelPanicsDefault) {
-        self.pids = pids
-        self.files = files
-        self.inodes = inodes
-        self.memPressure = memPressure
-        self.ioPressure = ioPressure
-        self.macMemPressure = macMemPressure
-        self.dockerVolumes = dockerVolumes
-        self.dockerSpace = dockerSpace
-        self.networkMounts = networkMounts
-        self.collectorTimeouts = collectorTimeouts
-        self.sampleTime = sampleTime
-        self.nfsMounts = nfsMounts
-        self.nfsResets = nfsResets
-        self.kernelPanics = kernelPanics
-    }
-
     enum CodingKeys: String, CodingKey {
         case pids, files, inodes, memPressure, ioPressure, macMemPressure
         case dockerVolumes, dockerSpace, networkMounts, collectorTimeouts, sampleTime
         case nfsMounts, nfsResets, kernelPanics
     }
+}
 
+extension HealthLimits {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Self.defaults
@@ -427,39 +402,6 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
     var nfsResets: ThresholdPair?
     var kernelPanics: ThresholdPair?
 
-    init(cpu: ThresholdPair? = nil, mem: ThresholdPair? = nil, disk: ThresholdPair? = nil,
-         procs: ThresholdPair? = nil, zombies: ThresholdPair? = nil,
-         pids: ThresholdPair? = nil, files: ThresholdPair? = nil, inodes: ThresholdPair? = nil,
-         memPressure: ThresholdPair? = nil, ioPressure: ThresholdPair? = nil,
-         dockerVolumes: ThresholdPair? = nil, dockerSpace: ThresholdPair? = nil,
-         networkMounts: ThresholdPair? = nil, collectorTimeouts: ThresholdPair? = nil,
-         sampleTime: ThresholdPair? = nil,
-         nfsMounts: ThresholdPair? = nil, nfsResets: ThresholdPair? = nil, kernelPanics: ThresholdPair? = nil) {
-        self.cpu = cpu
-        self.mem = mem
-        self.disk = disk
-        self.procs = procs
-        self.zombies = zombies
-        self.pids = pids
-        self.files = files
-        self.inodes = inodes
-        self.memPressure = memPressure
-        self.ioPressure = ioPressure
-        self.dockerVolumes = dockerVolumes
-        self.dockerSpace = dockerSpace
-        self.networkMounts = networkMounts
-        self.collectorTimeouts = collectorTimeouts
-        self.sampleTime = sampleTime
-        self.nfsMounts = nfsMounts
-        self.nfsResets = nfsResets
-        self.kernelPanics = kernelPanics
-    }
-
-    /// The old all-or-nothing override set CPU, memory and disk only.
-    init(legacy t: MetricThresholds) {
-        self.init(cpu: t[.cpu], mem: t[.mem], disk: t[.disk])
-    }
-
     var isEmpty: Bool { ThresholdMetric.allCases.allSatisfy { self[$0] == nil } }
 
     var overridden: [ThresholdMetric] { ThresholdMetric.allCases.filter { self[$0] != nil } }
@@ -519,5 +461,12 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
         // One host has one OS, so the one key sets both pressure pairs.
         if let p = memPressure { t.health.macMemPressure = p }
         return t
+    }
+}
+
+extension ThresholdOverrides {
+    /// The old all-or-nothing override set CPU, memory and disk only.
+    init(legacy t: MetricThresholds) {
+        self.init(cpu: t[.cpu], mem: t[.mem], disk: t[.disk])
     }
 }

@@ -4,38 +4,23 @@ import SwiftUI
 /// Aggregate rows (of a past window) have a peak.
 struct ProcessSnapshotRow: Identifiable, Hashable, Sendable {
     let ref: ProcessRef
-    let user: String?
+    var user: String?
     let cpuPct: Double
-    let cpuPctMax: Double?
+    var cpuPctMax: Double?
     let rss: Int64
-    let ioBps: Double?
-    let threads: Int32?
-    let started: Date?
-    let session: AgentLabel?
+    var ioBps: Double?
+    var threads: Int32?
+    var started: Date?
+    var session: AgentLabel?
     /// GPU % of the process. Nil when the sampler does not send it.
-    let gpuPct: Double?
+    var gpuPct: Double?
 
     /// Commands repeat, so a raw row needs its PID in the id.
     var id: String { ref.pid.map { "\($0)#\(ref.key)" } ?? ref.key }
     var isAggregate: Bool { cpuPctMax != nil }
+}
 
-    init(
-        ref: ProcessRef, user: String? = nil, cpuPct: Double, cpuPctMax: Double? = nil,
-        rss: Int64, ioBps: Double? = nil, threads: Int32? = nil, started: Date? = nil,
-        session: AgentLabel? = nil, gpuPct: Double? = nil
-    ) {
-        self.ref = ref
-        self.user = user
-        self.cpuPct = cpuPct
-        self.cpuPctMax = cpuPctMax
-        self.rss = rss
-        self.ioBps = ioBps
-        self.threads = threads
-        self.started = started
-        self.session = session
-        self.gpuPct = gpuPct
-    }
-
+extension ProcessSnapshotRow {
     init(_ row: ProcRow, sample: ProcSample, session: AgentLabel? = nil) {
         self.init(
             ref: .local(sample), user: sample.user, cpuPct: row.cpuPct, rss: row.rss,

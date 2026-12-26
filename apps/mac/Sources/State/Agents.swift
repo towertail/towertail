@@ -25,26 +25,12 @@ struct AgentList: Codable, Sendable, Equatable {
     let idle: AgentIdle
     let items: [AgentItem]
     /// Over-limit rows. Only a lease frame of a cloud host has them.
-    let over: [AgentOver]?
+    var over: [AgentOver]?
 
     enum CodingKeys: String, CodingKey {
         case total, active
         case cpuPct = "cpu_pct"
         case rss, procs, idle, items, over
-    }
-
-    init(
-        total: Int, active: Int, cpuPct: Double, rss: Int64, procs: Int,
-        idle: AgentIdle, items: [AgentItem], over: [AgentOver]? = nil
-    ) {
-        self.total = total
-        self.active = active
-        self.cpuPct = cpuPct
-        self.rss = rss
-        self.procs = procs
-        self.idle = idle
-        self.items = items
-        self.over = over
     }
 }
 
@@ -52,19 +38,12 @@ struct AgentIdle: Codable, Sendable, Equatable {
     let count: Int
     let cpuPct: Double
     let rss: Int64
-    let items: [AgentIdleItem]?
+    var items: [AgentIdleItem]?
 
     enum CodingKeys: String, CodingKey {
         case count
         case cpuPct = "cpu_pct"
         case rss, items
-    }
-
-    init(count: Int, cpuPct: Double, rss: Int64, items: [AgentIdleItem]? = nil) {
-        self.count = count
-        self.cpuPct = cpuPct
-        self.rss = rss
-        self.items = items
     }
 }
 
@@ -73,11 +52,11 @@ struct AgentIdleItem: Codable, Sendable, Equatable, Identifiable {
     let pid: Int32
     let startTS: Date
     let kind: String
-    let headless: Bool?
-    let parentPid: Int32?
-    let session: AgentSessionInfo?
+    var headless: Bool?
+    var parentPid: Int32?
+    var session: AgentSessionInfo?
     /// Kind of the primary driver.
-    let driver: String?
+    var driver: String?
     let cpuPct: Double
     let rss: Int64
 
@@ -93,21 +72,6 @@ struct AgentIdleItem: Codable, Sendable, Equatable, Identifiable {
         case cpuPct = "cpu_pct"
         case rss
     }
-
-    init(
-        pid: Int32, startTS: Date, kind: String, headless: Bool? = nil, parentPid: Int32? = nil,
-        session: AgentSessionInfo? = nil, driver: String? = nil, cpuPct: Double, rss: Int64
-    ) {
-        self.pid = pid
-        self.startTS = startTS
-        self.kind = kind
-        self.headless = headless
-        self.parentPid = parentPid
-        self.session = session
-        self.driver = driver
-        self.cpuPct = cpuPct
-        self.rss = rss
-    }
 }
 
 /// One agent, top-level or sub-agent. CPU, memory and `procs` count only the processes that it owns.
@@ -115,16 +79,16 @@ struct AgentItem: Codable, Sendable, Equatable, Identifiable {
     let pid: Int32
     let startTS: Date
     let kind: String
-    let headless: Bool?
-    let parentPid: Int32?
-    let session: AgentSessionInfo?
-    let drivers: [AgentDriver]?
-    let cwd: String?
-    let repo: String?
+    var headless: Bool?
+    var parentPid: Int32?
+    var session: AgentSessionInfo?
+    var drivers: [AgentDriver]?
+    var cwd: String?
+    var repo: String?
     let cpuPct: Double
     let rss: Int64
-    let procs: Int
-    let top: AgentTop?
+    var procs: Int = 0
+    var top: AgentTop?
 
     var key: AgentKey { AgentKey(pid: pid, start: startTS) }
     var id: AgentKey { key }
@@ -137,26 +101,6 @@ struct AgentItem: Codable, Sendable, Equatable, Identifiable {
         case session, drivers, cwd, repo
         case cpuPct = "cpu_pct"
         case rss, procs, top
-    }
-
-    init(
-        pid: Int32, startTS: Date, kind: String, headless: Bool? = nil, parentPid: Int32? = nil,
-        session: AgentSessionInfo? = nil, drivers: [AgentDriver]? = nil, cwd: String? = nil,
-        repo: String? = nil, cpuPct: Double, rss: Int64, procs: Int = 0, top: AgentTop? = nil
-    ) {
-        self.pid = pid
-        self.startTS = startTS
-        self.kind = kind
-        self.headless = headless
-        self.parentPid = parentPid
-        self.session = session
-        self.drivers = drivers
-        self.cwd = cwd
-        self.repo = repo
-        self.cpuPct = cpuPct
-        self.rss = rss
-        self.procs = procs
-        self.top = top
     }
 
     var primaryDriver: AgentDriver? {
@@ -173,41 +117,25 @@ struct AgentItem: Codable, Sendable, Equatable, Identifiable {
 
 /// Session context that the agent profile finds.
 struct AgentSessionInfo: Codable, Sendable, Equatable {
-    let id: String?
-    let title: String?
-    let status: String?
-    let version: String?
-    let model: String?
-
-    init(id: String? = nil, title: String? = nil, status: String? = nil, version: String? = nil, model: String? = nil) {
-        self.id = id
-        self.title = title
-        self.status = status
-        self.version = version
-        self.model = model
-    }
+    var id: String?
+    var title: String?
+    var status: String?
+    var version: String?
+    var model: String?
 }
 
 /// One layer of the stack that runs the agent, outer to inner.
 struct AgentDriver: Codable, Sendable, Equatable {
     let kind: String
-    let pid: Int32?
-    let startTS: Date?
-    let primary: Bool?
-    let ctx: [String: String]?
+    var pid: Int32?
+    var startTS: Date?
+    var primary: Bool?
+    var ctx: [String: String]?
 
     enum CodingKeys: String, CodingKey {
         case kind, pid
         case startTS = "start_ts"
         case primary, ctx
-    }
-
-    init(kind: String, pid: Int32? = nil, startTS: Date? = nil, primary: Bool? = nil, ctx: [String: String]? = nil) {
-        self.kind = kind
-        self.pid = pid
-        self.startTS = startTS
-        self.primary = primary
-        self.ctx = ctx
     }
 
     var displayName: String { AgentNames.driver(kind) }

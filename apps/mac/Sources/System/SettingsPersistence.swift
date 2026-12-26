@@ -16,19 +16,19 @@ struct PersistedSettings: Codable, Equatable {
     var launchAtLogin: Bool
     var autoUpdateSamplersEnabled: Bool
     /// True after the user sets the auto-update toggle. Until then the value is on.
-    var autoUpdateSamplersChosen: Bool
+    var autoUpdateSamplersChosen: Bool = false
     var defaultTerminalApp: String
     var postWakeGraceSeconds: Int
-    var menuBarIconStyle: String
-    var welcomeDone: Bool
-    var popoverLayout: String
-    var longProc: LongProcRule
-    var aiSessions: AISessionRule
+    var menuBarIconStyle: String = "pulse"
+    var welcomeDone: Bool = false
+    var popoverLayout: String = PopoverLayout.standard.rawValue
+    var longProc: LongProcRule = .defaults
+    var aiSessions: AISessionRule = .defaults
     /// Platform-specific blocks preserved verbatim from the on-disk file so a
     /// cross-OS round trip never loses the other OS's settings. `platform.darwin`
     /// is our own; `platform.windows` / `platform.linux` come from the Windows
     /// (or future Linux) client and are written back untouched on save.
-    var platformBlocks: PlatformBlocks
+    var platformBlocks: PlatformBlocks = .init(foreign: [:])
 
     static let defaults = PersistedSettings(
         nodes: [Node.localMac()],
@@ -69,6 +69,48 @@ struct PersistedSettings: Codable, Equatable {
         case schemaVersion
     }
 
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(Self.schemaVersion, forKey: .schemaVersion)
+        try c.encode(nodes, forKey: .nodes)
+        try c.encode(thresholds, forKey: .thresholds)
+        try c.encode(localPollingIntervalSeconds, forKey: .localPollingIntervalSeconds)
+        try c.encode(sshPollingIntervalSeconds, forKey: .sshPollingIntervalSeconds)
+        try c.encode(cardDensity, forKey: .cardDensity)
+        try c.encode(notificationsEnabled, forKey: .notificationsEnabled)
+        try c.encode(notifyWarn, forKey: .notifyWarn)
+        try c.encode(notifyCritical, forKey: .notifyCritical)
+        try c.encode(notifyDebounceSeconds, forKey: .notifyDebounceSeconds)
+        try c.encode(autoUpdateSamplersEnabled, forKey: .autoUpdateSamplersEnabled)
+        try c.encode(autoUpdateSamplersChosen, forKey: .autoUpdateSamplersChosen)
+        try c.encode(postWakeGraceSeconds, forKey: .postWakeGraceSeconds)
+        try c.encode(popoverLayout, forKey: .popoverLayout)
+        try c.encode(longProc, forKey: .longProc)
+        try c.encode(aiSessions, forKey: .aiSessions)
+        // Legacy flat fields are still emitted so older Mac binaries keep
+        // working if the user downgrades. They duplicate platform.darwin; the
+        // loader prefers platform.darwin when both are present.
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(defaultTerminalApp, forKey: .defaultTerminalApp)
+
+        // Normalized platform envelope.
+        var envelope: [String: DarwinOrForeignBlock] = [:]
+        envelope["darwin"] = .darwin(
+            DarwinSettingsBlock(
+                launchAtLogin: launchAtLogin,
+                defaultTerminalApp: defaultTerminalApp,
+                menuBarIconStyle: menuBarIconStyle,
+                welcomeDone: welcomeDone
+            )
+        )
+        for (key, raw) in platformBlocks.foreign {
+            envelope[key] = .foreign(raw)
+        }
+        try c.encode(envelope, forKey: .platform)
+    }
+}
+
+extension PersistedSettings {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.nodes = try c.decode([Node].self, forKey: .nodes)
@@ -146,90 +188,6 @@ struct PersistedSettings: Codable, Equatable {
             }
         }
         self.platformBlocks = platform
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(Self.schemaVersion, forKey: .schemaVersion)
-        try c.encode(nodes, forKey: .nodes)
-        try c.encode(thresholds, forKey: .thresholds)
-        try c.encode(localPollingIntervalSeconds, forKey: .localPollingIntervalSeconds)
-        try c.encode(sshPollingIntervalSeconds, forKey: .sshPollingIntervalSeconds)
-        try c.encode(cardDensity, forKey: .cardDensity)
-        try c.encode(notificationsEnabled, forKey: .notificationsEnabled)
-        try c.encode(notifyWarn, forKey: .notifyWarn)
-        try c.encode(notifyCritical, forKey: .notifyCritical)
-        try c.encode(notifyDebounceSeconds, forKey: .notifyDebounceSeconds)
-        try c.encode(autoUpdateSamplersEnabled, forKey: .autoUpdateSamplersEnabled)
-        try c.encode(autoUpdateSamplersChosen, forKey: .autoUpdateSamplersChosen)
-        try c.encode(postWakeGraceSeconds, forKey: .postWakeGraceSeconds)
-        try c.encode(popoverLayout, forKey: .popoverLayout)
-        try c.encode(longProc, forKey: .longProc)
-        try c.encode(aiSessions, forKey: .aiSessions)
-        // Legacy flat fields are still emitted so older Mac binaries keep
-        // working if the user downgrades. They duplicate platform.darwin; the
-        // loader prefers platform.darwin when both are present.
-        try c.encode(launchAtLogin, forKey: .launchAtLogin)
-        try c.encode(defaultTerminalApp, forKey: .defaultTerminalApp)
-
-        // Normalized platform envelope.
-        var envelope: [String: DarwinOrForeignBlock] = [:]
-        envelope["darwin"] = .darwin(
-            DarwinSettingsBlock(
-                launchAtLogin: launchAtLogin,
-                defaultTerminalApp: defaultTerminalApp,
-                menuBarIconStyle: menuBarIconStyle,
-                welcomeDone: welcomeDone
-            )
-        )
-        for (key, raw) in platformBlocks.foreign {
-            envelope[key] = .foreign(raw)
-        }
-        try c.encode(envelope, forKey: .platform)
-    }
-
-    init(
-        nodes: [Node],
-        thresholds: PersistedThresholds,
-        localPollingIntervalSeconds: Int,
-        sshPollingIntervalSeconds: Int,
-        cardDensity: String,
-        notificationsEnabled: Bool,
-        notifyWarn: Bool,
-        notifyCritical: Bool,
-        notifyDebounceSeconds: Int,
-        launchAtLogin: Bool,
-        autoUpdateSamplersEnabled: Bool,
-        autoUpdateSamplersChosen: Bool = false,
-        defaultTerminalApp: String,
-        postWakeGraceSeconds: Int,
-        menuBarIconStyle: String = "pulse",
-        welcomeDone: Bool = false,
-        popoverLayout: String = PopoverLayout.standard.rawValue,
-        longProc: LongProcRule = .defaults,
-        aiSessions: AISessionRule = .defaults,
-        platformBlocks: PlatformBlocks = .init(foreign: [:])
-    ) {
-        self.nodes = nodes
-        self.thresholds = thresholds
-        self.localPollingIntervalSeconds = localPollingIntervalSeconds
-        self.sshPollingIntervalSeconds = sshPollingIntervalSeconds
-        self.cardDensity = cardDensity
-        self.notificationsEnabled = notificationsEnabled
-        self.notifyWarn = notifyWarn
-        self.notifyCritical = notifyCritical
-        self.notifyDebounceSeconds = notifyDebounceSeconds
-        self.launchAtLogin = launchAtLogin
-        self.autoUpdateSamplersEnabled = autoUpdateSamplersEnabled
-        self.autoUpdateSamplersChosen = autoUpdateSamplersChosen
-        self.defaultTerminalApp = defaultTerminalApp
-        self.postWakeGraceSeconds = postWakeGraceSeconds
-        self.menuBarIconStyle = menuBarIconStyle
-        self.welcomeDone = welcomeDone
-        self.popoverLayout = popoverLayout
-        self.longProc = longProc
-        self.aiSessions = aiSessions
-        self.platformBlocks = platformBlocks
     }
 }
 

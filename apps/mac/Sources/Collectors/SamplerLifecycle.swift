@@ -111,18 +111,10 @@ struct SamplerLifecycle: Sendable {
     let session: any SamplerSession
     let enroller: (any Enroller)?
     let upload: Upload
-    let binary: BinaryLookup
+    var binary: BinaryLookup = { SSHBootstrap.bundledBinary(forTriple: $0) }
 
     private var bin: String { SSHBootstrap.remoteSamplerPath }
     private static let tokenInPath = ".towertail/sampler.token.in"
-
-    init(session: any SamplerSession, enroller: (any Enroller)?, upload: @escaping Upload,
-         binary: @escaping BinaryLookup = { SSHBootstrap.bundledBinary(forTriple: $0) }) {
-        self.session = session
-        self.enroller = enroller
-        self.upload = upload
-        self.binary = binary
-    }
 
     /// The sampler triple of the host, for example `linux-arm64`.
     func triple() async throws -> String {

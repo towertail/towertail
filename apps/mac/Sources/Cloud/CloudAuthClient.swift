@@ -70,18 +70,13 @@ struct CloudAccountDeletion: Decodable, Equatable {
 /// separate from `RemoteClient`, which needs a token for each call.
 struct CloudAuthClient: Sendable {
     let endpoint: URL
-    let session: URLSession
+    var session: URLSession = CloudAuthClient.defaultSession
 
     static let defaultSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
         return URLSession(configuration: config)
     }()
-
-    init(endpoint: URL, session: URLSession = CloudAuthClient.defaultSession) {
-        self.endpoint = endpoint
-        self.session = session
-    }
 
     func sendCode(email: String) async throws {
         struct Body: Encodable { let email: String }

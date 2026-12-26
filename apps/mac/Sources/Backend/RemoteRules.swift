@@ -48,15 +48,6 @@ struct RemoteAlertOverrides: Codable, Sendable, Equatable {
     var health: AlertRule?
     var tolerance: Double?
 
-    init(cpu: AlertRule? = nil, mem: AlertRule? = nil, disk: AlertRule? = nil,
-         health: AlertRule? = nil, tolerance: Double? = nil) {
-        self.cpu = cpu
-        self.mem = mem
-        self.disk = disk
-        self.health = health
-        self.tolerance = tolerance
-    }
-
     var isEmpty: Bool { self == RemoteAlertOverrides() }
 
     /// Only the rules of `host` that differ from `global`.
@@ -72,23 +63,16 @@ struct RemoteAlertOverrides: Codable, Sendable, Equatable {
 }
 
 struct RemoteOrgRules: Codable, Sendable, Equatable {
-    var thresholds: MetricThresholds
-    var alerts: AlertRules
-    var muted: MutedSignals
-    var longProc: LongProcRule
+    var thresholds: MetricThresholds = .defaults
+    var alerts: AlertRules = .defaults
+    var muted: MutedSignals = .empty
+    var longProc: LongProcRule = .defaults
     var origin: RemoteRulesOrigin?
 
-    init(thresholds: MetricThresholds = .defaults, alerts: AlertRules = .defaults,
-         muted: MutedSignals = .empty, longProc: LongProcRule = .defaults, origin: RemoteRulesOrigin? = nil) {
-        self.thresholds = thresholds
-        self.alerts = alerts
-        self.muted = muted
-        self.longProc = longProc
-        self.origin = origin
-    }
-
     enum CodingKeys: String, CodingKey { case thresholds, alerts, muted, longProc, origin }
+}
 
+extension RemoteOrgRules {
     /// A missing key has the default value, as on the server.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,49 +134,25 @@ struct RemoteHostRules: Codable, Sendable, Equatable {
 struct RemoteEffectiveRules: Codable, Sendable, Equatable {
     /// `org` or `host` for each rule.
     struct Sources: Codable, Sendable, Equatable {
-        var thresholds: [String: String]
-        var alerts: [String: String]
-        var muted: [String: String]
-        var longProc: String
-
-        init(thresholds: [String: String] = [:], alerts: [String: String] = [:],
-             muted: [String: String] = [:], longProc: String = "org") {
-            self.thresholds = thresholds
-            self.alerts = alerts
-            self.muted = muted
-            self.longProc = longProc
-        }
+        var thresholds: [String: String] = [:]
+        var alerts: [String: String] = [:]
+        var muted: [String: String] = [:]
+        var longProc: String = "org"
 
         enum CodingKeys: String, CodingKey { case thresholds, alerts, muted, longProc }
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            thresholds = (try? c.decodeIfPresent([String: String].self, forKey: .thresholds)) ?? [:]
-            alerts = (try? c.decodeIfPresent([String: String].self, forKey: .alerts)) ?? [:]
-            muted = (try? c.decodeIfPresent([String: String].self, forKey: .muted)) ?? [:]
-            longProc = (try? c.decodeIfPresent(String.self, forKey: .longProc)) ?? "org"
-        }
     }
 
-    var thresholds: MetricThresholds
-    var alerts: AlertRules
-    var muted: MutedSignals
-    var longProc: LongProcRule
-    var ignore: [String]
-    var sources: Sources
-
-    init(thresholds: MetricThresholds = .defaults, alerts: AlertRules = .defaults, muted: MutedSignals = .empty,
-         longProc: LongProcRule = .defaults, ignore: [String] = [], sources: Sources = Sources()) {
-        self.thresholds = thresholds
-        self.alerts = alerts
-        self.muted = muted
-        self.longProc = longProc
-        self.ignore = ignore
-        self.sources = sources
-    }
+    var thresholds: MetricThresholds = .defaults
+    var alerts: AlertRules = .defaults
+    var muted: MutedSignals = .empty
+    var longProc: LongProcRule = .defaults
+    var ignore: [String] = []
+    var sources: Sources = Sources()
 
     enum CodingKeys: String, CodingKey { case thresholds, alerts, muted, longProc, ignore, sources }
+}
 
+extension RemoteEffectiveRules {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -203,6 +163,16 @@ struct RemoteEffectiveRules: Codable, Sendable, Equatable {
             ignore: (try? c.decodeIfPresent([String].self, forKey: .ignore)) ?? [],
             sources: try c.decodeIfPresent(Sources.self, forKey: .sources) ?? Sources()
         )
+    }
+}
+
+extension RemoteEffectiveRules.Sources {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thresholds = (try? c.decodeIfPresent([String: String].self, forKey: .thresholds)) ?? [:]
+        alerts = (try? c.decodeIfPresent([String: String].self, forKey: .alerts)) ?? [:]
+        muted = (try? c.decodeIfPresent([String: String].self, forKey: .muted)) ?? [:]
+        longProc = (try? c.decodeIfPresent(String.self, forKey: .longProc)) ?? "org"
     }
 }
 

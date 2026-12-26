@@ -18,10 +18,10 @@ struct CleanupFingerprint: Codable, Sendable, Equatable {
 /// params. Then `recID`, `label` and `group` are empty.
 struct CleanupPlanItem: Codable, Sendable, Equatable, Identifiable {
     var id: String
-    var recID: String
-    var label: String
+    var recID: String = ""
+    var label: String = ""
     /// "safe" or "review".
-    var group: String
+    var group: String = ""
     var kind: String?
     var regen: String?
     var action: String
@@ -39,24 +39,17 @@ struct CleanupPlanItem: Codable, Sendable, Equatable, Identifiable {
         case recID = "rec_id"
     }
 
-    init(id: String, recID: String = "", label: String = "", group: String = "", kind: String? = nil,
-         regen: String? = nil, action: String, path: String, glob: String? = nil, bytes: Int64,
-         fp: CleanupFingerprint, params: [String: Int64]? = nil, blocked: String? = nil) {
-        self.id = id
-        self.recID = recID
-        self.label = label
-        self.group = group
-        self.kind = kind
-        self.regen = regen
-        self.action = action
-        self.path = path
-        self.glob = glob
-        self.bytes = bytes
-        self.fp = fp
-        self.params = params
-        self.blocked = blocked
-    }
+    /// A tool action (Docker, Go cache) runs a fixed command; the path is for display.
+    var isToolAction: Bool { !action.hasPrefix("delete_") }
 
+    /// The path text of the row: the glob goes after the folder.
+    var displayPath: String {
+        if let glob, !glob.isEmpty { return (path.hasSuffix("/") ? path : path + "/") + glob }
+        return path
+    }
+}
+
+extension CleanupPlanItem {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -72,15 +65,6 @@ struct CleanupPlanItem: Codable, Sendable, Equatable, Identifiable {
         fp = try c.decode(CleanupFingerprint.self, forKey: .fp)
         params = try c.decodeIfPresent([String: Int64].self, forKey: .params)
         blocked = try c.decodeIfPresent(String.self, forKey: .blocked)
-    }
-
-    /// A tool action (Docker, Go cache) runs a fixed command; the path is for display.
-    var isToolAction: Bool { !action.hasPrefix("delete_") }
-
-    /// The path text of the row: the glob goes after the folder.
-    var displayPath: String {
-        if let glob, !glob.isEmpty { return (path.hasSuffix("/") ? path : path + "/") + glob }
-        return path
     }
 }
 
@@ -151,7 +135,7 @@ struct CleanupPlan: Codable, Sendable, Equatable {
     var digest: String
     var totalBytes: Int64
     var items: [CleanupPlanItem]
-    var skipped: [CleanupPlanSkip]
+    var skipped: [CleanupPlanSkip] = []
     var scanFinishedTs: Date
     var createdTs: Date?
     var expiresTs: Date?
@@ -173,31 +157,16 @@ struct CleanupPlan: Codable, Sendable, Equatable {
         case orderID = "order_id"
     }
 
-    init(id: UUID? = nil, nodeID: UUID, jobID: UUID, state: CleanupPlanState, source: String? = nil,
-         requestedBy: UUID? = nil, client: String? = nil, note: String? = nil, digest: String,
-         totalBytes: Int64, items: [CleanupPlanItem], skipped: [CleanupPlanSkip] = [],
-         scanFinishedTs: Date, createdTs: Date? = nil, expiresTs: Date? = nil, updatedTs: Date? = nil,
-         dismissedBy: UUID? = nil, orderID: UUID? = nil) {
-        self.id = id
-        self.nodeID = nodeID
-        self.jobID = jobID
-        self.state = state
-        self.source = source
-        self.requestedBy = requestedBy
-        self.client = client
-        self.note = note
-        self.digest = digest
-        self.totalBytes = totalBytes
-        self.items = items
-        self.skipped = skipped
-        self.scanFinishedTs = scanFinishedTs
-        self.createdTs = createdTs
-        self.expiresTs = expiresTs
-        self.updatedTs = updatedTs
-        self.dismissedBy = dismissedBy
-        self.orderID = orderID
+    var sourceText: String {
+        switch source {
+        case "ai": return "the AI"
+        case "rules": return "the daily scan"
+        default: return "a user"
+        }
     }
+}
 
+extension CleanupPlan {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id)
@@ -218,14 +187,6 @@ struct CleanupPlan: Codable, Sendable, Equatable {
         updatedTs = try c.decodeIfPresent(Date.self, forKey: .updatedTs)
         dismissedBy = try c.decodeIfPresent(UUID.self, forKey: .dismissedBy)
         orderID = try c.decodeIfPresent(UUID.self, forKey: .orderID)
-    }
-
-    var sourceText: String {
-        switch source {
-        case "ai": return "the AI"
-        case "rules": return "the daily scan"
-        default: return "a user"
-        }
     }
 }
 

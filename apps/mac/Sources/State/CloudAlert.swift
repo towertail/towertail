@@ -49,30 +49,6 @@ struct CloudAlert: Decodable, Sendable, Identifiable, Equatable {
         case nodeName = "node_name"
     }
 
-    init(id: UUID, nodeId: UUID, kind: String, metric: String, tint: String, ts: Date? = nil, value: Double? = nil,
-         ackedBy: UUID? = nil, ackedAt: Date? = nil, snoozedUntil: Date? = nil, proc: Proc? = nil, agent: Agent? = nil,
-         start: Date? = nil, end: Date? = nil, peak: Double? = nil, severity: String? = nil, serverState: String? = nil,
-         source: String? = nil) {
-        self.id = id
-        self.nodeId = nodeId
-        self.kind = kind
-        self.metric = metric
-        self.tint = tint
-        self.ts = ts
-        self.value = value
-        self.ackedBy = ackedBy
-        self.ackedAt = ackedAt
-        self.snoozedUntil = snoozedUntil
-        self.proc = proc
-        self.agent = agent
-        self.start = start
-        self.end = end
-        self.peak = peak
-        self.severity = severity
-        self.serverState = serverState
-        self.source = source
-    }
-
     /// The state of the server: resolved, then acked, then snoozed.
     func state(at now: Date) -> CloudAlertState {
         if end != nil || serverState == CloudAlertState.resolved.rawValue { return .resolved }

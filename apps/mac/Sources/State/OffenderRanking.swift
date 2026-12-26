@@ -28,7 +28,9 @@ struct Offender: Identifiable, Sendable, Equatable {
         let step = window.upperBound.timeIntervalSince(window.lowerBound) / Double(max(count, 1))
         return window.lowerBound.addingTimeInterval(Double(i) * step)
     }
+}
 
+extension Offender {
     /// A row of the offenders route of Cloud. The server sends no "time at 50 %":
     /// it comes from the series.
     init(_ r: RemoteOffender, in response: RemoteOffenders) {
@@ -43,15 +45,6 @@ struct Offender: Identifiable, Sendable, Equatable {
         seriesFrom = response.seriesFrom
         seriesStep = step
         variant = r.repo ?? ""
-    }
-
-    init(ref: ProcessRef, avg: Double, peak: Double, rssMax: Int64, highFor: TimeInterval, series: [Double]) {
-        self.ref = ref
-        self.avg = avg
-        self.peak = peak
-        self.rssMax = rssMax
-        self.highFor = highFor
-        self.series = series
     }
 }
 

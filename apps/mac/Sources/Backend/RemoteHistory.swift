@@ -112,15 +112,9 @@ struct RemoteFleetHistory: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case from, to, resolution, clamped, nodes
     }
+}
 
-    init(from: Date, to: Date, resolution: String, clamped: Bool?, nodes: [RemoteHistorySeries]) {
-        self.from = from
-        self.to = to
-        self.resolution = resolution
-        self.clamped = clamped
-        self.nodes = nodes
-    }
-
+extension RemoteFleetHistory {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         from = try c.decode(Date.self, forKey: .from)

@@ -7,13 +7,13 @@ struct Sample: Decodable, Sendable {
     let cpu: CPUInfo
     let mem: MemInfo
     let swap: MemInfo
-    let disks: [DiskSample]?
-    let diskIO: DiskIOInfo?
-    let net: NetInfo?
-    let procs: ProcList?
-    let ports: PortList?
-    let health: HealthInfo?
-    let agents: AgentList?
+    var disks: [DiskSample]?
+    var diskIO: DiskIOInfo?
+    var net: NetInfo?
+    var procs: ProcList?
+    var ports: PortList?
+    var health: HealthInfo?
+    var agents: AgentList?
     /// Tier-2 collectors that gave no fresh value in this sample.
     var skipped: [SkippedCollector]? = nil
     let errors: [String]
@@ -22,40 +22,6 @@ struct Sample: Decodable, Sendable {
         case v, ts, host, cpu, mem, swap, disks
         case diskIO = "disk_io"
         case net, procs, ports, health, agents, skipped, errors
-    }
-
-    init(
-        v: Int,
-        ts: Date,
-        host: HostInfo,
-        cpu: CPUInfo,
-        mem: MemInfo,
-        swap: MemInfo,
-        disks: [DiskSample]? = nil,
-        diskIO: DiskIOInfo? = nil,
-        net: NetInfo? = nil,
-        procs: ProcList? = nil,
-        ports: PortList? = nil,
-        health: HealthInfo? = nil,
-        agents: AgentList? = nil,
-        skipped: [SkippedCollector]? = nil,
-        errors: [String]
-    ) {
-        self.v = v
-        self.ts = ts
-        self.host = host
-        self.cpu = cpu
-        self.mem = mem
-        self.swap = swap
-        self.disks = disks
-        self.diskIO = diskIO
-        self.net = net
-        self.procs = procs
-        self.ports = ports
-        self.health = health
-        self.agents = agents
-        self.skipped = skipped
-        self.errors = errors
     }
 }
 
@@ -96,14 +62,14 @@ struct CPUInfo: Decodable, Sendable {
     let load5: Double
     let load15: Double
     let cores: Int
-    let userMs: Int64?
-    let systemMs: Int64?
-    let idleMs: Int64?
-    let iowaitMs: Int64?
-    let irqMs: Int64?
-    let niceMs: Int64?
-    let stealMs: Int64?
-    let totalMs: Int64?
+    var userMs: Int64?
+    var systemMs: Int64?
+    var idleMs: Int64?
+    var iowaitMs: Int64?
+    var irqMs: Int64?
+    var niceMs: Int64?
+    var stealMs: Int64?
+    var totalMs: Int64?
 
     enum CodingKeys: String, CodingKey {
         case pct
@@ -126,36 +92,6 @@ struct CPUInfo: Decodable, Sendable {
         guard let totalMs, let idleMs else { return nil }
         let iow = iowaitMs ?? 0
         return totalMs - idleMs - iow
-    }
-
-    init(
-        pct: Double,
-        load1: Double,
-        load5: Double,
-        load15: Double,
-        cores: Int,
-        userMs: Int64? = nil,
-        systemMs: Int64? = nil,
-        idleMs: Int64? = nil,
-        iowaitMs: Int64? = nil,
-        irqMs: Int64? = nil,
-        niceMs: Int64? = nil,
-        stealMs: Int64? = nil,
-        totalMs: Int64? = nil
-    ) {
-        self.pct = pct
-        self.load1 = load1
-        self.load5 = load5
-        self.load15 = load15
-        self.cores = cores
-        self.userMs = userMs
-        self.systemMs = systemMs
-        self.idleMs = idleMs
-        self.iowaitMs = iowaitMs
-        self.irqMs = irqMs
-        self.niceMs = niceMs
-        self.stealMs = stealMs
-        self.totalMs = totalMs
     }
 }
 
@@ -528,32 +464,32 @@ struct ProcList: Codable, Sendable {
 
 struct ProcSample: Codable, Sendable, Identifiable, Equatable {
     let pid: Int32
-    let ppid: Int32?
+    var ppid: Int32?
     let name: String
-    let cmd: String?
-    let user: String?
+    var cmd: String?
+    var user: String?
     let cpuPct: Double
     let rss: Int64
-    let threads: Int32?
-    let state: String?
-    let startTS: Date?
-    let readBytes: Int64?
-    let writeBytes: Int64?
+    var threads: Int32?
+    var state: String?
+    var startTS: Date?
+    var readBytes: Int64?
+    var writeBytes: Int64?
     /// Working folder. Nil when the sampler cannot read it or the host hides it.
-    let cwd: String?
+    var cwd: String?
     /// Absolute path of the nearest folder that holds `.git`.
-    let repo: String?
+    var repo: String?
     /// Name of the process at `ppid`.
-    let parent: String?
+    var parent: String?
     /// Disk I/O rates in bytes per second. Nil means no visibility.
-    let readBps: Int64?
-    let writeBps: Int64?
+    var readBps: Int64?
+    var writeBps: Int64?
     /// The process key that Cloud sends. Nil for local and SSH hosts.
-    let key: String?
+    var key: String?
     /// Pid of the AI agent that owns the row.
-    let agentPid: Int32?
+    var agentPid: Int32?
     /// GPU use of the process in percent. Nil when the sampler does not send it.
-    let gpuPct: Double?
+    var gpuPct: Double?
 
     var id: Int32 { pid }
 
@@ -569,50 +505,6 @@ struct ProcSample: Codable, Sendable, Identifiable, Equatable {
         case writeBps = "write_bps"
         case agentPid = "agent_pid"
         case gpuPct = "gpu_pct"
-    }
-
-    init(
-        pid: Int32,
-        ppid: Int32? = nil,
-        name: String,
-        cmd: String? = nil,
-        user: String? = nil,
-        cpuPct: Double,
-        rss: Int64,
-        threads: Int32? = nil,
-        state: String? = nil,
-        startTS: Date? = nil,
-        readBytes: Int64? = nil,
-        writeBytes: Int64? = nil,
-        cwd: String? = nil,
-        repo: String? = nil,
-        parent: String? = nil,
-        readBps: Int64? = nil,
-        writeBps: Int64? = nil,
-        key: String? = nil,
-        agentPid: Int32? = nil,
-        gpuPct: Double? = nil
-    ) {
-        self.key = key
-        self.agentPid = agentPid
-        self.gpuPct = gpuPct
-        self.pid = pid
-        self.ppid = ppid
-        self.name = name
-        self.cmd = cmd
-        self.user = user
-        self.cpuPct = cpuPct
-        self.rss = rss
-        self.threads = threads
-        self.state = state
-        self.startTS = startTS
-        self.readBytes = readBytes
-        self.writeBytes = writeBytes
-        self.cwd = cwd
-        self.repo = repo
-        self.parent = parent
-        self.readBps = readBps
-        self.writeBps = writeBps
     }
 }
 

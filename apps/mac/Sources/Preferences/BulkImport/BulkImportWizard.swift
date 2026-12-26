@@ -26,47 +26,21 @@ struct ImportRow: Identifiable, Equatable {
         case duplicate         // matches an existing node
     }
 
-    let id: UUID
+    var id: UUID = UUID()
     var displayName: String
     var sshHost: String
-    var sshUser: String
-    var kind: NodeKind
-    var authMethod: AuthMethod
+    var sshUser: String = ""
+    var kind: NodeKind = .ssh
+    var authMethod: AuthMethod = .key
     /// Plaintext in-memory only; written to Keychain on deploy. Never touches disk.
-    var password: String
-    var tags: [String]
-    var included: Bool
-    var status: Status
+    var password: String = ""
+    var tags: [String] = []
+    var included: Bool = true
+    var status: Status = .pending
     /// True when the row matched an existing node at review time. The UI
     /// uses this to show a yellow badge even after the user force-toggles
     /// `included` back on.
-    var isDuplicate: Bool
-
-    init(
-        id: UUID = UUID(),
-        displayName: String,
-        sshHost: String,
-        sshUser: String = "",
-        kind: NodeKind = .ssh,
-        authMethod: AuthMethod = .key,
-        password: String = "",
-        tags: [String] = [],
-        included: Bool = true,
-        status: Status = .pending,
-        isDuplicate: Bool = false
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.sshHost = sshHost
-        self.sshUser = sshUser
-        self.kind = kind
-        self.authMethod = authMethod
-        self.password = password
-        self.tags = tags
-        self.included = included
-        self.status = status
-        self.isDuplicate = isDuplicate
-    }
+    var isDuplicate: Bool = false
 
     /// True when the row has what it needs to attempt an SSH bootstrap.
     /// Local rows only need a name.

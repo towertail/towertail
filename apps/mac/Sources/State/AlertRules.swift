@@ -287,20 +287,25 @@ struct AISessionRule: Codable, Sendable, Equatable {
         notify: .all
     )
 
-    init(
-        enabled: Bool, sessionCPU: AISessionLimit, sessionHostShare: AISessionLimit,
-        sessionMemory: AISessionLimit, allAI: AISessionLimit, notify: AlertNotify
-    ) {
-        self.enabled = enabled
-        self.sessionCPU = sessionCPU
-        self.sessionHostShare = sessionHostShare
-        self.sessionMemory = sessionMemory
-        self.allAI = allAI
-        self.notify = notify
-    }
-
     enum CodingKeys: String, CodingKey { case enabled, sessionCPU, sessionHostShare, sessionMemory, allAI, notify }
 
+    func limit(_ kind: AISessionLimitKind) -> AISessionLimit {
+        switch kind {
+        case .sessionCPU: return sessionCPU
+        case .sessionHostShare: return sessionHostShare
+        case .sessionMemory: return sessionMemory
+        case .allAI: return allAI
+        }
+    }
+
+    var logValue: String {
+        guard enabled else { return "off" }
+        let limits = AISessionLimitKind.allCases.map { "\($0.rawValue)=\(limit($0).logValue)" }
+        return (limits + [notify.rawValue]).joined(separator: ",")
+    }
+}
+
+extension AISessionRule {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Self.defaults
@@ -317,23 +322,6 @@ struct AISessionRule: Codable, Sendable, Equatable {
             allAI: limit(.allAI, d.allAI),
             notify: (try? c.decodeIfPresent(AlertNotify.self, forKey: .notify)) ?? d.notify
         )
-    }
-
-    var notifies: Bool { notify != .off }
-
-    func limit(_ kind: AISessionLimitKind) -> AISessionLimit {
-        switch kind {
-        case .sessionCPU: return sessionCPU
-        case .sessionHostShare: return sessionHostShare
-        case .sessionMemory: return sessionMemory
-        case .allAI: return allAI
-        }
-    }
-
-    var logValue: String {
-        guard enabled else { return "off" }
-        let limits = AISessionLimitKind.allCases.map { "\($0.rawValue)=\(limit($0).logValue)" }
-        return (limits + [notify.rawValue]).joined(separator: ",")
     }
 }
 

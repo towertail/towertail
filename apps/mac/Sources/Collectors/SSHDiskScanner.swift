@@ -8,24 +8,12 @@ import Citadel
 /// stops. There is no fixed timeout: the watchdog fails the scan when no
 /// line comes for `watchdog` seconds.
 struct SSHDiskScanner: DiskScanner {
-    let hostKeyPrompt: HostKeyPrompt?
-    let onTrust: (@Sendable (UUID, String) -> Void)?
+    var hostKeyPrompt: HostKeyPrompt?
+    var onTrust: (@Sendable (UUID, String) -> Void)?
     /// Runs before the scan with the output of `--version`. It makes sure
     /// that the host has a sampler that knows `scan`.
-    let prepare: (@Sendable (Node, String) async throws -> Void)?
+    var prepare: (@Sendable (Node, String) async throws -> Void)?
     var watchdog: TimeInterval = 60
-
-    init(
-        hostKeyPrompt: HostKeyPrompt? = nil,
-        onTrust: (@Sendable (UUID, String) -> Void)? = nil,
-        prepare: (@Sendable (Node, String) async throws -> Void)? = nil,
-        watchdog: TimeInterval = 60
-    ) {
-        self.hostKeyPrompt = hostKeyPrompt
-        self.onTrust = onTrust
-        self.prepare = prepare
-        self.watchdog = watchdog
-    }
 
     func scan(node: Node, request: DiskScanRequest) -> AsyncThrowingStream<DiskScanEvent, Error> {
         let prompt = hostKeyPrompt

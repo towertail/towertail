@@ -53,17 +53,17 @@ struct CleanupItemResult: Codable, Sendable, Equatable {
 
 /// The report of the sampler (sampler `schema.CleanupReport`).
 struct CleanupReport: Codable, Sendable, Equatable {
-    var v: Int
+    var v: Int = 1
     var orderID: String
     /// "done" or "refused".
     var state: String
     var code: String?
     var reason: String?
-    var approvers: [String]
-    var items: [CleanupItemResult]
-    var freedBytes: Int64
-    var startedTs: String
-    var durationMs: Int64
+    var approvers: [String] = []
+    var items: [CleanupItemResult] = []
+    var freedBytes: Int64 = 0
+    var startedTs: String = ""
+    var durationMs: Int64 = 0
 
     enum CodingKeys: String, CodingKey {
         case v, state, code, reason, approvers, items
@@ -71,35 +71,6 @@ struct CleanupReport: Codable, Sendable, Equatable {
         case freedBytes = "freed_bytes"
         case startedTs = "started_ts"
         case durationMs = "duration_ms"
-    }
-
-    init(v: Int = 1, orderID: String, state: String, code: String? = nil, reason: String? = nil,
-         approvers: [String] = [], items: [CleanupItemResult] = [], freedBytes: Int64 = 0,
-         startedTs: String = "", durationMs: Int64 = 0) {
-        self.v = v
-        self.orderID = orderID
-        self.state = state
-        self.code = code
-        self.reason = reason
-        self.approvers = approvers
-        self.items = items
-        self.freedBytes = freedBytes
-        self.startedTs = startedTs
-        self.durationMs = durationMs
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 0
-        orderID = try c.decodeIfPresent(String.self, forKey: .orderID) ?? ""
-        state = try c.decode(String.self, forKey: .state)
-        code = try c.decodeIfPresent(String.self, forKey: .code)
-        reason = try c.decodeIfPresent(String.self, forKey: .reason)
-        approvers = try c.decodeIfPresent([String].self, forKey: .approvers) ?? []
-        items = try c.decodeIfPresent([CleanupItemResult].self, forKey: .items) ?? []
-        freedBytes = try c.decodeIfPresent(Int64.self, forKey: .freedBytes) ?? 0
-        startedTs = try c.decodeIfPresent(String.self, forKey: .startedTs) ?? ""
-        durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
     }
 
     func result(for itemID: String) -> CleanupItemResult? { items.first { $0.id == itemID } }
@@ -123,6 +94,22 @@ struct CleanupReport: Codable, Sendable, Equatable {
         case "busy": return "a different cleanup runs on the host"
         default: return code ?? "no reason"
         }
+    }
+}
+
+extension CleanupReport {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 0
+        orderID = try c.decodeIfPresent(String.self, forKey: .orderID) ?? ""
+        state = try c.decode(String.self, forKey: .state)
+        code = try c.decodeIfPresent(String.self, forKey: .code)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        approvers = try c.decodeIfPresent([String].self, forKey: .approvers) ?? []
+        items = try c.decodeIfPresent([CleanupItemResult].self, forKey: .items) ?? []
+        freedBytes = try c.decodeIfPresent(Int64.self, forKey: .freedBytes) ?? 0
+        startedTs = try c.decodeIfPresent(String.self, forKey: .startedTs) ?? ""
+        durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
     }
 }
 
@@ -264,18 +251,18 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
         var fingerprint: String
     }
 
-    var v: Int
+    var v: Int = 1
     var enabled: Bool
-    var os: String
-    var runsAsRoot: Bool
+    var os: String = "darwin"
+    var runsAsRoot: Bool = false
     var error: String?
-    var allow: [String]
-    var actions: [String]
-    var maxBytesPerOrder: Int64
-    var minApprovers: Int
-    var approvers: [Approver]
+    var allow: [String] = []
+    var actions: [String] = []
+    var maxBytesPerOrder: Int64 = 0
+    var minApprovers: Int = 1
+    var approvers: [Approver] = []
     /// The host accepts stops from the web. An older sampler never does.
-    var stopEnabled: Bool
+    var stopEnabled: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case v, enabled, os, error, allow, actions, approvers
@@ -284,23 +271,9 @@ struct CleanupPolicyReport: Codable, Sendable, Equatable {
         case maxBytesPerOrder = "max_bytes_per_order"
         case minApprovers = "min_approvers"
     }
+}
 
-    init(v: Int = 1, enabled: Bool, os: String = "darwin", runsAsRoot: Bool = false, error: String? = nil,
-         allow: [String] = [], actions: [String] = [], maxBytesPerOrder: Int64 = 0, minApprovers: Int = 1,
-         approvers: [Approver] = [], stopEnabled: Bool = false) {
-        self.v = v
-        self.enabled = enabled
-        self.os = os
-        self.runsAsRoot = runsAsRoot
-        self.error = error
-        self.allow = allow
-        self.actions = actions
-        self.maxBytesPerOrder = maxBytesPerOrder
-        self.minApprovers = minApprovers
-        self.approvers = approvers
-        self.stopEnabled = stopEnabled
-    }
-
+extension CleanupPolicyReport {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 0
