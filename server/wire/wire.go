@@ -787,13 +787,6 @@ type DailyScanHint struct {
 	DaysToFull *float64 `json:"days_to_full,omitempty"`
 }
 
-// DailyScanPut is the body of PUT /v1/nodes/{id}/daily-scan. A key that
-// is not there keeps its value. On null follows the org again.
-type DailyScanPut struct {
-	On      *bool `json:"on"`
-	HourUTC *int  `json:"hour_utc,omitempty"`
-}
-
 // DailyScanHintAction is the body of POST /v1/nodes/{id}/daily-scan/hint.
 type DailyScanHintAction struct {
 	// Action is later (hide for 30 days) or never.

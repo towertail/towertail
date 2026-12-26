@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -216,7 +215,5 @@ func (s *Server) handleRevokeSamplerToken(c echo.Context) error {
 // Stub until the bundled manifest is hooked in (out of scope for the
 // self-hosted path v1 but kept on the surface for RemoteBackend).
 func (s *Server) handleSamplerVersions(c echo.Context) error {
-	empty := map[string]string{}
-	out, _ := json.Marshal(empty)
-	return c.JSONBlob(http.StatusOK, out)
+	return c.JSONBlob(http.StatusOK, []byte("{}"))
 }
