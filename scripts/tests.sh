@@ -260,7 +260,7 @@ EOF
   trap 'rm -f "$flag_file"' RETURN
 
   xcodebuild_tests test-without-building \
-    -only-testing:TowertailTests/RemoteBackendIntegrationTests
+    -only-testing:TowertailTests/RemoteClientIntegrationTests
   pass "swift integration tests"
 }
 

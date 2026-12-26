@@ -123,19 +123,6 @@ The canonical card. 280 pt content width, 112 pt tall, 12 pt padding.
 - **Threshold tinting**: both the big number AND the sparkline stroke take the tint from `ThresholdTint` (nominal/warn/critical). Card gains a 2-pt left border in the worst-metric color when any cell ≥ warn.
 - **CPU / MEM** are percentages (0–100). **DISK** shows the busiest mount's used%. **NET** is total throughput (rx + tx) as `KB/s` or `MB/s`.
 
-### 2.3 Server card — "B-dense" (user-toggleable in prefs)
-
-Single-row variant for users with many hosts. 44 pt tall. Loses sparkline colors per cell, gains density.
-
-```
-┌──────────────────────────────────────────────────────┐
-│ ● db-primary                              refreshed 32s│
-│ CPU 42 ╱╲_ │ MEM 71 _╱╲ │ DSK 88! ▂▅█ │ NET 4M _╱╲_ │
-└──────────────────────────────────────────────────────┘
-```
-
-Implemented as the same `ServerCardView` with a `@Environment(\.cardDensity)` switch. Ship **A-grid as default**.
-
 ### 2.4 Color palette (semantic, auto light/dark)
 
 Mapped to `NSColor.system*` for free HIG conformance.
@@ -523,7 +510,7 @@ Global defaults: warn and critical sliders per metric, plus a Sustain and a Noti
 Master toggle + per-rule toggles + "Quiet hours" time range + "Reminder interval" stepper (default 30 min). Test notification button.
 
 ### General
-Launch at login (`SMAppService.mainApp`), sampling cadence (15/30/60 s), sparkline retention (1 d / 3 d / 7 d), card density (A-grid / B-dense), appearance (auto / light / dark), menu-bar icon color behavior (critical-only / warn-and-critical / never). Check-for-updates button and auto-install toggle.
+Launch at login (`SMAppService.mainApp`), sampling cadence (15/30/60 s), sparkline retention (1 d / 3 d / 7 d), appearance (auto / light / dark), menu-bar icon color behavior (critical-only / warn-and-critical / never). Check-for-updates button and auto-install toggle.
 
 Storage: scalars → `@AppStorage`. Structured data (`servers.json`, `thresholds.json`) → `~/Library/Application Support/Towertail/`, atomic writes.
 
