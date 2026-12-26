@@ -6,7 +6,7 @@ namespace Towertail.WinUI.Collectors;
 /// <summary>
 /// Runs the bundled <c>towertail-sampler.exe</c> from the Assets directory for this PC's arch.
 /// Parity with Mac's LocalSamplerInvoker — resolves the triple from the runtime arch, then
-/// spawns the binary with <c>--once</c> / <c>--interval</c> / <c>--self-check</c>.
+/// spawns the binary with <c>--once</c>.
 /// </summary>
 public sealed class LocalSamplerInvoker : ISamplerInvoker
 {
@@ -19,8 +19,6 @@ public sealed class LocalSamplerInvoker : ISamplerInvoker
         _executablePath = explicitPath ?? ResolveBundledSampler();
     }
 
-    public string ExecutablePath => _executablePath;
-
     public async Task<Sample> RunOnceAsync(CancellationToken ct = default)
     {
         var result = await _runner.RunAsync(
@@ -29,42 +27,6 @@ public sealed class LocalSamplerInvoker : ISamplerInvoker
         if (!result.Ok)
             throw new InvalidOperationException($"sampler exit {result.ExitCode}: {result.StdErr.Trim()}");
         return SampleCodec.Decode(result.StdOut);
-    }
-
-    public async IAsyncEnumerable<Sample> StreamAsync(
-        TimeSpan interval,
-        [global::System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        var seconds = Math.Max(1, (int)interval.TotalSeconds);
-        await using var proc = await _runner.StartStreamingAsync(
-            new ProcessRequest(_executablePath, new[] { "--interval", $"{seconds}s" }),
-            ct).ConfigureAwait(false);
-        while (!ct.IsCancellationRequested)
-        {
-            var line = await proc.StdOut.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null) yield break;
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            Sample? sample = null;
-            try { sample = SampleCodec.Decode(line); }
-            catch { /* drop malformed line; see errors[] in following samples */ }
-            if (sample != null) yield return sample;
-        }
-    }
-
-    public async Task<string> VersionAsync(CancellationToken ct = default)
-    {
-        var result = await _runner.RunAsync(
-            new ProcessRequest(_executablePath, new[] { "--version" }, Timeout: TimeSpan.FromSeconds(5)),
-            ct).ConfigureAwait(false);
-        return result.StdOut.Trim();
-    }
-
-    public async Task<bool> SelfCheckAsync(CancellationToken ct = default)
-    {
-        var result = await _runner.RunAsync(
-            new ProcessRequest(_executablePath, new[] { "--self-check" }, Timeout: TimeSpan.FromSeconds(5)),
-            ct).ConfigureAwait(false);
-        return result.Ok && result.StdOut.Trim() == "ok";
     }
 
     /// <summary>

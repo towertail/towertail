@@ -118,8 +118,5 @@ public sealed class RealCollectorTests : IAsyncLifetime
             throw new InvalidOperationException();
         }
 
-        public IAsyncEnumerable<Sample> StreamAsync(TimeSpan interval, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<string> VersionAsync(CancellationToken ct = default) => Task.FromResult("v");
-        public Task<bool> SelfCheckAsync(CancellationToken ct = default) => Task.FromResult(true);
     }
 }

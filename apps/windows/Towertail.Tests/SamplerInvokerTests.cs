@@ -32,22 +32,4 @@ public sealed class SamplerInvokerTests
         sample.V.Should().Be(1);
         runner.Requests.Single().Arguments.Should().BeEquivalentTo(new[] { "--once" });
     }
-
-    [Fact]
-    public async Task SelfCheckParsesOk()
-    {
-        var runner = new FakeRunner { OnRun = _ => new ProcessResult(0, "ok\n", "") };
-        var invoker = new LocalSamplerInvoker(runner, explicitPath: @"C:\fake\x.exe");
-        (await invoker.SelfCheckAsync()).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task VersionShapeIsSingleArg()
-    {
-        var runner = new FakeRunner { OnRun = _ => new ProcessResult(0, "towertail-sampler 0.1.0+abc\n", "") };
-        var invoker = new LocalSamplerInvoker(runner, explicitPath: @"C:\fake\x.exe");
-        var v = await invoker.VersionAsync();
-        v.Should().Be("towertail-sampler 0.1.0+abc");
-        runner.Requests.Single().Arguments.Should().BeEquivalentTo(new[] { "--version" });
-    }
 }

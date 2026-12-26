@@ -13,22 +13,6 @@ public interface ISamplerInvoker
     /// Run <c>towertail-sampler --once</c> and return the decoded sample.
     /// </summary>
     Task<Sample> RunOnceAsync(CancellationToken ct = default);
-
-    /// <summary>
-    /// Run <c>towertail-sampler --interval &lt;dur&gt;</c> and yield samples as they arrive.
-    /// </summary>
-    IAsyncEnumerable<Sample> StreamAsync(TimeSpan interval, CancellationToken ct = default);
-
-    /// <summary>
-    /// Return the sampler's self-reported <c>--version</c> string, e.g. <c>towertail-sampler 0.1.0+abc</c>.
-    /// Used by the bootstrap handshake.
-    /// </summary>
-    Task<string> VersionAsync(CancellationToken ct = default);
-
-    /// <summary>
-    /// Run <c>towertail-sampler --self-check</c> — returns true iff the binary is runnable on the target.
-    /// </summary>
-    Task<bool> SelfCheckAsync(CancellationToken ct = default);
 }
 
 public interface ISamplerInvokerFactory
