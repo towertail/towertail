@@ -39,13 +39,6 @@ public sealed partial class PreferencesWindow : Window
         if (text is not null) _toastTimer.Start();
     }
 
-    /// <summary>Opens the pane with <paramref name="tag"/>.</summary>
-    public void SelectPane(string tag)
-    {
-        var item = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag is string t && t == tag);
-        if (item is not null) Nav.SelectedItem = item;
-    }
-
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag)

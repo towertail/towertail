@@ -34,14 +34,12 @@ public sealed class AppEnvironment
 
     /// <summary>An SSH session of a host, with the host-key prompt.</summary>
     public required Func<Node, ISamplerSession> Connect { get; init; }
-    /// <summary>The bundled sampler of a triple.</summary>
-    public required Func<string, string?> SamplerBinary { get; init; }
 
     /// <summary>Puts the bundled sampler on a host over SSH.</summary>
     public async Task UpdateSamplerAsync(Node node)
     {
         await using var session = Connect(node);
-        await new SamplerLifecycle(session).UpdateAsync(SamplerBinary);
+        await new SamplerLifecycle(session).UpdateAsync(CloudInstaller.BundledBinary);
     }
 
     /// <summary>Optional TOFU prompter shared by collector + bulk-import Test path.</summary>
@@ -132,25 +130,15 @@ public sealed class AppEnvironment
         catch (Exception ex) { logger.Warning($"toast: register failed: {ex.Message}"); }
 
         Func<Node, ISamplerSession> connect = node => new SshSamplerSession(node, hostKeyPrompt, onTrust);
-        Func<string, string?> samplerBinary = CloudInstaller.BundledBinary;
-#if DEBUG
-        // Renders: a fake SSH host answers the install commands.
-        if (System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_FAKE_SSH") is { Length: > 0 })
-        {
-            connect = _ => new DemoSamplerSession();
-            samplerBinary = DemoSamplerSession.Binary;
-        }
-#endif
         var installer = new CloudInstaller(
             () => cloud.Client, connect, nodes, cloud.Lease,
             firstSample: (id, since) => servers.Find(id) is { LastIngestAt: { } at } vm && at > since ? vm.SamplerVersion ?? "" : null,
-            binary: samplerBinary,
             billing: () => account.RefreshAsync(),
             planName: () => account.Me?.Org.Plan);
         var move = new CloudMove(cloud, installer, cloudPrefs);
         var rulesMove = new CloudRulesMove(cloud, serverSettings, nodes, cloudPrefs);
         var exit = new CloudExit(cloud, installer, nodes);
-        var keeper = new SamplerKeeper(nodes, SamplerManifest.LoadFromBundle(), connect, samplerBinary, marshal: collector.UiMarshaller, log: logger);
+        var keeper = new SamplerKeeper(nodes, SamplerManifest.LoadFromBundle(), connect, marshal: collector.UiMarshaller, log: logger);
         cloud.StateChanged += () => _ = keeper.HandleAsync(cloud.Feed?.Alerted ?? new HashSet<Guid>());
 
         // The lease stops at sleep and comes back at wake.
@@ -190,7 +178,6 @@ public sealed class AppEnvironment
             Exit = exit,
             Keeper = keeper,
             Connect = connect,
-            SamplerBinary = samplerBinary,
             HostKeyPrompt = hostKeyPrompt,
             OnHostKeyTrust = onTrust,
         };

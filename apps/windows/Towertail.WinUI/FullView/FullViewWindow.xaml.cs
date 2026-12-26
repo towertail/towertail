@@ -102,14 +102,6 @@ public sealed partial class FullViewWindow : Window
         ShowTab(_tab);
     }
 
-#if DEBUG
-    /// <summary>Renders: opens the stop confirm of the selected AI session.</summary>
-    public void DebugConfirmStop()
-    {
-        if (_built.GetValueOrDefault(HostTab.Agents) is AgentsTab tab && _agents.Selected is { } id) _ = tab.ConfirmStopAsync(id);
-    }
-#endif
-
     /// <summary>Selects the session in the Agents tab as soon as its row exists. Call it before <see cref="SelectTab"/>.</summary>
     public void FocusAgent(AgentKey? key)
     {

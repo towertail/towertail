@@ -55,23 +55,7 @@ public sealed partial class AccountPane : UserControl
     {
         if (Account.Me is { } me) ShowSignedIn(me);
         else ShowSignedOut();
-#if DEBUG
-        OpenDialogForDebug();
-#endif
     }
-
-#if DEBUG
-    /// <summary>Renders: <c>TOWERTAIL_DEBUG_DIALOG</c> is <c>signout</c> or <c>delete</c>. The dialog opens once after the sign-in.</summary>
-    private static string? s_debugDialog = System.Environment.GetEnvironmentVariable("TOWERTAIL_DEBUG_DIALOG");
-
-    private void OpenDialogForDebug()
-    {
-        if (s_debugDialog is not { Length: > 0 } which || Account.Me is null || XamlRoot is null) return;
-        s_debugDialog = null;
-        if (which == "signout") OnSignOutClick(this, new RoutedEventArgs());
-        else OnDeleteClick(this, new RoutedEventArgs());
-    }
-#endif
 
     private void ShowSignedOut()
     {

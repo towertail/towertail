@@ -99,7 +99,7 @@ public sealed class AgentsTab : UserControl
     }
 
     /// <summary>Asks for the stop of the row and its children.</summary>
-    public Task ConfirmStopAsync(AgentRowId id)
+    private Task ConfirmStopAsync(AgentRowId id)
     {
         if (XamlRoot is null || _full is not { } tree || AgentsModel.StopTarget(id, tree) is not { } target) return Task.CompletedTask;
         var env = App.Current.Environment;

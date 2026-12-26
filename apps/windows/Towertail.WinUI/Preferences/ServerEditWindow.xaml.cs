@@ -150,10 +150,6 @@ public sealed partial class ServerEditWindow : Window
         AppWindow.Resize(new SizeInt32(800, 860));
     }
 
-    /// <summary>Scrolls the form to the cloud rules. The debug renders use it.</summary>
-    public void ScrollToCloudRules()
-        => CloudRulesHost.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
-
     private void OnKindChanged(object sender, SelectionChangedEventArgs e) => UpdateSshGroupVisibility();
 
     private void UpdateSshGroupVisibility()
