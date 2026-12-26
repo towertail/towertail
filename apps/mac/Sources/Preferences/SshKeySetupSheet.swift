@@ -22,15 +22,9 @@ struct SshKeySetupSheet: View {
             switch phase {
             case .ask: ask
             case .running:
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    title("Setting up the key on \(host)")
-                }
+                SheetTitle("Setting up the key on \(host)", .busy)
             case .done(let next):
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
-                    title("\(host) accepts your key")
-                }
+                SheetTitle("\(host) accepts your key", .ok)
                 HStack {
                     Spacer()
                     Button("Close") { onDone(next) }
@@ -38,11 +32,8 @@ struct SshKeySetupSheet: View {
                         .keyboardShortcut(.defaultAction)
                 }
             case .failed(let reason):
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(UsagePalette.dangerFG)
-                    title("Towertail could not set up the key")
-                }
-                message(reason)
+                SheetTitle("Towertail could not set up the key", .failed)
+                SheetText(reason)
                 HStack(spacing: 8) {
                     Button("Try again") { phase = .ask }.buttonStyle(UsageAccentButtonStyle())
                     Spacer()
@@ -64,8 +55,8 @@ struct SshKeySetupSheet: View {
     }
 
     @ViewBuilder private var ask: some View {
-        title("Set up an SSH key for \(host)?")
-        message("Towertail makes a key on this Mac, adds it to \(host) and tests the connection. Your password is necessary one time.")
+        SheetTitle("Set up an SSH key for \(host)?")
+        SheetText("Towertail makes a key on this Mac, adds it to \(host) and tests the connection. Your password is necessary one time.")
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Password of \(user) on \(host)").font(.system(size: 13))
@@ -102,13 +93,5 @@ struct SshKeySetupSheet: View {
                 phase = .failed(HostActionError(error, node: node).reason)
             }
         }
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func message(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
     }
 }

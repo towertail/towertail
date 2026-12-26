@@ -29,10 +29,10 @@ struct CleanupSetupSheet: View {
     }
 
     @ViewBuilder private var step1: some View {
-        title(model.action.copy.title)
-        message(model.action.copy.text)
+        SheetTitle(model.action.copy.title)
+        SheetText(model.action.copy.text)
         if model.folders.isEmpty {
-            message("Scan the host first. The folders come from the last scan.")
+            SheetText("Scan the host first. The folders come from the last scan.")
         } else {
             ScrollView {
                 VStack(spacing: 10) {
@@ -77,30 +77,18 @@ struct CleanupSetupSheet: View {
         case .compare(_, let fingerprint):
             passkeyQuestion(fingerprint: fingerprint)
         case .saving:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                title(model.action.copy.running)
-            }
+            SheetTitle(model.action.copy.running, .busy)
         case .done(let needsAdmin):
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
-                title(model.goal == .cleanup ? "Cleanup is set up on \(host)" : "Web stops are on for \(host)")
-            }
-            if needsAdmin { message(CleanupPolicyBlock.adminText) }
+            SheetTitle(model.goal == .cleanup ? "Cleanup is set up on \(host)" : "Web stops are on for \(host)", .ok)
+            if needsAdmin { SheetText(CleanupPolicyBlock.adminText) }
             closeRow
         case .rejected:
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(UsagePalette.warnFG)
-                title("Do not use this passkey")
-            }
-            message("Towertail removed it from \(host). A different person can have signed on that page. Make sure that you are the only person who has the link, then set up again.")
+            SheetTitle("Do not use this passkey", .warning)
+            SheetText("Towertail removed it from \(host). A different person can have signed on that page. Make sure that you are the only person who has the link, then set up again.")
             closeRow
         case .failed(let error):
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(UsagePalette.dangerFG)
-                title(model.action.copy.failed)
-            }
-            message(error.reason)
+            SheetTitle(model.action.copy.failed, .failed)
+            SheetText(error.reason)
             HStack(spacing: 8) {
                 primary("Try again") { Task { await model.action.approve() } }
                 Spacer()
@@ -113,8 +101,8 @@ struct CleanupSetupSheet: View {
     }
 
     @ViewBuilder private func passkeyQuestion(fingerprint: String?) -> some View {
-        title("Is this your passkey?")
-        message("Your browser shows a fingerprint after you sign. Compare it with the one that \(host) received.")
+        SheetTitle("Is this your passkey?")
+        SheetText("Your browser shows a fingerprint after you sign. Compare it with the one that \(host) received.")
         VStack(alignment: .leading, spacing: 8) {
             KLabel("Received by \(host)")
             if let fingerprint {
@@ -122,7 +110,7 @@ struct CleanupSetupSheet: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    message("Sign in the browser.")
+                    SheetText("Sign in the browser.")
                 }
             }
         }
@@ -149,14 +137,6 @@ struct CleanupSetupSheet: View {
             Spacer()
             secondary("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func message(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
     }
 
     private func primary(_ label: String, action: @escaping () -> Void) -> some View {

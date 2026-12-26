@@ -29,6 +29,42 @@ struct HostDetails: View {
     }
 }
 
+/// The title of a sheet, with the state before it.
+struct SheetTitle: View {
+    enum Mark { case busy, ok, warning, failed }
+
+    private let text: String
+    private let mark: Mark?
+
+    init(_ text: String, _ mark: Mark? = nil) {
+        self.text = text
+        self.mark = mark
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch mark {
+            case .busy: ProgressView().controlSize(.small)
+            case .ok: Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
+            case .warning: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(UsagePalette.warnFG)
+            case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(UsagePalette.dangerFG)
+            case nil: EmptyView()
+            }
+            Text(text).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct SheetText: View {
+    private let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// Shows each phase of a `HostActionModel`.
 struct HostActionSheet: View {
     let model: HostActionModel
@@ -72,8 +108,8 @@ struct HostActionSheet: View {
     }
 
     @ViewBuilder private var ask: some View {
-        title(copy.title)
-        message(copy.text)
+        SheetTitle(copy.title)
+        SheetText(copy.text)
         if let option = copy.option {
             @Bindable var model = model
             Toggle(option, isOn: $model.option).toggleStyle(.checkbox).font(.system(size: 13))
@@ -89,8 +125,8 @@ struct HostActionSheet: View {
     }
 
     @ViewBuilder private var needsConnection: some View {
-        title(copy.connectTitle ?? "Connect to \(host) to continue")
-        message(copy.connectText
+        SheetTitle(copy.connectTitle ?? "Connect to \(host) to continue")
+        SheetText(copy.connectText
             ?? "This Mac has no SSH connection to \(host). Add the connection one time. Then Towertail continues.")
         buttons {
             primary("Connect over SSH") { openConnect() }
@@ -99,23 +135,13 @@ struct HostActionSheet: View {
     }
 
     @ViewBuilder private var running: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            title(copy.running)
-        }
-        message(copy.runningText)
+        SheetTitle(copy.running, .busy)
+        SheetText(copy.runningText)
     }
 
     @ViewBuilder private var done: some View {
-        HStack(spacing: 8) {
-            if copy.continues {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: "checkmark.circle").foregroundStyle(ThresholdTint.nominal.color)
-            }
-            title(copy.done)
-        }
-        if !copy.doneText.isEmpty { message(copy.doneText) }
+        SheetTitle(copy.done, copy.continues ? .busy : .ok)
+        if !copy.doneText.isEmpty { SheetText(copy.doneText) }
         if !copy.inline {
             buttons {
                 if !copy.destructive { Spacer() }
@@ -125,11 +151,8 @@ struct HostActionSheet: View {
     }
 
     @ViewBuilder private func failed(_ error: HostActionError) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle").foregroundStyle(UsagePalette.dangerFG)
-            title(failedTitle(error.fix))
-        }
-        message(error.reason)
+        SheetTitle(failedTitle(error.fix), .failed)
+        SheetText(error.reason)
         buttons {
             switch error.fix {
             case .retry:
@@ -166,14 +189,6 @@ struct HostActionSheet: View {
         case .updateSampler: return "\(host) needs a newer sampler for this"
         case .retry, .connect, .changeSSHUser, .usePassword: return copy.failed
         }
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text).font(.system(size: 17, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func message(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(WB.muted).fixedSize(horizontal: false, vertical: true)
     }
 
     private func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
