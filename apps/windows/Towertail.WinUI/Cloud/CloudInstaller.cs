@@ -50,7 +50,7 @@ public sealed class CloudInstaller
         _lease = lease;
         _firstSample = firstSample;
         _delay = delay ?? Task.Delay;
-        _binary = binary ?? BundledBinary;
+        _binary = binary ?? SamplerManifest.BundledBinary;
         _billing = billing ?? (() => Task.FromResult<CloudBilling?>(null));
         _planName = planName ?? (() => null);
         _now = now ?? (() => DateTime.UtcNow);
@@ -58,13 +58,6 @@ public sealed class CloudInstaller
 
     /// <summary>Raised for each change of a step or a result. It can run on any thread.</summary>
     public event Action? Changed;
-
-    /// <summary>The path of the sampler that the app bundles for a triple. Null when the app has none.</summary>
-    public static string? BundledBinary(string triple)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "samplers", triple, "towertail-sampler");
-        return File.Exists(path) ? path : null;
-    }
 
     /// <summary>The line of a host in the move window.</summary>
     public InstallLine LineOf(Guid host)

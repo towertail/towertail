@@ -55,7 +55,7 @@ public sealed class SamplerLifecycleException(LifecycleFailure kind, string mess
 /// </summary>
 public sealed class SamplerLifecycle(ISamplerSession session, IEnroller? enroller = null)
 {
-    private const string Bin = "~/.towertail/towertail-sampler";
+    public const string Bin = "~/.towertail/towertail-sampler";
     private const string TokenIn = ".towertail/sampler.token.in";
 
     private static readonly JsonSerializerOptions s_json = new() { PropertyNameCaseInsensitive = true };
@@ -75,6 +75,12 @@ public sealed class SamplerLifecycle(ISamplerSession session, IEnroller? enrolle
     public async Task InstallAsync(string localBinary, CancellationToken ct = default)
     {
         await session.RunAsync($"if [ -x {Bin} ]; then {Bin} stop; fi", ct).ConfigureAwait(false);
+        await CopyAsync(localBinary, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Copies the binary. A sampler that runs continues with the old one.</summary>
+    public async Task CopyAsync(string localBinary, CancellationToken ct = default)
+    {
         var home = await HomeAsync(ct).ConfigureAwait(false);
         await session.RunAsync("mkdir -p ~/.towertail", ct).ConfigureAwait(false);
         var remote = $"{home}/.towertail/towertail-sampler";

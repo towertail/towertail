@@ -28,6 +28,14 @@ public sealed record SamplerManifest(
         }
     }
 
+    /// <summary>The path of the sampler that the app bundles for a triple. Null when the app has none.</summary>
+    public static string? BundledBinary(string triple)
+    {
+        var name = triple.StartsWith("windows") ? "towertail-sampler.exe" : "towertail-sampler";
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "samplers", triple, name);
+        return File.Exists(path) ? path : null;
+    }
+
     /// <summary>The <c>host.sampler</c> value that a current remote sampler reports.</summary>
     [JsonIgnore]
     public string ExpectedSamplerField => $"{Version}+{Sha}";

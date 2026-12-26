@@ -39,7 +39,7 @@ public sealed class AppEnvironment
     public async Task UpdateSamplerAsync(Node node)
     {
         await using var session = Connect(node);
-        await new SamplerLifecycle(session).UpdateAsync(CloudInstaller.BundledBinary);
+        await new SamplerLifecycle(session).UpdateAsync(SamplerManifest.BundledBinary);
     }
 
     /// <summary>Optional TOFU prompter shared by collector + bulk-import Test path.</summary>
@@ -84,9 +84,10 @@ public sealed class AppEnvironment
             onTrust = HostKeyTrustPersister.Persist;
         }
 
+        Func<Node, ISamplerSession> connect = node => new SshSamplerSession(node, hostKeyPrompt, onTrust);
         var invokerFactory = new SamplerInvokerFactory(hostKeyPrompt: hostKeyPrompt, onTrust: onTrust);
         var updater = new SamplerUpdateCoordinator(
-            SamplerManifest.LoadFromBundle(), new SshSamplerPusher(hostKeyPrompt, onTrust), logger);
+            SamplerManifest.LoadFromBundle(), new SshSamplerPusher(connect), logger);
         var collector = new RealCollector(nodes, servers, serverSettings, invokerFactory, logger, updater);
         // Marshal sample ingestion onto the WinUI dispatcher so observable
         // collections and PropertyChanged fire on the UI thread. Core doesn't
@@ -129,7 +130,6 @@ public sealed class AppEnvironment
         }
         catch (Exception ex) { logger.Warning($"toast: register failed: {ex.Message}"); }
 
-        Func<Node, ISamplerSession> connect = node => new SshSamplerSession(node, hostKeyPrompt, onTrust);
         var installer = new CloudInstaller(
             () => cloud.Client, connect, nodes, cloud.Lease,
             firstSample: (id, since) => servers.Find(id) is { LastIngestAt: { } at } vm && at > since ? vm.SamplerVersion ?? "" : null,

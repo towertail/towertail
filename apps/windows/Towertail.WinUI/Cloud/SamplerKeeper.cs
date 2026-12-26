@@ -14,7 +14,7 @@ public sealed class SamplerKeeper(
 {
     public static readonly TimeSpan Revisit = TimeSpan.FromSeconds(600);
 
-    private readonly Func<string, string?> _binary = binary ?? CloudInstaller.BundledBinary;
+    private readonly Func<string, string?> _binary = binary ?? SamplerManifest.BundledBinary;
     private readonly Func<DateTime> _now = now ?? (() => DateTime.UtcNow);
     private readonly Dictionary<Guid, DateTime> _lastVisit = [];
     private readonly object _gate = new();

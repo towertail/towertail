@@ -173,9 +173,8 @@ public sealed partial class DeployProgressPage : Page
             HostKeyPrompt autoTrust = (_, _) => Task.FromResult(true);
             string? fingerprint = null;
             Action<Guid, string> capture = (_, fp) => fingerprint = fp;
-            var bootstrap = new SshBootstrap(row.Node, hostKeyPrompt: autoTrust, onTrust: capture);
-
-            var result = await bootstrap.InstallAsync(step => row.StatusDetail = step switch
+            await using var session = new SshSamplerSession(row.Node, autoTrust, capture);
+            var result = await new SshBootstrap(session).InstallAsync(step => row.StatusDetail = step switch
             {
                 SshBootstrap.InstallStep.Detecting => "detecting…",
                 SshBootstrap.InstallStep.Uploading => "uploading sampler…",

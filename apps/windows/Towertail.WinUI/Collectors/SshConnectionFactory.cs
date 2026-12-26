@@ -14,8 +14,8 @@ namespace Towertail.WinUI.Collectors;
 public delegate Task<bool> HostKeyPrompt(string host, string fingerprint);
 
 /// <summary>
-/// Centralizes SSH connection setup for both <see cref="SshSamplerInvoker"/>
-/// and <see cref="SshBootstrap"/>. Pure building-block helpers live as static
+/// Centralizes SSH connection setup for <see cref="SshSamplerInvoker"/>
+/// and <see cref="SshSamplerSession"/>. Pure building-block helpers live as static
 /// methods so unit tests can exercise them without opening a socket.
 /// </summary>
 public static class SshConnectionFactory
@@ -182,7 +182,7 @@ public static class SshConnectionFactory
     }
 
     /// <summary>
-    /// One-shot connect helper used by invoker/bootstrap. Returns a live
+    /// One-shot connect helper used by the invoker and the session. Returns a live
     /// <see cref="SshClient"/>; caller owns disposal.
     /// </summary>
     public static SshClient Connect(

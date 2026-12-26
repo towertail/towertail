@@ -174,11 +174,8 @@ public sealed partial class ReviewGridPage : Page
             HostKeyPrompt autoTrust = (_, _) => Task.FromResult(true);
             string? acceptedFingerprint = null;
             Action<Guid, string> capture = (_, fp) => acceptedFingerprint = fp;
-            var bootstrap = new SshBootstrap(
-                node,
-                hostKeyPrompt: autoTrust,
-                onTrust: capture);
-            var result = await bootstrap.InstallAsync().ConfigureAwait(true);
+            await using var session = new SshSamplerSession(node, autoTrust, capture);
+            var result = await new SshBootstrap(session).InstallAsync().ConfigureAwait(true);
             row.StatusDetail = result.Ok ? $"reachable ({result.Target.Triple})" : result.FailureText!;
             row.Status = result.Ok ? ImportRow.RowStatus.Ok : ImportRow.RowStatus.Failed;
             if (result.Ok && acceptedFingerprint is not null)

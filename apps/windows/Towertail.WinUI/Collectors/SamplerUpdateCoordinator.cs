@@ -10,19 +10,14 @@ public interface ISamplerPusher
     Task<string> PushAsync(Node node, CancellationToken ct = default);
 }
 
-public sealed class SshSamplerPusher : ISamplerPusher
+public sealed class SshSamplerPusher(Func<Node, ISamplerSession> open) : ISamplerPusher
 {
-    private readonly HostKeyPrompt? _hostKeyPrompt;
-    private readonly Action<Guid, string>? _onTrust;
-
-    public SshSamplerPusher(HostKeyPrompt? hostKeyPrompt = null, Action<Guid, string>? onTrust = null)
+    public async Task<string> PushAsync(Node node, CancellationToken ct = default)
     {
-        _hostKeyPrompt = hostKeyPrompt;
-        _onTrust = onTrust;
+        await using var session = open(node);
+        var result = await new SshBootstrap(session).InstallAsync(ct: ct).ConfigureAwait(false);
+        return result.Ok ? result.Target.Triple : throw new InvalidOperationException(result.FailureText);
     }
-
-    public Task<string> PushAsync(Node node, CancellationToken ct = default)
-        => new SshBootstrap(node, _hostKeyPrompt, _onTrust).PushUpdateAsync(ct);
 }
 
 /// <summary>
