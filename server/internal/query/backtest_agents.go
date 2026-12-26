@@ -14,47 +14,15 @@ import (
 	"github.com/towertail/towertail/server/wire"
 )
 
-// suggestAgents replays one limit of the AI session rule. A session is one
-// series, and the counts of all sessions add up. The replay reads the
-// minute rollup, so a session below the sampler item limits has no row.
-func (s *Service) suggestAgents(ctx context.Context, r SuggestRequest) (Suggestion, error) {
+// replayAgents adds the percentiles and the candidates of one limit of the
+// AI session rule to out. A session is one series, and the counts of all
+// sessions add up. The replay reads the minute rollup, so a session below
+// the sampler item limits has no row.
+func (s *Service) replayAgents(ctx context.Context, r SuggestRequest, settings store.ServerSettings, hosts []suggestHost, ids []uuid.UUID, out *Suggestion) error {
 	k := r.Agent
-	if !k.Valid() {
-		return Suggestion{}, ErrBadMetric
-	}
-	now := s.now().UTC()
-	to := r.To
-	if to.IsZero() {
-		to = now
-	}
-	if !r.From.Before(to) || to.Sub(r.From) > MaxSuggestRange {
-		return Suggestion{}, ErrBadRange
-	}
-	if s.ch == nil {
-		return Suggestion{}, ErrNoHistory
-	}
-	settings, err := s.settings(ctx, r.OrgID)
+	series, all, cut, err := s.agentSeries(ctx, r.OrgID, k, ids, out.From, out.To)
 	if err != nil {
-		return Suggestion{}, err
-	}
-	org := settings.Rules()
-	hosts, truncated, err := s.suggestHosts(ctx, r, org, func(eff store.EffectiveRules) bool {
-		return eff.Sources.Agents == store.SourceOrg && eff.Agents.Enabled && !eff.Muted.Has(store.MetricAgents)
-	})
-	if err != nil {
-		return Suggestion{}, err
-	}
-	from, to, clamped := s.clampRange(ctx, r.OrgID, r.From, to, now)
-	out := Suggestion{
-		From: from, To: to, Clamped: clamped, Truncated: truncated, Approximate: true, Resolution: time.Minute,
-		Metric: store.MetricAgents, Agent: k, Hosts: len(hosts), Candidates: []Candidate{},
-	}
-	if len(hosts) == 0 || !from.Before(to) {
-		return out, nil
-	}
-	series, all, cut, err := s.agentSeries(ctx, r.OrgID, k, hosts, from, to)
-	if err != nil {
-		return Suggestion{}, err
+		return err
 	}
 	out.Truncated = out.Truncated || cut
 	out.Percentiles = percentiles(all)
@@ -62,16 +30,10 @@ func (s *Service) suggestAgents(ctx context.Context, r SuggestRequest) (Suggesti
 	cooldown := time.Duration(settings.NotifyCooldownSeconds) * time.Second
 	limitOf := func(eff store.EffectiveRules) store.AgentLimit {
 		l := *eff.Agents.Limit(k)
-		if r.SustainSeconds != nil {
-			l.SustainSeconds = min(max(*r.SustainSeconds, 0), store.MaxSustainSeconds)
-		}
+		l.SustainSeconds = r.sustain(l.SustainSeconds)
 		return l
 	}
-	ref := org.For(store.HostRules{})
-	if r.NodeID != uuid.Nil {
-		ref = hosts[0].eff
-	}
-	refLimit := limitOf(ref)
+	refLimit := limitOf(r.reference(settings.Rules(), hosts))
 	// The rule has one level, so a pair counts at that level only.
 	used := func(p store.ThresholdPair) float64 {
 		if refLimit.Level == wire.TintCritical {
@@ -94,34 +56,13 @@ func (s *Service) suggestAgents(ctx context.Context, r SuggestRequest) (Suggesti
 			replay := alerter.NewReplay(rule, store.LongProcTolerance, 0, cooldown)
 			var n alerter.ReplayCount
 			for _, pts := range series[h.id] {
-				d := replay.Run(pts, levelPair(l.Level, v))
-				n.Alerts += d.Alerts
-				n.Critical += d.Critical
-				n.Notifications += d.Notifications
-				n.WarnTime += d.WarnTime
-				n.CriticalTime += d.CriticalTime
+				n = n.Add(replay.Run(pts, levelPair(l.Level, v)))
 			}
-			c.Count.Alerts += n.Alerts
-			c.Count.Critical += n.Critical
-			c.Count.Notifications += n.Notifications
-			c.Count.WarnTime += n.WarnTime
-			c.Count.CriticalTime += n.CriticalTime
-			if n.Alerts > 0 {
-				c.HostsAlerting++
-			}
+			c.add(n)
 		}
 		out.Candidates = append(out.Candidates, c)
 	}
-	ids := make([]uuid.UUID, len(hosts))
-	for i, h := range hosts {
-		ids[i] = h.id
-	}
-	stats, err := s.AlertStats(ctx, AlertStatsRequest{OrgID: r.OrgID, From: from, To: to, Hosts: ids, Kinds: []string{"agent"}})
-	if err != nil {
-		return Suggestion{}, err
-	}
-	out.ActualAlerts, out.ActualSends = stats.Alerts, stats.Sends
-	return out, nil
+	return nil
 }
 
 // levelPair gives the pair that has the value at one level only.
@@ -137,11 +78,7 @@ func levelPair(level wire.Tint, v float64) store.ThresholdPair {
 // host. A session limit has one for each session. A session ends where its
 // rows have a gap, so a value of 0 follows its last row. cut is true when
 // the row limit stopped the read.
-func (s *Service) agentSeries(ctx context.Context, org uuid.UUID, k store.AgentLimitKind, hosts []suggestHost, from, to time.Time) (map[uuid.UUID][][]alerter.ReplayPoint, []float64, bool, error) {
-	ids := make([]uuid.UUID, len(hosts))
-	for i, h := range hosts {
-		ids[i] = h.id
-	}
+func (s *Service) agentSeries(ctx context.Context, org uuid.UUID, k store.AgentLimitKind, ids []uuid.UUID, from, to time.Time) (map[uuid.UUID][][]alerter.ReplayPoint, []float64, bool, error) {
 	out := map[uuid.UUID][][]alerter.ReplayPoint{}
 	var all []float64
 	if k == store.AgentTotalCPU {

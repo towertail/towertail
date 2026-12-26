@@ -21,6 +21,14 @@ type ReplayCount struct {
 	WarnTime, CriticalTime          time.Duration
 }
 
+// Add gives the sum of the two counts.
+func (c ReplayCount) Add(d ReplayCount) ReplayCount {
+	return ReplayCount{
+		Alerts: c.Alerts + d.Alerts, Critical: c.Critical + d.Critical, Notifications: c.Notifications + d.Notifications,
+		WarnTime: c.WarnTime + d.WarnTime, CriticalTime: c.CriticalTime + d.CriticalTime,
+	}
+}
+
 // Replay runs stored values through the same rules as the live engine, to
 // count the alerts that other limits would have made.
 type Replay struct {

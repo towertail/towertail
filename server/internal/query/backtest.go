@@ -84,11 +84,17 @@ type suggestHost struct {
 // cooldown and notify level), but not the notify flags. The plan clamps
 // From.
 func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Suggestion, error) {
-	if r.Agent != "" {
-		return s.suggestAgents(ctx, r)
+	m, kind := r.Metric, string(r.Metric)
+	uses := func(eff store.EffectiveRules) bool {
+		return eff.Sources.Thresholds[m] == store.SourceOrg && !eff.Muted.Has(m)
 	}
-	m := r.Metric
-	if !slices.Contains(store.UsageMetrics, m) {
+	switch {
+	case r.Agent.Valid():
+		m, kind = store.MetricAgents, "agent"
+		uses = func(eff store.EffectiveRules) bool {
+			return eff.Sources.Agents == store.SourceOrg && eff.Agents.Enabled && !eff.Muted.Has(m)
+		}
+	case r.Agent != "" || !slices.Contains(store.UsageMetrics, m):
 		return Suggestion{}, ErrBadMetric
 	}
 	now := s.now().UTC()
@@ -106,17 +112,14 @@ func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Sugg
 	if err != nil {
 		return Suggestion{}, err
 	}
-	org := settings.Rules()
-	hosts, truncated, err := s.suggestHosts(ctx, r, org, func(eff store.EffectiveRules) bool {
-		return eff.Sources.Thresholds[m] == store.SourceOrg && !eff.Muted.Has(m)
-	})
+	hosts, truncated, err := s.suggestHosts(ctx, r, settings.Rules(), uses)
 	if err != nil {
 		return Suggestion{}, err
 	}
 	from, to, clamped := s.clampRange(ctx, r.OrgID, r.From, to, now)
 	out := Suggestion{
 		From: from, To: to, Clamped: clamped, Truncated: truncated, Approximate: true, Resolution: time.Minute,
-		Metric: m, Hosts: len(hosts), Candidates: []Candidate{},
+		Metric: m, Agent: r.Agent, Hosts: len(hosts), Candidates: []Candidate{},
 	}
 	if len(hosts) == 0 || !from.Before(to) {
 		return out, nil
@@ -125,50 +128,73 @@ func (s *Service) SuggestThresholds(ctx context.Context, r SuggestRequest) (Sugg
 	for i, h := range hosts {
 		ids[i] = h.id
 	}
-	series, err := s.ch.MinuteHistory(ctx, clickhouse.HistoryMultiQuery{OrgID: r.OrgID, NodeIDs: ids, Metrics: []string{string(m)}, From: from, To: to})
+	replay := s.replayMetric
+	if r.Agent != "" {
+		replay = s.replayAgents
+	}
+	if err := replay(ctx, r, settings, hosts, ids, &out); err != nil {
+		return Suggestion{}, err
+	}
+	stats, err := s.AlertStats(ctx, AlertStatsRequest{OrgID: r.OrgID, From: from, To: to, Hosts: ids, Kinds: []string{kind}})
 	if err != nil {
 		return Suggestion{}, err
+	}
+	out.ActualAlerts, out.ActualSends = stats.Alerts, stats.Sends
+	return out, nil
+}
+
+// replayMetric adds the percentiles and the candidates of cpu, mem or disk
+// to out.
+func (s *Service) replayMetric(ctx context.Context, r SuggestRequest, settings store.ServerSettings, hosts []suggestHost, ids []uuid.UUID, out *Suggestion) error {
+	m := r.Metric
+	series, err := s.ch.MinuteHistory(ctx, clickhouse.HistoryMultiQuery{OrgID: r.OrgID, NodeIDs: ids, Metrics: []string{string(m)}, From: out.From, To: out.To})
+	if err != nil {
+		return err
 	}
 	points, all := replayPoints(m, ids, series)
 	out.Percentiles = percentiles(all)
 
 	debounce := time.Duration(settings.NotifyDebounceSeconds) * time.Second
 	cooldown := time.Duration(settings.NotifyCooldownSeconds) * time.Second
-	sustainOf := func(eff store.EffectiveRules) int {
-		if r.SustainSeconds != nil {
-			return min(max(*r.SustainSeconds, 0), store.MaxSustainSeconds)
-		}
+	ruleOf := func(eff store.EffectiveRules) store.AlertRule {
 		rule, _ := eff.Alerts.For(string(m))
-		return rule.SustainSeconds
+		rule.SustainSeconds = r.sustain(rule.SustainSeconds)
+		return rule
 	}
-	current := org.Thresholds.Pair(m)
-	reportSustain := sustainOf(org.For(store.HostRules{}))
-	if r.NodeID != uuid.Nil {
-		current, reportSustain = hosts[0].eff.Thresholds.Pair(m), sustainOf(hosts[0].eff)
-	}
-	for i, pair := range candidatePairs(current, r.Candidates, out.Percentiles, minSuggestLimit, 1) {
-		c := Candidate{Pair: pair, SustainSeconds: reportSustain, Current: i == 0}
+	ref := r.reference(settings.Rules(), hosts)
+	for i, pair := range candidatePairs(ref.Thresholds.Pair(m), r.Candidates, out.Percentiles, minSuggestLimit, 1) {
+		c := Candidate{Pair: pair, SustainSeconds: ruleOf(ref).SustainSeconds, Current: i == 0}
 		for _, h := range hosts {
-			rule, _ := h.eff.Alerts.For(string(m))
-			rule.SustainSeconds = sustainOf(h.eff)
-			n := alerter.NewReplay(rule, h.eff.Alerts.Tolerance, debounce, cooldown).Run(points[h.id], pair)
-			c.Count.Alerts += n.Alerts
-			c.Count.Critical += n.Critical
-			c.Count.Notifications += n.Notifications
-			c.Count.WarnTime += n.WarnTime
-			c.Count.CriticalTime += n.CriticalTime
-			if n.Alerts > 0 {
-				c.HostsAlerting++
-			}
+			c.add(alerter.NewReplay(ruleOf(h.eff), h.eff.Alerts.Tolerance, debounce, cooldown).Run(points[h.id], pair))
 		}
 		out.Candidates = append(out.Candidates, c)
 	}
-	stats, err := s.AlertStats(ctx, AlertStatsRequest{OrgID: r.OrgID, From: from, To: to, Hosts: ids, Kinds: []string{string(m)}})
-	if err != nil {
-		return Suggestion{}, err
+	return nil
+}
+
+// add adds the count of one host.
+func (c *Candidate) add(n alerter.ReplayCount) {
+	c.Count = c.Count.Add(n)
+	if n.Alerts > 0 {
+		c.HostsAlerting++
 	}
-	out.ActualAlerts, out.ActualSends = stats.Alerts, stats.Sends
-	return out, nil
+}
+
+// sustain gives the requested sustain time, or the one of the rule.
+func (r SuggestRequest) sustain(rule int) int {
+	if r.SustainSeconds == nil {
+		return rule
+	}
+	return min(max(*r.SustainSeconds, 0), store.MaxSustainSeconds)
+}
+
+// reference gives the rules of the requested node, or of a host with no
+// rules of its own.
+func (r SuggestRequest) reference(org store.OrgRules, hosts []suggestHost) store.EffectiveRules {
+	if r.NodeID != uuid.Nil {
+		return hosts[0].eff
+	}
+	return org.For(store.HostRules{})
 }
 
 // suggestHosts gives the node, or the hosts for which uses is true. It
