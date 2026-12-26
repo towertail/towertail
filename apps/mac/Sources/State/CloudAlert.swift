@@ -278,18 +278,6 @@ enum CloudAlertError: LocalizedError, Equatable {
     }
 }
 
-/// The alert routes of the cloud. `RemoteClient` is the real one.
-@MainActor
-protocol CloudAlertAPI: AnyObject {
-    /// The alerts of one host that were open in the range, with all states.
-    func hostAlerts(nodeID: UUID, from: Date, to: Date) async throws -> CloudAlertPage
-    func alertDetail(id: UUID) async throws -> CloudAlertDetail
-    func markAlert(id: UUID, _ mark: CloudAlertMark) async throws -> CloudAlert
-    func markAlerts(ids: [UUID], _ mark: CloudAlertMark) async throws -> [CloudAlertBulkResult]
-    /// The values around an alert, for the sparkline. Empty when no route has them.
-    func alertSeries(_ alert: CloudAlert, from: Date, to: Date) async throws -> [MetricPoint]
-}
-
 /// What the stream says about the alerts of a host.
 enum CloudAlertSignal: Sendable {
     /// `alert_updated`: an ack or a snooze changed.

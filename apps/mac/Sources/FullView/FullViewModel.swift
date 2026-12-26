@@ -276,7 +276,7 @@ final class FullViewModel {
     @ObservationIgnored private var alertModels: [UUID: CloudAlertsModel] = [:]
 
     /// One cloud alerts model per Cloud host and client.
-    func cloudAlertsModel(for node: Node, api: any CloudAlertAPI, feed: CloudAlertFeed?, webURL: URL?) -> CloudAlertsModel {
+    func cloudAlertsModel(for node: Node, api: RemoteClient, feed: CloudAlertFeed?, webURL: URL?) -> CloudAlertsModel {
         if let m = alertModels[node.id], m.api === api { return m }
         let m = CloudAlertsModel(nodeID: node.id, api: api, feed: feed, webURL: webURL)
         alertModels[node.id] = m

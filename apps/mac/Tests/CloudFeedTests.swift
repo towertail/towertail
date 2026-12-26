@@ -450,7 +450,7 @@ final class CloudFeedTests: XCTestCase {
         node.tags = ["db", "eu"]
         nodes.add(node)
         let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
-        let hosts = CloudHosts(api: client, nodes: nodes)
+        let hosts = CloudHosts(client: client, nodes: nodes)
         feed.hosts = hosts
         var enrolled = node
         enrolled.tags = []
@@ -483,7 +483,7 @@ final class CloudFeedTests: XCTestCase {
         var node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
         node.tags = ["db"]
         nodes.add(node)
-        let hosts = CloudHosts(api: RemoteClient(config: .init(endpoint: server.baseURL, token: token)), nodes: nodes)
+        let hosts = CloudHosts(client: RemoteClient(config: .init(endpoint: server.baseURL, token: token)), nodes: nodes)
         feed.hosts = hosts
         var enrolled = node
         enrolled.tags = []

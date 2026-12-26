@@ -19,7 +19,7 @@ final class CloudHostsTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         host = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
         nodes = NodeStore(nodes: [host], url: dir.appendingPathComponent("nodes.json"))
-        hosts = CloudHosts(api: RemoteClient(config: .init(endpoint: server.baseURL, token: token)), nodes: nodes)
+        hosts = CloudHosts(client: RemoteClient(config: .init(endpoint: server.baseURL, token: token)), nodes: nodes)
     }
 
     override func tearDown() async throws {

@@ -12,7 +12,7 @@ final class CloudAlertsModel {
     static let reloadDelay: Duration = .milliseconds(800)
 
     let nodeID: UUID
-    @ObservationIgnored let api: any CloudAlertAPI
+    @ObservationIgnored let api: RemoteClient
     @ObservationIgnored private let feed: CloudAlertFeed?
     /// The web app. Nil: no "Open on web".
     @ObservationIgnored let webURL: URL?
@@ -36,7 +36,7 @@ final class CloudAlertsModel {
     /// The text of the last failed load or action.
     var error: String?
 
-    init(nodeID: UUID, api: any CloudAlertAPI, feed: CloudAlertFeed? = nil, webURL: URL? = nil,
+    init(nodeID: UUID, api: RemoteClient, feed: CloudAlertFeed? = nil, webURL: URL? = nil,
          now: @escaping () -> Date = Date.init) {
         self.nodeID = nodeID
         self.api = api

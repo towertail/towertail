@@ -21,7 +21,21 @@ struct CloudHostFields: Equatable, Sendable {
     var notifyOnCritical: Bool
 }
 
-extension Node {
+/// The local and the cloud form of a host both hold these fields.
+protocol CloudHostFieldsHolder {
+    var displayName: String { get set }
+    var tags: [String] { get set }
+    var enabled: Bool { get set }
+    var iconOnWarn: Bool { get set }
+    var iconOnCritical: Bool { get set }
+    var notifyOnWarn: Bool { get set }
+    var notifyOnCritical: Bool { get set }
+}
+
+extension Node: CloudHostFieldsHolder {}
+extension RemoteNode: CloudHostFieldsHolder {}
+
+extension CloudHostFieldsHolder {
     var cloudFields: CloudHostFields {
         get {
             CloudHostFields(
@@ -54,59 +68,22 @@ extension Node {
     }
 }
 
-extension RemoteNode {
-    var cloudFields: CloudHostFields {
-        get {
-            CloudHostFields(
-                displayName: displayName, tags: tags, enabled: enabled,
-                iconOnWarn: iconOnWarn, iconOnCritical: iconOnCritical,
-                notifyOnWarn: notifyOnWarn, notifyOnCritical: notifyOnCritical
-            )
-        }
-        set {
-            displayName = newValue.displayName
-            tags = newValue.tags
-            enabled = newValue.enabled
-            iconOnWarn = newValue.iconOnWarn
-            iconOnCritical = newValue.iconOnCritical
-            notifyOnWarn = newValue.notifyOnWarn
-            notifyOnCritical = newValue.notifyOnCritical
-        }
-    }
-}
-
-/// The node routes of the cloud that change a Cloud host.
-@MainActor
-protocol CloudNodeAPI: AnyObject {
-    func getNode(id: UUID) async throws -> RemoteNode
-    func updateNode(_ node: RemoteNode) async throws -> RemoteNode
-    func snoozeNode(id: UUID, until: Date?) async throws -> RemoteNode
-}
-
-extension RemoteClient: CloudNodeAPI {}
-
 /// Changes Cloud hosts through the cloud. The cloud holds the value, and
 /// the reply of the cloud goes onto the local node.
 @MainActor
 final class CloudHosts {
-    private let api: any CloudNodeAPI
+    private let client: RemoteClient
     private let nodes: NodeStore
 
-    init(api: any CloudNodeAPI, nodes: NodeStore) {
-        self.api = api
+    init(client: RemoteClient, nodes: NodeStore) {
+        self.client = client
         self.nodes = nodes
     }
 
-    /// Saves the fields to the cloud node. `PUT /v1/nodes/:id` replaces the
-    /// full node and needs the admin role, so it reads the node first and
-    /// changes only these fields.
+    /// Saves the fields to the cloud node. It needs the admin role.
     @discardableResult
     func save(_ fields: CloudHostFields, for id: UUID) async throws -> RemoteNode {
-        var remote = try await api.getNode(id: id)
-        remote.cloudFields = fields
-        // An origin in the body marks a change of the rules. This is no rules change.
-        remote.rulesOrigin = nil
-        let saved = try await api.updateNode(remote)
+        let saved = try await client.changeNode(id: id) { $0.cloudFields = fields }
         guard var node = nodes.node(withId: id) else { return saved }
         node.takeCloud(saved)
         nodes.update(node)
@@ -115,7 +92,7 @@ final class CloudHosts {
 
     /// Sets or clears (nil) the snooze of the host.
     func snooze(_ id: UUID, until: Date?) async throws {
-        let saved = try await api.snoozeNode(id: id, until: until)
+        let saved = try await client.snoozeNode(id: id, until: until)
         nodes.setSnooze(id: id, until: saved.snoozedUntil)
     }
 }

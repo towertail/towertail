@@ -1,14 +1,5 @@
 import Foundation
 
-/// The rule edits of the cloud that an ignore needs.
-@MainActor
-protocol CloudIgnoreRules: CloudRulesSource {
-    func ignore(_ name: String, host nodeID: UUID) async throws
-    func ignoreOnAllHosts(_ name: String) async throws
-}
-
-extension CloudRules: CloudIgnoreRules {}
-
 /// Adds a process name to an ignore list, saves it and pushes the new list
 /// to each host at once. A Cloud host writes the rules of the cloud: the
 /// host rules, or the org rule for all hosts. Other hosts write the local
@@ -24,7 +15,7 @@ struct LongProcIgnore {
     let nodes: NodeStore
     let servers: ServerStore
     /// The rules of the cloud. Nil when no Cloud account is signed in.
-    var cloud: (any CloudIgnoreRules)? = nil
+    var cloud: CloudRules? = nil
 
     /// `source` is the host where the user picked the process. It selects
     /// the cloud or the local lists for the `allHosts` scope.

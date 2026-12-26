@@ -96,7 +96,7 @@ final class CloudSession {
         self.client = client
         self.feed = feed
         history = RemoteHistoryLoader(cache: CloudHistoryCache(client: client), store: servers)
-        let hosts = CloudHosts(api: client, nodes: nodes)
+        let hosts = CloudHosts(client: client, nodes: nodes)
         self.hosts = hosts
         feed.hosts = hosts
         let rules = CloudRules(client: client, device: Self.deviceName, cache: rulesCache)
@@ -115,8 +115,8 @@ final class CloudSession {
         guard let client else { return }
         do {
             switch action {
-            case .ack: _ = try await client.ackAlert(id: alertId)
-            case .snooze(let until): _ = try await client.snoozeAlert(id: alertId, until: until)
+            case .ack: try await client.markAlert(id: alertId, .ack)
+            case .snooze(let until): try await client.markAlert(id: alertId, .snooze(until: until))
             }
         } catch {
             let name: String

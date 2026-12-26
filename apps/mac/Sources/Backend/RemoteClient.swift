@@ -29,7 +29,6 @@ final class RemoteClient {
 
     var config: Config
     private let urlSession: URLSession
-    private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
     init(config: Config) {
@@ -38,127 +37,85 @@ final class RemoteClient {
         sconfig.waitsForConnectivity = true
         sconfig.timeoutIntervalForRequest = 30
         self.urlSession = URLSession(configuration: sconfig)
-        self.decoder = JSONDecoder()
-        self.decoder.dateDecodingStrategy = .iso8601
         self.encoder = JSONEncoder()
         self.encoder.dateEncodingStrategy = .iso8601
     }
 
-    // MARK: - REST
+    // MARK: - Nodes
 
     func listNodes() async throws -> [RemoteNode] {
-        try await get("/v1/nodes")
-    }
-
-    /// Replaces the full node. Needs the admin role: a 403 gives a plain message.
-    func updateNode(_ node: RemoteNode) async throws -> RemoteNode {
-        let data = try await rulesCall("PUT", "/v1/nodes/\(node.id.uuidString)", body: try encoder.encode(node))
-        return try decode(RemoteNode.self, data)
+        try await call("GET", "/v1/nodes")
     }
 
     func getNode(id: UUID) async throws -> RemoteNode {
-        try await get("/v1/nodes/\(id.uuidString)")
+        try await call("GET", "/v1/nodes/\(id.uuidString)")
     }
 
-    /// Sets `allowDiskScan` on the server node. It reads the node first
-    /// because `PUT` replaces the other fields.
+    /// Changes a node on the server. It reads the node first, because `PUT`
+    /// replaces all fields. It needs the admin role.
+    @discardableResult
+    func changeNode(id: UUID, _ edit: (inout RemoteNode) -> Void) async throws -> RemoteNode {
+        var node = try await getNode(id: id)
+        edit(&node)
+        // An origin in the body marks a change of the rules. This is no rules change.
+        node.rulesOrigin = nil
+        return try await call("PUT", "/v1/nodes/\(id.uuidString)", body: node, failure: Self.adminOnly)
+    }
+
     func setAllowDiskScan(nodeID: UUID, allow: Bool) async throws {
-        var node = try await getNode(id: nodeID)
-        node.allowDiskScan = allow
-        node.rulesOrigin = nil
-        _ = try await updateNode(node)
+        try await changeNode(id: nodeID) { $0.allowDiskScan = allow }
     }
 
-    /// Sets "Allow cleanup" on the server node. Only an admin can.
     func setAllowCleanup(nodeID: UUID, allow: Bool) async throws {
-        var node = try await getNode(id: nodeID)
-        node.allowCleanup = allow
-        node.rulesOrigin = nil
-        _ = try await updateNode(node)
+        try await changeNode(id: nodeID) { $0.allowCleanup = allow }
     }
 
     /// Sets "Send working folders" on the server node. The sampler of a push
-    /// host gets the value in the reply of its next push. It reads the node
-    /// first because `PUT` replaces the other fields.
+    /// host gets the value in the reply of its next push.
     func setHideProcFolders(nodeID: UUID, hide: Bool) async throws {
-        var node = try await getNode(id: nodeID)
-        node.hideProcFolders = hide
-        node.rulesOrigin = nil
-        _ = try await updateNode(node)
+        try await changeNode(id: nodeID) { $0.hideProcFolders = hide }
+    }
+
+    /// Sets or clears (nil) the snooze of a host. The reply is the node.
+    func snoozeNode(id: UUID, until: Date?) async throws -> RemoteNode {
+        try await call(until == nil ? "DELETE" : "POST", "/v1/nodes/\(id.uuidString)/snooze", query: Self.untilItems(until)) {
+            $0.status == 403 ? RemoteError.forbidden("Your role cannot snooze this host.") : $0.plain
+        }
+    }
+
+    func deleteNode(id: UUID) async throws {
+        try await call("DELETE", "/v1/nodes/\(id.uuidString)")
     }
 
     // MARK: - Rules (docs/wire.md §3, `HostRules`, `RulesView`)
 
     func rules() async throws -> RemoteRulesView {
-        try await get("/v1/rules", decoder: SampleCodec.decoder())
+        try await call("GET", "/v1/rules")
     }
 
     /// Replaces all rule fields of the host. The reply is the node, which
     /// the caller does not need: `rules()` gives the effective rules.
     func putHostRules(nodeID: UUID, _ rules: RemoteHostRules) async throws {
-        _ = try await rulesCall("PUT", "/v1/nodes/\(nodeID.uuidString)/rules", body: try encoder.encode(rules))
+        try await call("PUT", "/v1/nodes/\(nodeID.uuidString)/rules", body: rules, failure: Self.adminOnly)
     }
 
     func setMute(_ metric: String, nodeID: UUID?, muted: Bool) async throws {
         struct Body: Encodable { let metric: String; let nodeId: UUID?; let muted: Bool }
-        _ = try await rulesCall("PUT", "/v1/mutes", body: try encoder.encode(Body(metric: metric, nodeId: nodeID, muted: muted)))
+        try await call("PUT", "/v1/mutes", body: Body(metric: metric, nodeId: nodeID, muted: muted), failure: Self.adminOnly)
     }
 
     func importRules(_ body: RemoteRulesImport) async throws -> RemoteRulesImportResult {
-        let data = try await rulesCall("POST", "/v1/rules/import", body: try encoder.encode(body))
-        return try decode(RemoteRulesImportResult.self, data)
-    }
-
-    /// A 403 gives a plain message: the role of the user is too low.
-    private func rulesCall(_ method: String, _ path: String, body: Data) async throws -> Data {
-        let (data, http) = try await response(method, path, body: body)
-        if http.statusCode == 403 { throw RemoteError.forbidden("Only an org admin can change this.") }
-        if http.statusCode >= 400 {
-            throw RemoteError.http(http.statusCode, Self.errorMessage(data) ?? String(decoding: data, as: UTF8.self))
-        }
-        return data
-    }
-
-    /// Sets or clears (nil) the snooze of a host. The reply is the node.
-    func snoozeNode(id: UUID, until: Date?) async throws -> RemoteNode {
-        var path = "/v1/nodes/\(id.uuidString)/snooze"
-        if let until {
-            var c = URLComponents()
-            c.queryItems = [URLQueryItem(name: "until", value: SampleCodec.formatRFC3339UTC(until))]
-            path += "?" + (c.percentEncodedQuery ?? "")
-        }
-        let (data, http) = try await response(until == nil ? "DELETE" : "POST", path)
-        if http.statusCode == 403 { throw RemoteError.forbidden("Your role cannot snooze this host.") }
-        if http.statusCode >= 400 {
-            throw RemoteError.http(http.statusCode, Self.errorMessage(data) ?? String(decoding: data, as: UTF8.self))
-        }
-        return try decode(RemoteNode.self, data)
+        try await call("POST", "/v1/rules/import", body: body, failure: Self.adminOnly)
     }
 
     /// Sets the org long-running rule. The server keeps the other settings.
     func putOrgLongProc(_ rule: LongProcRule, origin: RemoteRulesOrigin) async throws {
         struct Body: Encodable { let longProc: LongProcRule; let rulesOrigin: RemoteRulesOrigin }
-        _ = try await rulesCall("PUT", "/v1/settings", body: try encoder.encode(Body(longProc: rule, rulesOrigin: origin)))
+        try await call("PUT", "/v1/settings", body: Body(longProc: rule, rulesOrigin: origin), failure: Self.adminOnly)
     }
 
-    func deleteNode(id: UUID) async throws {
-        _ = try await raw("DELETE", "/v1/nodes/\(id.uuidString)")
-    }
-
-    /// The open alerts of the org, for the reachability and the cards of Cloud hosts.
-    func openAlerts() async throws -> [CloudAlert] {
-        struct List: Decodable { let alerts: [CloudAlert]? }
-        let list: List = try await get("/v1/alerts", decoder: SampleCodec.decoder())
-        return list.alerts ?? []
-    }
-
-    func ackAlert(id: UUID) async throws -> RemoteAlert {
-        try await send("POST", "/v1/alerts/\(id.uuidString)/ack", body: EmptyBody())
-    }
-
-    func snoozeAlert(id: UUID, until: Date) async throws -> RemoteAlert {
-        let stamp = ISO8601DateFormatter().string(from: until)
-        return try await send("POST", "/v1/alerts/\(id.uuidString)/snooze?until=\(stamp)", body: EmptyBody())
+    private static func adminOnly(_ f: Failure) -> Error {
+        f.status == 403 ? RemoteError.forbidden("Only an org admin can change this.") : f.plain
     }
 
     // MARK: - History (docs/wire.md §3.1)
@@ -167,7 +124,7 @@ final class RemoteClient {
         var query = [URLQueryItem(name: "metrics", value: metrics.joined(separator: ","))]
         query += Self.rangeItems(from: from, to: to)
         if let step { query.append(URLQueryItem(name: "step", value: "\(step.components.seconds)s")) }
-        return try await get("/v1/nodes/\(nodeID.uuidString)/history", query: query, decoder: SampleCodec.decoder())
+        return try await call("GET", "/v1/nodes/\(nodeID.uuidString)/history", query: query)
     }
 
     /// The server takes 200 nodes at most for each request.
@@ -179,7 +136,7 @@ final class RemoteClient {
                 URLQueryItem(name: "nodes", value: group.map(\.uuidString).joined(separator: ",")),
                 URLQueryItem(name: "metrics", value: metrics.joined(separator: ",")),
             ] + Self.rangeItems(from: from, to: to)
-            let part: RemoteFleetHistory = try await get("/v1/history", query: query, decoder: SampleCodec.decoder())
+            let part: RemoteFleetHistory = try await call("GET", "/v1/history", query: query)
             merged = merged.map {
                 RemoteFleetHistory(
                     from: $0.from, to: $0.to, resolution: $0.resolution,
@@ -192,23 +149,14 @@ final class RemoteClient {
     }
 
     func processesAt(nodeID: UUID, ts: Date, by: ProcSort, limit: Int) async throws -> RemoteProcessSnapshot {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        let query = [
-            URLQueryItem(name: "ts", value: f.string(from: ts)),
+        let data: Data = try await call("GET", "/v1/nodes/\(nodeID.uuidString)/processes/at", query: [
+            URLQueryItem(name: "ts", value: Self.rangeFormatter.string(from: ts)),
             URLQueryItem(name: "by", value: by.rawValue),
             URLQueryItem(name: "limit", value: String(limit)),
-        ]
-        var c = URLComponents()
-        c.queryItems = query
-        let data = try await raw("GET", "/v1/nodes/\(nodeID.uuidString)/processes/at?" + (c.percentEncodedQuery ?? ""))
-        do {
-            var snapshot = try SampleCodec.decoder().decode(RemoteProcessSnapshot.self, from: data)
-            snapshot.bytes = data.count
-            return snapshot
-        } catch {
-            throw RemoteError.decode(String(describing: error))
-        }
+        ])
+        var snapshot: RemoteProcessSnapshot = try decode(data)
+        snapshot.bytes = data.count
+        return snapshot
     }
 
     func offenders(
@@ -219,7 +167,7 @@ final class RemoteClient {
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "series", value: String(series)),
         ]
-        return try await get("/v1/nodes/\(nodeID.uuidString)/processes", query: query, decoder: SampleCodec.decoder())
+        return try await call("GET", "/v1/nodes/\(nodeID.uuidString)/processes", query: query)
     }
 
     func process(nodeID: UUID, key: String, from: Date, to: Date, step: Duration) async throws -> RemoteProcessDetail {
@@ -227,14 +175,11 @@ final class RemoteClient {
             URLQueryItem(name: "step", value: "\(step.components.seconds)s"),
         ]
         let safe = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? key
-        return try await get(
-            "/v1/nodes/\(nodeID.uuidString)/processes/\(safe)", query: query, decoder: SampleCodec.decoder()
-        )
+        return try await call("GET", "/v1/nodes/\(nodeID.uuidString)/processes/\(safe)", query: query)
     }
 
     func diskHistory(nodeID: UUID, from: Date, to: Date) async throws -> RemoteDiskHistory {
-        try await get("/v1/nodes/\(nodeID.uuidString)/disks", query: Self.rangeItems(from: from, to: to),
-                      decoder: SampleCodec.decoder())
+        try await call("GET", "/v1/nodes/\(nodeID.uuidString)/disks", query: Self.rangeItems(from: from, to: to))
     }
 
     private static let fleetGroupSize = 200
@@ -257,53 +202,50 @@ final class RemoteClient {
     /// Starts a scan job. 403 gives `scansOff`, 409 gives `alreadyRunning`
     /// with the job that runs. 402 `plan_limit` gives the text of the server.
     func startDiskScan(nodeId: UUID, request: DiskScanRequest) async throws -> DiskScanJob {
-        let (data, http) = try await response("POST", "/v1/nodes/\(nodeId.uuidString)/disk-scans",
-                                              body: try encoder.encode(request))
-        switch http.statusCode {
-        case 200..<300:
-            return try decode(DiskScanJob.self, data)
-        case 402:
-            throw DiskScanError.remote(Self.sentence(Self.errorMessage(data) ?? "this scan needs a paid plan"))
-        case 403:
-            let msg = Self.errorMessage(data) ?? "disk scans are off for this node"
-            throw DiskScanError.scansOff(Self.sentence(msg))
-        case 409 where Self.errorCode(data) == "sampler_old":
-            throw DiskScanError.noScanCommand
-        case 409 where Self.errorCode(data) == "sampler_scan_off":
-            throw DiskScanError.samplerScanOff
-        case 409:
-            struct Conflict: Decodable { let job: DiskScanJob? }
-            throw DiskScanError.alreadyRunning(try? decoder.decode(Conflict.self, from: data).job)
-        default:
-            throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        try await call("POST", "/v1/nodes/\(nodeId.uuidString)/disk-scans", body: request) { f in
+            switch (f.status, f.code) {
+            case (402, _):
+                return DiskScanError.remote(Self.sentence(f.message ?? "this scan needs a paid plan"))
+            case (403, _):
+                return DiskScanError.scansOff(Self.sentence(f.message ?? "disk scans are off for this node"))
+            case (409, "sampler_old"):
+                return DiskScanError.noScanCommand
+            case (409, "sampler_scan_off"):
+                return DiskScanError.samplerScanOff
+            case (409, _):
+                struct Conflict: Decodable { let job: DiskScanJob? }
+                return DiskScanError.alreadyRunning(try? JSONDecoder().decode(Conflict.self, from: f.body).job)
+            default:
+                return f.raw
+            }
         }
     }
 
     /// Jobs of a node, newest first.
     func diskScans(nodeId: UUID) async throws -> [DiskScanJob] {
         struct List: Decodable { let jobs: [DiskScanJob] }
-        let list: List = try await get("/v1/nodes/\(nodeId.uuidString)/disk-scans")
+        let list: List = try await call("GET", "/v1/nodes/\(nodeId.uuidString)/disk-scans")
         return list.jobs
     }
 
     func diskScan(jobId: String) async throws -> DiskScanJob {
-        try await get("/v1/disk-scans/\(jobId)")
+        try await call("GET", "/v1/disk-scans/\(jobId)")
     }
 
     func cancelDiskScan(jobId: String) async throws -> DiskScanJob {
-        try decode(DiskScanJob.self, try await raw("POST", "/v1/disk-scans/\(jobId)/cancel"))
+        try await call("POST", "/v1/disk-scans/\(jobId)/cancel")
     }
 
     /// The result of a done job, or nil when the server has none (404).
     func diskScanResult(jobId: String) async throws -> DiskScanResult? {
-        let (data, http) = try await response("GET", "/v1/disk-scans/\(jobId)/result")
-        if http.statusCode == 404 { return nil }
-        guard http.statusCode < 400 else {
-            throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        var body: Data
+        do {
+            body = try await call("GET", "/v1/disk-scans/\(jobId)/result")
+        } catch RemoteError.http(404, _) {
+            return nil
         }
         // URLSession decodes gzip when it sees Content-Encoding. Decode here
         // when a proxy removed the header.
-        var body = data
         if GzipDecoder.isGzip(body) {
             guard let plain = GzipDecoder.decode(body) else { throw RemoteError.decode("bad gzip result") }
             body = plain
@@ -318,27 +260,25 @@ final class RemoteClient {
     /// `previous` or a span such as `24h`. A nil `to` is the newest job.
     /// A nil `path` is the root of the scans.
     func diskScanDiff(nodeId: UUID, from: String, to: String?, path: String?, depth: Int) async throws -> DiskScanDiff {
-        var c = URLComponents()
-        c.queryItems = [URLQueryItem(name: "from", value: from), URLQueryItem(name: "depth", value: String(depth))]
+        let query = [URLQueryItem(name: "from", value: from), URLQueryItem(name: "depth", value: String(depth))]
             + (to.map { [URLQueryItem(name: "to", value: $0)] } ?? [])
             + (path.map { [URLQueryItem(name: "path", value: $0)] } ?? [])
-        let (data, http) = try await response("GET", "/v1/nodes/\(nodeId.uuidString)/disk-scans/diff?" + (c.percentEncodedQuery ?? ""))
-        let msg = Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)"
-        switch (http.statusCode, Self.errorCode(data)) {
-        case (200..<300, _): return try decode(DiskScanDiff.self, data)
-        case (409, "no_base"): throw DiskScanDiffError.noBase
-        case (422, "root_mismatch"): throw DiskScanDiffError.rootMismatch
-        case (422, "path_not_in_scan"): throw DiskScanDiffError.pathNotInScan
-        default: throw DiskScanDiffError.server(msg)
+        return try await call("GET", "/v1/nodes/\(nodeId.uuidString)/disk-scans/diff", query: query) { f in
+            switch (f.status, f.code) {
+            case (409, "no_base"): return DiskScanDiffError.noBase
+            case (422, "root_mismatch"): return DiskScanDiffError.rootMismatch
+            case (422, "path_not_in_scan"): return DiskScanDiffError.pathNotInScan
+            default: return DiskScanDiffError.server(f.sentence)
+            }
         }
     }
 
     // MARK: - Daily scan (docs/wire.md §3.1)
 
     func dailyScan(nodeId: UUID) async throws -> DailyScanState {
-        let data = try await dailyCall("GET", "/v1/nodes/\(nodeId.uuidString)/daily-scan", body: nil,
-                                       forbidden: "Your role does not allow this.")
-        return try decode(DailyScanState.self, data, using: SampleCodec.decoder())
+        try await call("GET", "/v1/nodes/\(nodeId.uuidString)/daily-scan") {
+            Self.dailyError($0, forbidden: "Your role does not allow this.")
+        }
     }
 
     /// Always sends `on`: null follows the org. A nil `hourUtc` keeps the stored hour.
@@ -353,30 +293,25 @@ final class RemoteClient {
                 try c.encodeIfPresent(hourUtc, forKey: .hourUtc)
             }
         }
-        let data = try await dailyCall("PUT", "/v1/nodes/\(nodeId.uuidString)/daily-scan",
-                                       body: try encoder.encode(Body(on: on, hourUtc: hourUtc)),
-                                       forbidden: "Only an org admin can change this.")
-        return try decode(DailyScanState.self, data, using: SampleCodec.decoder())
+        return try await call("PUT", "/v1/nodes/\(nodeId.uuidString)/daily-scan", body: Body(on: on, hourUtc: hourUtc)) {
+            Self.dailyError($0, forbidden: "Only an org admin can change this.")
+        }
     }
 
     /// "Not now" (30 days) or "Never" for the low-disk suggestion.
     func dailyScanHint(nodeId: UUID, never: Bool) async throws {
-        struct Body: Encodable { let action: String }
-        _ = try await dailyCall("POST", "/v1/nodes/\(nodeId.uuidString)/daily-scan/hint",
-                                body: try encoder.encode(Body(action: never ? "never" : "later")),
-                                forbidden: "Your role does not allow this.")
+        try await call("POST", "/v1/nodes/\(nodeId.uuidString)/daily-scan/hint", body: ["action": never ? "never" : "later"]) {
+            Self.dailyError($0, forbidden: "Your role does not allow this.")
+        }
     }
 
-    private func dailyCall(_ method: String, _ path: String, body: Data?, forbidden: String) async throws -> Data {
-        let (data, http) = try await response(method, path, body: body)
-        switch http.statusCode {
-        case 200..<300: return data
-        case 402: throw DailyScanError.planLimit
-        case 403: throw DailyScanError.forbidden(forbidden)
-        case 409: throw DailyScanError.scansOff
-        case 503: throw DailyScanError.unavailable
-        default:
-            throw RemoteError.http(http.statusCode, Self.errorMessage(data) ?? String(decoding: data, as: UTF8.self))
+    private static func dailyError(_ f: Failure, forbidden: String) -> Error {
+        switch f.status {
+        case 402: return DailyScanError.planLimit
+        case 403: return DailyScanError.forbidden(forbidden)
+        case 409: return DailyScanError.scansOff
+        case 503: return DailyScanError.unavailable
+        default: return f.plain
         }
     }
 
@@ -384,40 +319,35 @@ final class RemoteClient {
 
     func cleanupPlans(nodeID: UUID) async throws -> [CleanupPlan] {
         struct List: Decodable { let plans: [CleanupPlan]? }
-        let data = try await cleanupCall("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans", body: nil)
-        return try decode(List.self, data, using: SampleCodec.decoder()).plans ?? []
+        let list: List = try await call("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans", failure: Self.cleanupError)
+        return list.plans ?? []
     }
 
     func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan {
-        let body = CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, review: review ? true : nil)
-        let data = try await cleanupCall("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans/draft",
-                                         body: try encoder.encode(body))
-        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
+        try await call("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans/draft",
+                       body: CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, review: review ? true : nil),
+                       failure: Self.cleanupError)
     }
 
     /// Stores a pending plan. It approves nothing.
     func requestCleanupPlan(nodeID: UUID, jobID: UUID, itemIDs: [String], digest: String) async throws -> CleanupPlanReply {
-        let body = CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, digest: digest, client: "mac")
-        let data = try await cleanupCall("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans",
-                                         body: try encoder.encode(body))
-        return try decode(CleanupPlanReply.self, data, using: SampleCodec.decoder())
+        try await call("POST", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans",
+                       body: CleanupDraftBody(jobID: jobID, itemIDs: itemIDs, digest: digest, client: "mac"),
+                       failure: Self.cleanupError)
     }
 
     func dismissCleanupPlan(id: UUID) async throws -> CleanupPlan {
-        let data = try await cleanupCall("POST", "/v1/cleanup-plans/\(id.uuidString)/dismiss", body: nil)
-        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
+        try await call("POST", "/v1/cleanup-plans/\(id.uuidString)/dismiss", failure: Self.cleanupError)
     }
 
     // MARK: - Cleanup orders (docs/wire.md §3.6). The app reads them; the web signs.
 
     func cleanupOrder(id: UUID) async throws -> CleanupOrder {
-        let data = try await cleanupCall("GET", "/v1/cleanup-orders/\(id.uuidString)", body: nil)
-        return try decode(CleanupOrder.self, data, using: SampleCodec.decoder())
+        try await call("GET", "/v1/cleanup-orders/\(id.uuidString)", failure: Self.cleanupError)
     }
 
     func cleanupPolicy(nodeID: UUID) async throws -> CleanupPolicy {
-        let data = try await cleanupCall("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-policy", body: nil)
-        return try decode(CleanupPolicy.self, data, using: SampleCodec.decoder())
+        try await call("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-policy", failure: Self.cleanupError)
     }
 
     /// The body of the draft and the request routes. Nil keys are left out.
@@ -435,24 +365,28 @@ final class RemoteClient {
         }
     }
 
-    private func cleanupCall(_ method: String, _ path: String, body: Data?) async throws -> Data {
-        let (data, http) = try await response(method, path, body: body)
-        let msg = Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)"
-        switch (http.statusCode, Self.errorCode(data)) {
-        case (200..<300, _): return data
-        case (402, _): throw CleanupPlanError.planLimit
-        case (403, _): throw CleanupPlanError.forbidden("Your role does not allow this.")
-        case (409, "no_scan"): throw CleanupPlanError.noScan
-        case (409, "digest_mismatch"): throw CleanupPlanError.changed
-        case (409, "too_many_plans"): throw CleanupPlanError.tooMany
-        case (409, "conflict"): throw CleanupPlanError.notPending
-        case (400, "no_items"): throw CleanupPlanError.noItems
-        case (503, _): throw CleanupPlanError.unavailable
-        default: throw CleanupPlanError.server(msg)
+    private static func cleanupError(_ f: Failure) -> Error {
+        switch (f.status, f.code) {
+        case (402, _): return CleanupPlanError.planLimit
+        case (403, _): return CleanupPlanError.forbidden("Your role does not allow this.")
+        case (409, "no_scan"): return CleanupPlanError.noScan
+        case (409, "digest_mismatch"): return CleanupPlanError.changed
+        case (409, "too_many_plans"): return CleanupPlanError.tooMany
+        case (409, "conflict"): return CleanupPlanError.notPending
+        case (400, "no_items"): return CleanupPlanError.noItems
+        case (503, _): return CleanupPlanError.unavailable
+        default: return CleanupPlanError.server(f.sentence)
         }
     }
 
-    // MARK: - Alerts of one host (docs/wire.md, `AlertPage`)
+    // MARK: - Alerts (docs/wire.md, `AlertPage`)
+
+    /// The open alerts of the org, for the reachability and the cards of Cloud hosts.
+    func openAlerts() async throws -> [CloudAlert] {
+        struct List: Decodable { let alerts: [CloudAlert]? }
+        let list: List = try await call("GET", "/v1/alerts")
+        return list.alerts ?? []
+    }
 
     /// The alerts page of one host: all states, newest 1000.
     func hostAlerts(nodeID: UUID, from: Date, to: Date) async throws -> CloudAlertPage {
@@ -461,28 +395,24 @@ final class RemoteClient {
             URLQueryItem(name: "host", value: nodeID.uuidString.lowercased()),
             URLQueryItem(name: "limit", value: "1000"),
         ]
-        var c = URLComponents()
-        c.queryItems = query
-        let data = try await alertCall("GET", "/v1/alerts?" + (c.percentEncodedQuery ?? ""), body: nil)
-        return try decode(CloudAlertPage.self, data, using: SampleCodec.decoder())
+        return try await call("GET", "/v1/alerts", query: query, failure: Self.alertError)
     }
 
     func alertDetail(id: UUID) async throws -> CloudAlertDetail {
-        let data = try await alertCall("GET", "/v1/alerts/\(id.uuidString)", body: nil)
-        return try decode(CloudAlertDetail.self, data, using: SampleCodec.decoder())
+        try await call("GET", "/v1/alerts/\(id.uuidString)", failure: Self.alertError)
     }
 
+    @discardableResult
     func markAlert(id: UUID, _ mark: CloudAlertMark) async throws -> CloudAlert {
         let path = "/v1/alerts/\(id.uuidString)"
-        let data: Data
         switch mark {
-        case .ack: data = try await alertCall("POST", path + "/ack", body: nil)
+        case .ack:
+            return try await call("POST", path + "/ack", failure: Self.alertError)
         case .snooze(let until):
-            let stamp = SampleCodec.formatRFC3339UTC(until)
-            data = try await alertCall("POST", path + "/snooze?until=" + stamp, body: nil)
-        case .unsnooze: data = try await alertCall("DELETE", path + "/snooze", body: nil)
+            return try await call("POST", path + "/snooze", query: Self.untilItems(until), failure: Self.alertError)
+        case .unsnooze:
+            return try await call("DELETE", path + "/snooze", failure: Self.alertError)
         }
-        return try decode(CloudAlert.self, data, using: SampleCodec.decoder())
     }
 
     func markAlerts(ids: [UUID], _ mark: CloudAlertMark) async throws -> [CloudAlertBulkResult] {
@@ -490,9 +420,9 @@ final class RemoteClient {
         struct Reply: Decodable { let results: [CloudAlertBulkResult]? }
         var until: Date?
         if case .snooze(let u) = mark { until = u }
-        let body = try encoder.encode(Body(action: mark.bulkAction, ids: ids, until: until))
-        let data = try await alertCall("POST", "/v1/alerts/bulk", body: body)
-        return try decode(Reply.self, data, using: SampleCodec.decoder()).results ?? []
+        let reply: Reply = try await call("POST", "/v1/alerts/bulk", body: Body(action: mark.bulkAction, ids: ids, until: until),
+                                          failure: Self.alertError)
+        return reply.results ?? []
     }
 
     /// CPU and memory come from the history, disk from the mounts. Other kinds have no series.
@@ -515,14 +445,12 @@ final class RemoteClient {
         }
     }
 
-    private func alertCall(_ method: String, _ path: String, body: Data?) async throws -> Data {
-        let (data, http) = try await response(method, path, body: body)
-        switch http.statusCode {
-        case 200..<300: return data
-        case 403: throw CloudAlertError.forbidden
-        case 404: throw CloudAlertError.gone
-        case 503: throw CloudAlertError.unavailable
-        default: throw CloudAlertError.server(Self.errorMessage(data).map(Self.sentence) ?? "HTTP \(http.statusCode)")
+    private static func alertError(_ f: Failure) -> Error {
+        switch f.status {
+        case 403: return CloudAlertError.forbidden
+        case 404: return CloudAlertError.gone
+        case 503: return CloudAlertError.unavailable
+        default: return CloudAlertError.server(f.sentence)
         }
     }
 
@@ -530,45 +458,92 @@ final class RemoteClient {
 
     /// Asks the sampler of the node for the detail of one session. The server gives a job (202).
     func requestAgentDetail(nodeID: UUID, pid: Int32, start: Date) async throws -> AgentDetailJob {
-        let data = try await agentCall("POST", "/v1/nodes/\(nodeID.uuidString)/agents/detail", query: Self.agentQuery(pid, start))
-        return try decodeJob(data)
-    }
-
-    func agentDetailJob(id: UUID) async throws -> AgentDetailJob {
-        try decodeJob(try await agentCall("GET", "/v1/agents/details/\(id.uuidString)"))
-    }
-
-    private static func agentQuery(_ pid: Int32, _ start: Date) -> [URLQueryItem] {
-        [
+        let query = [
             URLQueryItem(name: "pid", value: String(pid)),
             URLQueryItem(name: "start_ts", value: SampleCodec.formatRFC3339UTC(start)),
         ]
+        return try await call("POST", "/v1/nodes/\(nodeID.uuidString)/agents/detail", query: query, failure: Self.agentError)
     }
 
-    private func decodeJob(_ data: Data) throws -> AgentDetailJob {
-        try decode(AgentDetailJob.self, data, using: SampleCodec.decoder())
+    func agentDetailJob(id: UUID) async throws -> AgentDetailJob {
+        try await call("GET", "/v1/agents/details/\(id.uuidString)", failure: Self.agentError)
     }
 
     /// A 403 gives `AgentClientError.notAllowed` with the text of the server.
-    /// A 409 `sampler_too_old` gives `AgentClientError.samplerTooOld`.
-    private func agentCall(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> Data {
-        var full = path
-        if !query.isEmpty {
+    private static func agentError(_ f: Failure) -> Error {
+        switch (f.status, f.code) {
+        case (403, _): return AgentClientError.notAllowed(f.message ?? "Your role does not allow this.")
+        case (409, "sampler_too_old"): return AgentClientError.samplerTooOld
+        default: return f.raw
+        }
+    }
+
+    // MARK: - Transport helpers
+
+    /// An error reply: the status is 400 or higher.
+    private struct Failure {
+        let status: Int
+        let body: Data
+
+        var code: String? { RemoteClient.errorCode(body) }
+        var message: String? { RemoteClient.errorMessage(body) }
+        var text: String { String(decoding: body, as: UTF8.self) }
+        /// The message of the server as a sentence, or the status.
+        var sentence: String { message.map(RemoteClient.sentence) ?? "HTTP \(status)" }
+        /// The error with the full body.
+        var raw: RemoteError { .http(status, text) }
+        /// The error with only the message of the server, when it has one.
+        var plain: RemoteError { .http(status, message ?? text) }
+    }
+
+    /// Sends a request and decodes the reply. `failure` gives the error to throw for an error reply.
+    private func call<T: Decodable>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
+        failure: (Failure) -> Error = { $0.raw }
+    ) async throws -> T {
+        try decode(try await call(method, path, query: query, body: body, failure: failure))
+    }
+
+    @discardableResult
+    private func call(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
+        failure: (Failure) -> Error = { $0.raw }
+    ) async throws -> Data {
+        var req: URLRequest
+        if query.isEmpty {
+            req = URLRequest(url: config.endpoint.appendingPathComponent(path))
+        } else {
+            // `path` can hold percent codes, which `appendingPathComponent` encodes again.
             var c = URLComponents()
             c.queryItems = query
-            full += "?" + (c.percentEncodedQuery ?? "")
+            req = URLRequest(url: URL(string: config.endpoint.absoluteString + path + "?" + (c.percentEncodedQuery ?? ""))!)
         }
-        let (data, http) = try await response(method, full)
-        switch http.statusCode {
-        case 200..<300:
-            return data
-        case 403:
-            throw AgentClientError.notAllowed(Self.errorMessage(data) ?? "Your role does not allow this.")
-        case 409 where Self.errorCode(data) == "sampler_too_old":
-            throw AgentClientError.samplerTooOld
-        default:
-            throw RemoteError.http(http.statusCode, String(decoding: data, as: UTF8.self))
+        req.httpMethod = method
+        req.addValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.addValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try encoder.encode(body)
         }
+        let data: Data, resp: URLResponse
+        do {
+            (data, resp) = try await urlSession.data(for: req)
+        } catch {
+            throw RemoteError.transport(error)
+        }
+        guard let http = resp as? HTTPURLResponse else {
+            throw RemoteError.transport(URLError(.badServerResponse))
+        }
+        if http.statusCode >= 400 { throw failure(Failure(status: http.statusCode, body: data)) }
+        return data
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do { return try SampleCodec.decoder().decode(T.self, from: data) }
+        catch { throw RemoteError.decode(String(describing: error)) }
+    }
+
+    private static func untilItems(_ until: Date?) -> [URLQueryItem] {
+        until.map { [URLQueryItem(name: "until", value: SampleCodec.formatRFC3339UTC($0))] } ?? []
     }
 
     private struct ErrorEnvelope: Decodable {
@@ -577,79 +552,19 @@ final class RemoteClient {
     }
 
     /// The message of a wire.md error envelope.
-    static func errorMessage(_ data: Data) -> String? {
+    nonisolated static func errorMessage(_ data: Data) -> String? {
         (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.message
     }
 
-    static func errorCode(_ data: Data) -> String? {
+    nonisolated static func errorCode(_ data: Data) -> String? {
         (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.code
     }
 
     /// "disk scans are off" → "Disk scans are off."
-    private static func sentence(_ s: String) -> String {
+    nonisolated private static func sentence(_ s: String) -> String {
         guard let first = s.first else { return s }
         let t = first.uppercased() + s.dropFirst()
         return t.hasSuffix(".") ? t : t + "."
-    }
-
-    // MARK: - Transport helpers
-
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data, using custom: JSONDecoder? = nil) throws -> T {
-        do { return try (custom ?? decoder).decode(T.self, from: data) }
-        catch { throw RemoteError.decode(String(describing: error)) }
-    }
-
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], decoder: JSONDecoder? = nil) async throws -> T {
-        var full = path
-        if !query.isEmpty {
-            var c = URLComponents()
-            c.queryItems = query
-            full += "?" + (c.percentEncodedQuery ?? "")
-        }
-        let data = try await raw("GET", full)
-        do { return try (decoder ?? self.decoder).decode(T.self, from: data) }
-        catch { throw RemoteError.decode(String(describing: error)) }
-    }
-
-    private func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
-        let data = try await raw(method, path, body: try encoder.encode(body))
-        do { return try decoder.decode(T.self, from: data) }
-        catch { throw RemoteError.decode(String(describing: error)) }
-    }
-
-    private func raw(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
-        let (data, http) = try await response(method, path, body: body)
-        if http.statusCode >= 400 {
-            throw RemoteError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
-        }
-        return data
-    }
-
-    /// Sends a request and returns the response for any status code.
-    private func response(_ method: String, _ path: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
-        var req = URLRequest(url: config.endpoint.appendingPathComponent(path))
-        // URLComponents for ?query handling in callers that already
-        // embedded them.
-        if path.contains("?") {
-            req = URLRequest(url: URL(string: config.endpoint.absoluteString + path)!)
-        }
-        req.httpMethod = method
-        req.addValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
-        if body != nil {
-            req.addValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = body
-        }
-        do {
-            let (data, resp) = try await urlSession.data(for: req)
-            guard let http = resp as? HTTPURLResponse else {
-                throw RemoteError.transport(URLError(.badServerResponse))
-            }
-            return (data, http)
-        } catch let err as RemoteError {
-            throw err
-        } catch {
-            throw RemoteError.transport(error)
-        }
     }
 
     // MARK: - WebSocket
@@ -809,11 +724,7 @@ private final class OnceGate: @unchecked Sendable {
     }
 }
 
-extension RemoteClient: CloudAlertAPI {}
-
 // MARK: - Wire DTOs
-
-private struct EmptyBody: Encodable {}
 
 struct RemoteAlert: Decodable, Sendable {
     let id: UUID
@@ -943,7 +854,8 @@ extension RemoteNode {
         notifyOnWarn = try c.decode(Bool.self, forKey: .notifyOnWarn)
         notifyOnCritical = try c.decode(Bool.self, forKey: .notifyOnCritical)
         snoozedUntil = (try? c.decodeIfPresent(Date.self, forKey: .snoozedUntil))
-            ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
+            ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }
+            .flatMap { SampleCodec.parseRFC3339UTC($0) ?? ISO8601DateFormatter().date(from: $0) }
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         allowDiskScan = try c.decodeIfPresent(Bool.self, forKey: .allowDiskScan)
         allowCleanup = try c.decodeIfPresent(Bool.self, forKey: .allowCleanup)
@@ -987,9 +899,7 @@ extension RemoteClient: Enroller {
                 case machineId = "machine_id"
             }
         }
-        return try await send(
-            "POST", "/v1/sampler/enroll",
-            body: Body(displayName: displayName, nodeId: nodeID, machineId: machineID)
-        )
+        return try await call("POST", "/v1/sampler/enroll",
+                              body: Body(displayName: displayName, nodeId: nodeID, machineId: machineID))
     }
 }
