@@ -91,8 +91,8 @@ func TestProcessHistory(t *testing.T) {
 		From: now.Add(-24 * time.Hour), To: now, Step: time.Minute, Cmd: "api -x", Repo: "/srv",
 		Points: pts,
 		Facts:  &clickhouse.ProcFacts{PID: 3, User: "app", ListenTCP: []uint16{8080}},
-		Start:  query.ProcStart{PID: 3, StartedAt: &born, Exact: true},
 	}
+	f.starts = map[clickhouse.ProcStartKey]query.ProcStart{{NodeID: f.nodes[0].ID, Key: key}: {PID: 3, StartedAt: &born, Exact: true}}
 	cs := connect(t, f, tokenA())
 
 	out := decode[ProcessHistoryOut](t, call(t, cs, "process_history", map[string]any{"host": "web-1", "process": "api", "range": "24h"}))

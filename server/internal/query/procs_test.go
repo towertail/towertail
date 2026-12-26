@@ -138,12 +138,10 @@ func TestResolveProcess(t *testing.T) {
 func TestProcessHistoryService(t *testing.T) {
 	node := uuid.New()
 	key := wire.ProcessKey{Name: "api", CmdHash: 9}
-	born := now.Add(-time.Hour)
 	r := &fakeReader{
 		procInfo:  func(wire.ProcessKey) (string, string, error) { return "api -x", "/srv", nil },
 		procPts:   map[wire.ProcessKey][]clickhouse.ProcPoint{key: {{TS: now.Add(-time.Minute), CPUPct: 3}}},
 		procFacts: &clickhouse.ProcFacts{PID: 4},
-		starts:    map[clickhouse.ProcStartKey]clickhouse.ProcStart{{NodeID: node, Key: key}: {PID: 4, StartTS: &born}},
 	}
 	s := newService(r, nil, 7)
 	req := ProcessHistoryRequest{OrgID: uuid.New(), NodeID: node, Key: key, From: now.Add(-2 * time.Hour), To: now}
@@ -152,12 +150,18 @@ func TestProcessHistoryService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Cmd != "api -x" || got.Repo != "/srv" || len(got.Points) != 1 || got.Facts == nil || got.Facts.PID != 4 || !got.Start.Exact {
+	if got.Cmd != "api -x" || got.Repo != "/srv" || len(got.Points) != 1 || got.Facts == nil || got.Facts.PID != 4 {
 		t.Errorf("history = %+v", got)
 	}
 	if got.Step != time.Minute || r.gotSeries.Step != got.Step || r.gotSeries.Keys[0] != key {
 		t.Errorf("step = %v, series query = %+v", got.Step, r.gotSeries)
 	}
+
+	req.Step = 5*time.Minute + time.Second
+	if got, _ = s.ProcessHistory(context.Background(), req); got.Step != 6*time.Minute {
+		t.Errorf("step = %v, want the request rounded up to 6m", got.Step)
+	}
+	req.Step = 0
 
 	// To is older than 1 hour: no facts.
 	req.From, req.To = now.Add(-5*time.Hour), now.Add(-3*time.Hour)

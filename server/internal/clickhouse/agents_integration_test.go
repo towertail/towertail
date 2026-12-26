@@ -277,13 +277,14 @@ func TestAgentSessionsRoundTrip(t *testing.T) {
 	if err := client.conn.QueryRow(ctx, "SELECT avgMerge(avg_agent_cpu) FROM "+client.table("agents_1m")+" WHERE node_id = ?", node).Scan(&avgCPU); err != nil || avgCPU != 50 {
 		t.Errorf("agents_1m avg_agent_cpu = %v, %v; want 50 (200 of 4 cores)", avgCPU, err)
 	}
-	pts, _, err := client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: node, Metric: "agent_cpu", From: now.Add(-10 * time.Minute), To: now.Add(time.Minute)})
-	if err != nil || len(pts) != 3 || pts[0].Value != 50 {
-		t.Errorf("agent_cpu history = %+v, %v", pts, err)
+	hist, _, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{OrgID: org, NodeIDs: []uuid.UUID{node}, Metrics: []string{"agent_cpu", "agent_mem"}, From: now.Add(-10 * time.Minute), To: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
 	}
-	pts, _, err = client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: node, Metric: "agent_mem", From: now.Add(-10 * time.Minute), To: now.Add(time.Minute)})
-	if err != nil || len(pts) != 3 || pts[0].Value != 0.5 {
-		t.Errorf("agent_mem history = %+v, %v", pts, err)
+	for m, want := range map[string]float64{"agent_cpu": 50, "agent_mem": 0.5} {
+		if pts := hist[node][m]; len(pts) != 3 || pts[0].Value != want {
+			t.Errorf("%s history = %+v, want 3 points of %v", m, pts, want)
+		}
 	}
 	latest, err := client.LatestByNode(ctx, org, now.Add(-time.Hour))
 	if err != nil || len(latest) != 1 || latest[0].AgentCPU == nil || *latest[0].AgentCPU != 50 {

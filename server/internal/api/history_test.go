@@ -2,9 +2,9 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,9 +12,9 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/towertail/towertail/server/authctx"
+	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/query"
 	"github.com/towertail/towertail/server/store"
-	"github.com/towertail/towertail/server/wire"
 )
 
 type fixedLimits int
@@ -43,39 +43,6 @@ func fleetCtx(t *testing.T, query string) echo.Context {
 	return c
 }
 
-func TestParseRange(t *testing.T) {
-	const plan = 30 * 24 * time.Hour
-	for _, c := range []struct {
-		name  string
-		plan  query.Limits
-		ctx   func(*testing.T, string) echo.Context
-		query string
-		check func(*testing.T, historyRange)
-	}{
-		{"clamps to plan", fixedLimits(30), rangeCtx, "from=now-2160h", func(t *testing.T, r historyRange) {
-			if got := time.Since(r.From); !r.Clamped || got > plan+time.Minute || got < plan-time.Minute {
-				t.Fatalf("range = %+v (from %v ago), want clamped to 30 days", r, got)
-			}
-		}},
-		// A range that ends before the oldest allowed time becomes empty.
-		{"to before limit", fixedLimits(30), rangeCtx, "from=now-2160h&to=now-1440h", func(t *testing.T, r historyRange) {
-			if !r.Clamped || !r.To.Equal(r.From) {
-				t.Fatalf("range = %+v, want an empty clamped range", r)
-			}
-		}},
-		{"without id", nil, fleetCtx, "from=now-2h", func(t *testing.T, r historyRange) {
-			if got := r.To.Sub(r.From); got < 119*time.Minute || got > 121*time.Minute {
-				t.Fatalf("range = %v, want 2h", got)
-			}
-		}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := &Server{query: query.NewService(nil, nil, c.plan, nil)}
-			c.check(t, s.parseRange(c.ctx(t, c.query), time.Hour))
-		})
-	}
-}
-
 func TestFleetHistoryRejectsLongRange(t *testing.T) {
 	s := &Server{query: query.NewService(nil, nil, nil, nil)}
 	q := "nodes=" + uuid.NewString() + "&metrics=cpu&from=now-48h"
@@ -83,18 +50,6 @@ func TestFleetHistoryRejectsLongRange(t *testing.T) {
 	he, ok := err.(*echo.HTTPError)
 	if !ok || he.Code != http.StatusBadRequest {
 		t.Fatalf("err = %v, want 400", err)
-	}
-}
-
-func TestFleetHistoryAcceptsNFSNames(t *testing.T) {
-	s := &Server{query: query.NewService(nil, nil, nil, nil)}
-	q := "nodes=" + uuid.NewString() + "&metrics=nfs_mounts,nfs_resets,kernel_panics&from=now-1h"
-	err := s.handleFleetHistory(fleetCtx(t, q))
-	if he, ok := err.(*echo.HTTPError); ok && he.Code == http.StatusBadRequest {
-		t.Fatalf("err = %v, want no 400", err)
-	}
-	if got, err := parseMetricList("nfs_mounts,nfs_resets,kernel_panics", maxHistoryMetrics); err != nil || len(got) != 3 {
-		t.Errorf("list = %v, %v", got, err)
 	}
 }
 
@@ -113,58 +68,94 @@ func TestFleetHistoryBadParams(t *testing.T) {
 	}
 }
 
-func TestFleetRangeClampsToPlan(t *testing.T) {
-	s := &Server{query: query.NewService(nil, nil, fixedLimits(1), nil)}
-	r, err := s.parseFleetRange(fleetCtx(t, "from=now-30h&to=now-8h"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !r.Clamped {
-		t.Fatal("clamped = false, want true")
-	}
-	if got := time.Since(r.From); got > 24*time.Hour+time.Minute || got < 24*time.Hour-time.Minute {
-		t.Fatalf("from is %v ago, want 24h", got)
+// historyReader gives the same points for each query.
+type historyReader struct {
+	query.Reader
+	series map[uuid.UUID]map[string][]clickhouse.HistoryPoint
+	got    clickhouse.HistoryMultiQuery
+}
+
+func (r *historyReader) QueryHistoryMulti(_ context.Context, q clickhouse.HistoryMultiQuery) (map[uuid.UUID]map[string][]clickhouse.HistoryPoint, time.Duration, error) {
+	r.got = q
+	return r.series, q.Step, nil
+}
+
+func TestHistoryRange(t *testing.T) {
+	const day = 24 * time.Hour
+	id := uuid.NewString()
+	for _, tc := range []struct {
+		name     string
+		days     int
+		fleet    bool
+		query    string
+		from, to time.Duration // before now
+		step     time.Duration
+		clamped  bool
+	}{
+		{"node default", 0, false, "", time.Hour, 0, time.Minute, false},
+		{"node plan limit", 30, false, "from=now-2160h&step=1h", 30 * day, 0, time.Hour, true},
+		// A range that ends before the oldest allowed time becomes empty.
+		{"node to before limit", 30, false, "metrics=cpu&from=now-2160h&to=now-1440h", 30 * day, 30 * day, time.Minute, true},
+		{"fleet default", 0, true, "", 30 * time.Minute, 0, time.Minute, false},
+		{"fleet plan limit", 1, true, "from=now-30h&to=now-8h", day, 8 * time.Hour, time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := &historyReader{}
+			s := chServer(rd, fixedLimits(tc.days))
+			c, handle := rangeCtx(t, tc.query), s.handleHistory
+			if tc.fleet {
+				c, handle = fleetCtx(t, "nodes="+id+"&metrics=cpu&"+tc.query), s.handleFleetHistory
+			}
+			if err := handle(c); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if d := now.Sub(rd.got.From) - tc.from; d < 0 || d > time.Minute {
+				t.Errorf("from is %v ago, want %v", now.Sub(rd.got.From), tc.from)
+			}
+			if d := now.Sub(rd.got.To) - tc.to; d < 0 || d > time.Minute {
+				t.Errorf("to is %v ago, want %v", now.Sub(rd.got.To), tc.to)
+			}
+			if rd.got.Step != tc.step {
+				t.Errorf("step = %v, want %v", rd.got.Step, tc.step)
+			}
+			body := c.Response().Writer.(*httptest.ResponseRecorder).Body.Bytes()
+			if jsonHas(body, `"clamped":true`) != tc.clamped {
+				t.Errorf("clamped is not %v: %s", tc.clamped, body)
+			}
+		})
 	}
 }
 
-func TestFleetRangeDefault(t *testing.T) {
-	s := &Server{query: query.NewService(nil, nil, nil, nil)}
-	r, err := s.parseFleetRange(fleetCtx(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r.To.Sub(r.From); got != 30*time.Minute {
-		t.Fatalf("range = %v, want 30m", got)
-	}
-}
-
-func TestHistoryMultiResponseShape(t *testing.T) {
-	id := uuid.New()
-	out := wire.NodeHistoryMultiResponse{
-		NodeHistorySeries: wire.NodeHistorySeries{NodeID: id, Series: map[string][]wire.NodeHistoryPoint{
-			"cpu": {{TS: time.Unix(0, 0).UTC(), Value: 1, Max: 2}},
-		}},
-		Resolution: "raw",
-	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range []string{"node_id", "series", "from", "to", "resolution"} {
-		if _, ok := m[k]; !ok {
-			t.Errorf("missing key %q in %s", k, b)
+func TestHistoryBody(t *testing.T) {
+	c := rangeCtx(t, "metric=mem&step=5m")
+	id := uuid.MustParse(c.Param("id"))
+	at := time.Unix(0, 0).UTC()
+	s := chServer(&historyReader{series: map[uuid.UUID]map[string][]clickhouse.HistoryPoint{
+		id: {"cpu": {{TS: at, Value: 1, Max: 2}}},
+	}}, nil)
+	body := func(c echo.Context, handle echo.HandlerFunc) string {
+		t.Helper()
+		if err := handle(c); err != nil {
+			t.Fatal(err)
 		}
+		return strings.TrimSpace(c.Response().Writer.(*httptest.ResponseRecorder).Body.String())
 	}
-	if _, ok := m["clamped"]; ok {
-		t.Errorf("clamped must be omitted when false: %s", b)
+	node := `{"node_id":"` + id.String() + `",`
+	if got, want := body(c, s.handleHistory), node+`"metric":"mem","resolution":"5m0s","points":[]}`; got != want {
+		t.Errorf("one metric: %s, want %s", got, want)
 	}
 
-	old, _ := json.Marshal(wire.NodeHistoryResponse{NodeID: id, Metric: "cpu", Resolution: "raw", Points: []wire.NodeHistoryPoint{}})
-	if want := `{"node_id":"` + id.String() + `","metric":"cpu","resolution":"raw","points":[]}`; string(old) != want {
-		t.Errorf("old shape = %s, want %s", old, want)
+	series := node + `"series":{"cpu":[{"ts":"1970-01-01T00:00:00Z","value":1,"max":2}],"mem":[]}`
+	const window = `"from":"1970-01-01T00:00:00Z","to":"1970-01-01T01:00:00Z","resolution":"1m0s"`
+	c = rangeCtx(t, "metrics=cpu,mem&from=1970-01-01T00:00:00Z&to=1970-01-01T01:00:00Z")
+	c.SetParamValues(id.String())
+	if got, want := body(c, s.handleHistory), series+","+window+"}"; got != want {
+		t.Errorf("metric list: %s, want %s", got, want)
+	}
+	// A node with no points has no entry.
+	c = fleetCtx(t, "nodes="+uuid.NewString()+","+id.String()+"&metrics=cpu,mem&from=1970-01-01T00:00:00Z&to=1970-01-01T01:00:00Z")
+	if got, want := body(c, s.handleFleetHistory), "{"+window+`,"nodes":[`+series+"}]}"; got != want {
+		t.Errorf("fleet: %s, want %s", got, want)
 	}
 }

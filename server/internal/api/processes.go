@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	maxProcessPoints     = 300
 	defaultOffenderLimit = 40
 	maxOffenderLimit     = 50
 	defaultSnapLimit     = 20
@@ -41,8 +40,6 @@ func (s *Server) handleProcesses(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	r := s.parseRange(c, time.Hour)
-	r.NodeID = id
 	limit, err := offenderLimit(c.QueryParam("limit"))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -61,7 +58,14 @@ func (s *Server) handleProcesses(c echo.Context) error {
 	if err := s.requireCH(c); err != nil {
 		return err
 	}
-	procs, err := s.ch.TopProcesses(c.Request().Context(), r.RangeQuery, by, limit)
+	t, _ := authctx.TokenFrom(c)
+	from, to, now := rangeBounds(c, time.Hour)
+	from, clamped := s.query.Clamp(c.Request().Context(), t.OrgID, from, now)
+	if to.Before(from) {
+		to = from
+	}
+	r := clickhouse.RangeQuery{OrgID: t.OrgID, NodeID: id, From: from, To: to}
+	procs, err := s.ch.TopProcesses(c.Request().Context(), r, by, limit)
 	if err != nil {
 		return err
 	}
@@ -69,7 +73,7 @@ func (s *Server) handleProcesses(c echo.Context) error {
 		NodeID:    r.NodeID,
 		From:      r.From,
 		To:        r.To,
-		Clamped:   r.Clamped,
+		Clamped:   clamped,
 		Processes: make([]wire.TopProcess, 0, len(procs)),
 	}
 	for _, p := range procs {
@@ -80,7 +84,7 @@ func (s *Server) handleProcesses(c echo.Context) error {
 		})
 	}
 	if series > 0 && len(procs) > 0 {
-		if err := s.addProcessSeries(c, &out, r.RangeQuery, series); err != nil {
+		if err := s.addProcessSeries(c, &out, r, series); err != nil {
 			return err
 		}
 	}
@@ -175,43 +179,32 @@ func (s *Server) handleProcess(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "bad key")
 	}
-	r := s.parseRange(c, time.Hour)
-	r.NodeID = id
 	if err := s.requireCH(c); err != nil {
 		return err
 	}
-	ctx := c.Request().Context()
-	span, age := r.To.Sub(r.From), time.Since(r.From)
-	step := clickhouse.FitStep(span, age, max(historyStep(c), (span+maxProcessPoints-1)/maxProcessPoints))
-	cmd, repo, err := s.ch.ProcessInfo(ctx, r.OrgID, id, key, r.From, r.To)
-	if errors.Is(err, clickhouse.ErrNoProcess) {
+	t, _ := authctx.TokenFrom(c)
+	from, to, _ := rangeBounds(c, time.Hour)
+	h, err := s.query.ProcessHistory(c.Request().Context(), query.ProcessHistoryRequest{
+		OrgID: t.OrgID, NodeID: id, Key: key, From: from, To: to, Step: historyStep(c),
+	})
+	if errors.Is(err, query.ErrProcessNotFound) {
 		return echo.NewHTTPError(http.StatusNotFound, "process not found")
 	}
 	if err != nil {
 		return err
 	}
-	pts, err := s.ch.ProcessSeries(ctx, clickhouse.ProcSeriesQuery{RangeQuery: r.RangeQuery, Keys: []wire.ProcessKey{key}, Step: step})
-	if err != nil {
-		return err
-	}
 	out := wire.ProcessDetail{
-		NodeID: id, Key: key, Name: key.Name, Cmd: cmd, Repo: repo,
-		From: r.From, To: r.To, Resolution: resolution(step), Clamped: r.Clamped,
-		Points: make([]wire.ProcPoint, 0, len(pts[key])),
+		NodeID: id, Key: key, Name: key.Name, Cmd: h.Cmd, Repo: h.Repo,
+		From: h.From, To: h.To, Resolution: resolution(h.Step), Clamped: h.Clamped,
+		Points: make([]wire.ProcPoint, 0, len(h.Points)),
 	}
-	for _, p := range pts[key] {
+	for _, p := range h.Points {
 		out.Points = append(out.Points, wire.ProcPoint{TS: p.TS, CPUPct: p.CPUPct, RSS: p.RSS, IOBps: p.IOBps})
 	}
-	if time.Since(r.To) <= time.Hour {
-		f, ok, err := s.ch.ProcessFacts(ctx, r.OrgID, id, key, r.To)
-		if err != nil {
-			return err
-		}
-		if ok {
-			out.Facts = &wire.ProcessFacts{
-				SeenAt: f.SeenAt, PID: f.PID, PPID: f.PPID, Parent: f.Parent, User: f.User, Cwd: f.Cwd,
-				State: f.State, Threads: f.Threads, StartTS: f.StartTS, ListenTCP: f.ListenTCP, ListenUDP: f.ListenUDP,
-			}
+	if f := h.Facts; f != nil {
+		out.Facts = &wire.ProcessFacts{
+			SeenAt: f.SeenAt, PID: f.PID, PPID: f.PPID, Parent: f.Parent, User: f.User, Cwd: f.Cwd,
+			State: f.State, Threads: f.Threads, StartTS: f.StartTS, ListenTCP: f.ListenTCP, ListenUDP: f.ListenUDP,
 		}
 	}
 	return c.JSON(http.StatusOK, out)

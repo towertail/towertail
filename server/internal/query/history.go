@@ -12,29 +12,6 @@ import (
 	"github.com/towertail/towertail/server/store"
 )
 
-// HistoryRequest asks for one metric of one node. A zero To means now.
-type HistoryRequest struct {
-	OrgID, NodeID uuid.UUID
-	Metric        string
-	From, To      time.Time
-	Step          time.Duration
-}
-
-// History gives the points of one metric and the bucket of the points
-// (0 means one point for each sample). The plan clamps From. The bool is
-// true when it did.
-func (s *Service) History(ctx context.Context, r HistoryRequest) ([]clickhouse.HistoryPoint, time.Duration, bool, error) {
-	if s.ch == nil {
-		return nil, 0, false, ErrNoHistory
-	}
-	now := s.now().UTC()
-	from, to, clamped := s.clampRange(ctx, r.OrgID, r.From, r.To, now)
-	pts, bucket, err := s.ch.QueryHistory(ctx, clickhouse.HistoryQuery{
-		OrgID: r.OrgID, NodeID: r.NodeID, Metric: r.Metric, From: from, To: to, Step: r.Step,
-	})
-	return pts, bucket, clamped, err
-}
-
 // HistoryMultiRequest asks for many metrics of many nodes. A zero To means
 // now. With Previous, the result also holds the window of the same length
 // that ends at From.
@@ -54,7 +31,7 @@ type HistoryWindow struct {
 }
 
 // HistoryMultiResult is the points of the range. Bucket is the bucket of
-// the points. Clamped is true when the plan moved the start of a window.
+// the points (0 means one point for each sample). Clamped is true when the plan moved the start of a window.
 type HistoryMultiResult struct {
 	HistoryWindow
 	Bucket   time.Duration

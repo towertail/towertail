@@ -37,8 +37,7 @@ type fakeReader struct {
 	asked   []clickhouse.StatsQuery
 	since   time.Time
 
-	history     []clickhouse.HistoryPoint
-	gotHistory  clickhouse.HistoryQuery
+	history     []clickhouse.HistoryPoint // the points of the first metric of the first node
 	multi       map[uuid.UUID]map[string][]clickhouse.HistoryPoint
 	minute      map[uuid.UUID]map[string][]clickhouse.HistoryPoint
 	gotMinute   []clickhouse.HistoryMultiQuery
@@ -102,13 +101,11 @@ func (f *fakeReader) WindowStats(_ context.Context, q clickhouse.StatsQuery) ([]
 	return f.stats(q), nil
 }
 
-func (f *fakeReader) QueryHistory(_ context.Context, q clickhouse.HistoryQuery) ([]clickhouse.HistoryPoint, time.Duration, error) {
-	f.gotHistory = q
-	return f.history, time.Minute, nil
-}
-
 func (f *fakeReader) QueryHistoryMulti(_ context.Context, q clickhouse.HistoryMultiQuery) (map[uuid.UUID]map[string][]clickhouse.HistoryPoint, time.Duration, error) {
 	f.gotMulti = append(f.gotMulti, q)
+	if f.history != nil {
+		return map[uuid.UUID]map[string][]clickhouse.HistoryPoint{q.NodeIDs[0]: {q.Metrics[0]: f.history}}, time.Minute, nil
+	}
 	return f.multi, time.Minute, nil
 }
 
@@ -458,41 +455,19 @@ func TestResolveHost(t *testing.T) {
 	}
 }
 
-func TestServiceHistoryClamp(t *testing.T) {
-	day := 24 * time.Hour
-	r := &fakeReader{}
-	s := newService(r, nil, 1)
-	_, _, clamped, err := s.History(context.Background(), HistoryRequest{
-		OrgID: uuid.New(), NodeID: uuid.New(), Metric: "cpu", From: now.Add(-7 * day), To: now, Step: time.Minute,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !clamped || !r.gotHistory.From.Equal(now.Add(-day)) {
-		t.Fatalf("clamped = %v, from = %v; want true, %v", clamped, r.gotHistory.From, now.Add(-day))
-	}
-	_, _, clamped, _ = s.History(context.Background(), HistoryRequest{Metric: "cpu", From: now.Add(-time.Hour)})
-	if clamped || !r.gotHistory.To.Equal(now) {
-		t.Fatalf("inside plan: clamped = %v, to = %v", clamped, r.gotHistory.To)
-	}
-	if _, _, _, err := NewService(nil, fakeNodes(nil), nil, nil).History(context.Background(), HistoryRequest{}); !errors.Is(err, ErrNoHistory) {
-		t.Errorf("no ClickHouse: %v", err)
-	}
-}
-
 func TestServiceHistoryMultiClamp(t *testing.T) {
 	day := 24 * time.Hour
 	id := uuid.New()
 	r := &fakeReader{multi: map[uuid.UUID]map[string][]clickhouse.HistoryPoint{id: {"cpu": {{TS: now, Value: 1}}}}}
 	s := newService(r, nil, 10)
 	ctx := context.Background()
-	req := HistoryMultiRequest{OrgID: uuid.New(), NodeIDs: []uuid.UUID{id}, Metrics: []string{"cpu"}, From: now.Add(-20 * day), To: now, Step: time.Minute}
+	req := HistoryMultiRequest{OrgID: uuid.New(), NodeIDs: []uuid.UUID{id}, Metrics: []string{"cpu"}, From: now.Add(-20 * day), Step: time.Minute}
 
 	got, err := s.HistoryMulti(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Clamped || !got.From.Equal(now.Add(-10*day)) || len(got.Series[id]["cpu"]) != 1 || got.Previous != nil {
+	if !got.Clamped || !got.From.Equal(now.Add(-10*day)) || !got.To.Equal(now) || len(got.Series[id]["cpu"]) != 1 || got.Previous != nil {
 		t.Fatalf("clamp: %+v", got)
 	}
 

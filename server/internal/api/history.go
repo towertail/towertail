@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -26,13 +27,6 @@ type Limits interface {
 	MaxNodes(ctx context.Context, orgID uuid.UUID) int
 }
 
-// historyRange is the node and the range of a history request.
-type historyRange struct {
-	clickhouse.RangeQuery
-	// Clamped is true when the plan limit moved From later.
-	Clamped bool
-}
-
 // parseNodeID reads the :id of a node route.
 func parseNodeID(c echo.Context) (uuid.UUID, error) {
 	id, err := uuid.Parse(c.Param("id"))
@@ -55,24 +49,6 @@ func rangeBounds(c echo.Context, span time.Duration) (from, to, now time.Time) {
 		from = parseRangeBound(v, from)
 	}
 	return from, to, now
-}
-
-// parseRange reads from and to. The default range is the span up to
-// now. The plan limit clamps from. The caller sets NodeID.
-func (s *Server) parseRange(c echo.Context, span time.Duration) historyRange {
-	from, to, now := rangeBounds(c, span)
-	return s.clampRange(c, from, to, now)
-}
-
-// clampRange applies the plan limit of the token org to a range.
-func (s *Server) clampRange(c echo.Context, from, to, now time.Time) historyRange {
-	t, _ := authctx.TokenFrom(c)
-	r := historyRange{RangeQuery: clickhouse.RangeQuery{OrgID: t.OrgID, From: from, To: to}}
-	r.From, r.Clamped = s.query.Clamp(c.Request().Context(), t.OrgID, from, now)
-	if r.To.Before(r.From) {
-		r.To = r.From
-	}
-	return r
 }
 
 // requireCH answers 503 when ClickHouse is off or not ready.
@@ -182,6 +158,15 @@ func seriesOf(metrics []string, in map[string][]clickhouse.HistoryPoint) map[str
 	return out
 }
 
+// history reads the metrics of the nodes in the range from the service.
+func (s *Server) history(c echo.Context, ids []uuid.UUID, metrics []string, from, to time.Time) (query.HistoryMultiResult, error) {
+	t, _ := authctx.TokenFrom(c)
+	res, err := s.query.HistoryMulti(c.Request().Context(), query.HistoryMultiRequest{
+		OrgID: t.OrgID, NodeIDs: ids, Metrics: metrics, From: from, To: to, Step: historyStep(c),
+	})
+	return res, historyQueryError(err)
+}
+
 // handleHistory returns a time-bucketed aggregate for a single metric,
 // or for a list of metrics with "metrics=a,b".
 func (s *Server) handleHistory(c echo.Context) error {
@@ -189,78 +174,38 @@ func (s *Server) handleHistory(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	step := historyStep(c)
-	if v := c.QueryParam("metrics"); v != "" {
-		r := s.parseRange(c, time.Hour)
-		r.NodeID = id
-		return s.handleHistoryMulti(c, r, v, step)
-	}
-	metric := c.QueryParam("metric")
-	if metric == "" {
-		metric = "cpu"
+	metrics := []string{cmp.Or(c.QueryParam("metric"), "cpu")}
+	list := c.QueryParam("metrics")
+	if list != "" {
+		if metrics, err = parseMetricList(list, maxHistoryMetrics); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "bad metrics: "+err.Error())
+		}
 	}
 	if err := s.requireCH(c); err != nil {
 		return err
 	}
-	t, _ := authctx.TokenFrom(c)
 	from, to, _ := rangeBounds(c, time.Hour)
-	pts, res, clamped, err := s.query.History(c.Request().Context(), query.HistoryRequest{
-		OrgID: t.OrgID, NodeID: id, Metric: metric, From: from, To: to, Step: step,
-	})
+	res, err := s.history(c, []uuid.UUID{id}, metrics, from, to)
 	if err != nil {
-		return historyQueryError(err)
-	}
-	out := wire.NodeHistoryResponse{
-		NodeID:     id,
-		Metric:     metric,
-		Resolution: resolution(res),
-		Clamped:    clamped,
-		Points:     []wire.NodeHistoryPoint{},
-	}
-	for _, p := range pts {
-		out.Points = append(out.Points, wire.NodeHistoryPoint{TS: p.TS, Value: p.Value, Max: p.Max})
-	}
-	return c.JSON(http.StatusOK, out)
-}
-
-// handleHistoryMulti answers the "metrics" form of the node history.
-func (s *Server) handleHistoryMulti(c echo.Context, r historyRange, list string, step time.Duration) error {
-	metrics, err := parseMetricList(list, maxHistoryMetrics)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "bad metrics: "+err.Error())
-	}
-	if err := s.requireCH(c); err != nil {
 		return err
 	}
-	got, res, err := s.ch.QueryHistoryMulti(c.Request().Context(), clickhouse.HistoryMultiQuery{
-		OrgID:   r.OrgID,
-		NodeIDs: []uuid.UUID{r.NodeID},
-		Metrics: metrics,
-		From:    r.From,
-		To:      r.To,
-		Step:    step,
-	})
-	if err != nil {
-		return historyQueryError(err)
+	series := seriesOf(metrics, res.Series[id])
+	if list == "" {
+		return c.JSON(http.StatusOK, wire.NodeHistoryResponse{
+			NodeID:     id,
+			Metric:     metrics[0],
+			Resolution: resolution(res.Bucket),
+			Clamped:    res.Clamped,
+			Points:     series[metrics[0]],
+		})
 	}
 	return c.JSON(http.StatusOK, wire.NodeHistoryMultiResponse{
-		NodeHistorySeries: wire.NodeHistorySeries{NodeID: r.NodeID, Series: seriesOf(metrics, got[r.NodeID])},
-		From:              r.From,
-		To:                r.To,
-		Resolution:        resolution(res),
-		Clamped:           r.Clamped,
+		NodeHistorySeries: wire.NodeHistorySeries{NodeID: id, Series: series},
+		From:              res.From,
+		To:                res.To,
+		Resolution:        resolution(res.Bucket),
+		Clamped:           res.Clamped,
 	})
-}
-
-// parseFleetRange reads the range of a fleet request. A range longer
-// than 24 h is an error. The check uses the requested range, before the
-// plan limit.
-func (s *Server) parseFleetRange(c echo.Context) (historyRange, error) {
-	from, to, now := rangeBounds(c, defaultFleetRange)
-	if to.Sub(from) > maxFleetRange {
-		return historyRange{}, echo.NewHTTPError(http.StatusBadRequest, "range is longer than 24h")
-	}
-	return s.clampRange(c, from, to, now), nil
 }
 
 // handleFleetHistory returns the history of many metrics of many nodes.
@@ -274,34 +219,27 @@ func (s *Server) handleFleetHistory(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "bad metrics: "+err.Error())
 	}
-	r, err := s.parseFleetRange(c)
-	if err != nil {
-		return err
+	// The limit is on the requested range, before the plan limit.
+	from, to, _ := rangeBounds(c, defaultFleetRange)
+	if to.Sub(from) > maxFleetRange {
+		return echo.NewHTTPError(http.StatusBadRequest, "range is longer than 24h")
 	}
-	step := historyStep(c)
 	if err := s.requireCH(c); err != nil {
 		return err
 	}
-	got, res, err := s.ch.QueryHistoryMulti(c.Request().Context(), clickhouse.HistoryMultiQuery{
-		OrgID:   r.OrgID,
-		NodeIDs: ids,
-		Metrics: metrics,
-		From:    r.From,
-		To:      r.To,
-		Step:    step,
-	})
+	res, err := s.history(c, ids, metrics, from, to)
 	if err != nil {
-		return historyQueryError(err)
+		return err
 	}
 	out := wire.FleetHistoryResponse{
-		From:       r.From,
-		To:         r.To,
-		Resolution: resolution(res),
-		Clamped:    r.Clamped,
+		From:       res.From,
+		To:         res.To,
+		Resolution: resolution(res.Bucket),
+		Clamped:    res.Clamped,
 		Nodes:      []wire.NodeHistorySeries{},
 	}
 	for _, id := range ids {
-		if series, ok := got[id]; ok {
+		if series, ok := res.Series[id]; ok {
 			out.Nodes = append(out.Nodes, wire.NodeHistorySeries{NodeID: id, Series: seriesOf(metrics, series)})
 		}
 	}

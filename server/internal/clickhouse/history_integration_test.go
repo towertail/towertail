@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,7 @@ func TestHistoryTiers(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	org, node := uuid.New(), uuid.New()
+	org, node, other := uuid.New(), uuid.New(), uuid.New()
 	end := time.Now().UTC().Truncate(time.Hour)
 	start := end.Add(-2 * time.Hour)
 	var bundles []IngestBundle
@@ -34,12 +36,13 @@ func TestHistoryTiers(t *testing.T) {
 			cpu = 60
 		}
 		bundles = append(bundles, IngestBundle{
-			Sample: SampleRow{TS: ts, OrgID: org, NodeID: node, SchemaV: 1, CPUPct: cpu, MemUsed: 1, MemTotal: 4, Errors: []string{}},
+			Sample: SampleRow{TS: ts, OrgID: org, NodeID: node, SchemaV: 1, CPUPct: cpu, MemUsed: 1, MemTotal: 4,
+				NetRxBps: 10, NetTxBps: 20, DiskReadBps: 30, DiskWriteBps: 40, Errors: []string{}},
 			Disks: []DiskRow{
 				{TS: ts, OrgID: org, NodeID: node, Mount: "/", FS: "ext4", Used: uint64(i), Total: 1000},
 				{TS: ts, OrgID: org, NodeID: node, Mount: "/data", FS: "xfs", Used: 5, Total: 10},
 			},
-		})
+		}, IngestBundle{Sample: SampleRow{TS: ts, OrgID: org, NodeID: other, SchemaV: 1, CPUPct: 5, MemTotal: 4, Errors: []string{}}})
 	}
 	if err := client.insert(ctx, bundles); err != nil {
 		t.Fatalf("insert: %v", err)
@@ -60,11 +63,27 @@ func TestHistoryTiers(t *testing.T) {
 		{"1h by day", end.Add(-60 * 24 * time.Hour), 24 * time.Hour, 24 * time.Hour, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pts, res, err := client.QueryHistory(ctx, HistoryQuery{
-				OrgID: org, NodeID: node, Metric: "cpu", From: tc.from, To: end.Add(-time.Millisecond), Step: tc.step,
+			want := map[string]float64{"mem": 0.25, "net_rx": 10, "net_tx": 20, "disk_read": 30, "disk_write": 40}
+			got, res, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
+				OrgID: org, NodeIDs: []uuid.UUID{node, other}, Metrics: append(slices.Collect(maps.Keys(want)), "cpu"),
+				From: tc.from, To: end.Add(-time.Millisecond), Step: tc.step,
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			pts := got[node]["cpu"]
+			for m, v := range want {
+				if n := len(got[node][m]); n != len(pts) {
+					t.Errorf("%s: %d points, want %d", m, n, len(pts))
+				}
+				for _, p := range got[node][m] {
+					if math.Abs(p.Value-v) > 0.001 || math.Abs(p.Max-v) > 0.001 {
+						t.Fatalf("%s: %+v, want %v", m, p, v)
+					}
+				}
+			}
+			if o := got[other]["cpu"]; len(o) != len(pts) || len(o) == 0 || math.Abs(o[0].Value-5) > 0.01 {
+				t.Errorf("other node: %d points, want %d of 5", len(o), len(pts))
 			}
 			if res != tc.res {
 				t.Errorf("resolution = %v, want %v", res, tc.res)
@@ -86,11 +105,6 @@ func TestHistoryTiers(t *testing.T) {
 		})
 	}
 
-	mem, _, err := client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: node, Metric: "mem", From: start, To: end, Step: time.Hour})
-	if err != nil || len(mem) == 0 || math.Abs(mem[0].Value-0.25) > 0.001 {
-		t.Fatalf("mem = %v, err %v, want 0.25", mem, err)
-	}
-
 	disks, bucket, err := client.DiskHistory(ctx, RangeQuery{OrgID: org, NodeID: node, From: start, To: end})
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +120,7 @@ func TestHistoryTiers(t *testing.T) {
 		t.Fatalf("disk points = %v, want 120 for each mount", mounts)
 	}
 	// The last value of the bucket wins.
-	if last := disks[119]; last.Mount != "/" || last.Used != uint64(len(bundles)-1) || last.FS != "ext4" {
+	if last := disks[119]; last.Mount != "/" || last.Used != uint64(len(bundles)/2-1) || last.FS != "ext4" {
 		t.Fatalf("last / point = %+v", last)
 	}
 }
@@ -338,88 +352,6 @@ func TestTopProcessesOldShortWindow(t *testing.T) {
 	}
 	if len(top) != 3 || top[0].Name != "p3" {
 		t.Fatalf("top = %+v, want 3 rows from procs_top_1m", top)
-	}
-}
-
-// The multi query gives the same points as the single query, for each
-// metric and each tier.
-func TestQueryHistoryMultiMatchesSingle(t *testing.T) {
-	t.Parallel()
-	client, cleanup := startClickHouse(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	org, node, other := uuid.New(), uuid.New(), uuid.New()
-	end := time.Now().UTC().Truncate(time.Hour)
-	start := end.Add(-2 * time.Hour)
-	var bundles []IngestBundle
-	for i, ts := 0, start; ts.Before(end); i, ts = i+1, ts.Add(10*time.Second) {
-		for _, n := range []uuid.UUID{node, other} {
-			bundles = append(bundles, IngestBundle{Sample: SampleRow{
-				TS: ts, OrgID: org, NodeID: n, SchemaV: 1, CPUPct: float32(i % 100), MemUsed: uint64(1 + i%3), MemTotal: 4,
-				NetRxBps: uint64(i), NetTxBps: uint64(2 * i), DiskReadBps: uint64(3 * i), DiskWriteBps: uint64(4 * i),
-				ProcsTotal: uint32(100 + i%7), CPULoad1: float32(i%5) / 2, Errors: []string{},
-			}})
-		}
-	}
-	if err := client.insert(ctx, bundles); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-
-	all := []string{"cpu", "mem", "net_rx", "net_tx", "disk_read", "disk_write", "procs", "load_1"}
-	for _, tc := range []struct {
-		name    string
-		from    time.Time
-		step    time.Duration
-		metrics []string
-	}{
-		{"raw", end.Add(-time.Hour), 0, all},
-		{"raw by step", end.Add(-time.Hour), 5 * time.Minute, all},
-		{"1m", end.Add(-2 * 24 * time.Hour), time.Minute, all},
-		{"5m", end.Add(-10 * 24 * time.Hour), 0, all},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			to := end.Add(-time.Millisecond)
-			multi, res, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
-				OrgID: org, NodeIDs: []uuid.UUID{node, other}, Metrics: tc.metrics, From: tc.from, To: to, Step: tc.step,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, n := range []uuid.UUID{node, other} {
-				for _, m := range tc.metrics {
-					single, sres, err := client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: n, Metric: m, From: tc.from, To: to, Step: tc.step})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if sres != res {
-						t.Errorf("%s: resolution %v, want %v", m, res, sres)
-					}
-					got := multi[n][m]
-					if len(got) == 0 || len(got) != len(single) {
-						t.Fatalf("%s: %d points, want %d", m, len(got), len(single))
-					}
-					for i := range got {
-						if !got[i].TS.Equal(single[i].TS) || math.Abs(got[i].Value-single[i].Value) > 1e-9 || math.Abs(got[i].Max-single[i].Max) > 1e-9 {
-							t.Fatalf("%s point %d: %+v, want %+v", m, i, got[i], single[i])
-						}
-					}
-				}
-			}
-		})
-	}
-
-	_, _, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
-		OrgID: org, NodeIDs: []uuid.UUID{node}, Metrics: []string{"procs"}, From: end.Add(-2 * 24 * time.Hour), To: end, Step: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("procs on 1m tier: %v", err)
-	}
-	_, _, err = client.QueryHistoryMulti(ctx, HistoryMultiQuery{
-		OrgID: org, NodeIDs: []uuid.UUID{node}, Metrics: []string{"cpu", "nope"}, From: end.Add(-2 * 24 * time.Hour), To: end, Step: time.Minute,
-	})
-	if !errors.Is(err, ErrUnknownMetric) {
-		t.Fatalf("unknown metric: err = %v, want ErrUnknownMetric", err)
 	}
 }
 
@@ -1508,7 +1440,7 @@ func TestQueryHistoryMultiFamilies(t *testing.T) {
 	insertHealthSamples(t, client, org, linux, mac, end)
 
 	got, res, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{
-		OrgID: org, NodeIDs: []uuid.UUID{linux}, Metrics: []string{"cpu", "zombies", "load"},
+		OrgID: org, NodeIDs: []uuid.UUID{linux, mac}, Metrics: []string{"cpu", "zombies", "load"},
 		From: end.Add(-2 * 24 * time.Hour), To: end.Add(-time.Millisecond), Step: time.Minute,
 	})
 	if err != nil {
@@ -1523,15 +1455,9 @@ func TestQueryHistoryMultiFamilies(t *testing.T) {
 			t.Errorf("%s: %d points, first %+v, want 120 points of %v", m, len(pts), pts, v)
 		}
 	}
-	// The single metric query reads the same table.
-	one, _, err := client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: linux, Metric: "zombies", From: end.Add(-2 * 24 * time.Hour), To: end.Add(-time.Millisecond), Step: time.Minute})
-	if err != nil || len(one) != 120 {
-		t.Errorf("single zombies: %d points, %v", len(one), err)
-	}
 	// The mac node has no zombies: no points and no error.
-	one, _, err = client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: mac, Metric: "zombies", From: end.Add(-2 * 24 * time.Hour), To: end.Add(-time.Millisecond), Step: time.Minute})
-	if err != nil || len(one) != 0 {
-		t.Errorf("mac zombies: %d points, %v", len(one), err)
+	if n := len(got[mac]["zombies"]); n != 0 {
+		t.Errorf("mac zombies: %d points, want 0", n)
 	}
 }
 

@@ -57,11 +57,16 @@ func (readyComponent) Start(context.Context) error { return nil }
 func (readyComponent) Stop(context.Context) error  { return nil }
 func (readyComponent) Ready() bool                 { return true }
 
-func TestHandleProcessesAtClamped(t *testing.T) {
+// chServer is a server with a ready ClickHouse. The reads of the query
+// service go to rd. The client has no connection: a direct query panics.
+func chServer(rd query.Reader, limits query.Limits) *Server {
 	rt := runtime.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	rt.Register(readyComponent{})
-	// The empty client has no connection: a query would panic.
-	s := &Server{ch: &clickhouse.Client{}, runtime: rt, query: query.NewService(nil, nil, fixedLimits(7), nil)}
+	return &Server{ch: &clickhouse.Client{}, runtime: rt, query: query.NewService(rd, nil, limits, nil)}
+}
+
+func TestHandleProcessesAtClamped(t *testing.T) {
+	s := chServer(nil, fixedLimits(7))
 	req := httptest.NewRequest(http.MethodGet, "/v1/nodes/x/processes/at?ts=now-720h", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)
@@ -192,14 +197,12 @@ func (r *snapReader) ProcessesAt(_ context.Context, q clickhouse.SnapshotQuery) 
 // TestServiceProcessesAtMatchesREST checks the body of the route after
 // the read moved to the query service.
 func TestServiceProcessesAtMatchesREST(t *testing.T) {
-	rt := runtime.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	rt.Register(readyComponent{})
 	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	start := at.Add(-time.Hour)
 	rd := &snapReader{snap: clickhouse.Snapshot{TS: at, Tier: "raw", Total: 40, Procs: []clickhouse.SnapshotProc{
 		{CmdHash: 5, PID: 7, PPID: 1, Name: "api", Cmd: "api -x", User: "app", CPUPct: 12.5, RSS: 1024, Threads: 3, State: "S", StartTS: &start},
 	}}}
-	s := &Server{ch: &clickhouse.Client{}, runtime: rt, query: query.NewService(rd, nil, nil, nil)}
+	s := chServer(rd, nil)
 	node, org := uuid.New(), uuid.New()
 	req := httptest.NewRequest(http.MethodGet, "/v1/nodes/x/processes/at?by=mem&limit=5", nil)
 	rec := httptest.NewRecorder()

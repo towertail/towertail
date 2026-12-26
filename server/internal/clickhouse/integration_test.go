@@ -225,7 +225,8 @@ func TestMigrationsMarkBaseline(t *testing.T) {
 		t.Fatalf("versions = %v, want 0, 1, 2, ...", got)
 	}
 	// samples_1h gets the old rows from samples_5m.
-	pts, _, err := client.QueryHistory(ctx, HistoryQuery{OrgID: org, NodeID: node, Metric: "cpu", From: ts.Add(-60 * 24 * time.Hour), To: ts.Add(time.Hour)})
+	hist, _, err := client.QueryHistoryMulti(ctx, HistoryMultiQuery{OrgID: org, NodeIDs: []uuid.UUID{node}, Metrics: []string{"cpu"}, From: ts.Add(-60 * 24 * time.Hour), To: ts.Add(time.Hour)})
+	pts := hist[node]["cpu"]
 	if err != nil || len(pts) != 1 || pts[0].Value != 40 || pts[0].Max != 60 {
 		t.Fatalf("samples_1h = %+v, err %v", pts, err)
 	}

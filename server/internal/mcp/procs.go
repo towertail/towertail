@@ -276,6 +276,11 @@ func (s *Server) processHistory(ctx context.Context, _ *sdk.CallToolRequest, in 
 	if err != nil {
 		return nil, ProcessHistoryOut{}, s.toolError("process_history", err)
 	}
+	startKey := clickhouse.ProcStartKey{NodeID: node.ID, Key: key}
+	starts, err := s.q.ProcessStarts(ctx, orgID, []clickhouse.ProcStartKey{startKey}, h.To)
+	if err != nil {
+		return nil, ProcessHistoryOut{}, s.toolError("process_history", err)
+	}
 	out := ProcessHistoryOut{
 		Host: node.DisplayName, Key: key.String(), Name: key.Name, Command: h.Cmd, Repo: h.Repo,
 		From: ts(h.From), To: ts(h.To), Resolution: resolutionText(h.Step), Clamped: h.Clamped,
@@ -287,7 +292,7 @@ func (s *Server) processHistory(ctx context.Context, _ *sdk.CallToolRequest, in 
 		}
 	}
 	p := Process{}
-	p.addStart(h.Start, h.To)
+	p.addStart(starts[startKey], h.To)
 	out.StartedAt, out.FirstSeen, out.RunSeconds, out.StartExact = p.StartedAt, p.FirstSeen, p.RunSeconds, p.StartExact
 	return nil, out, nil
 }

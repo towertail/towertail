@@ -175,11 +175,12 @@ func shorten(s string, n int) string {
 }
 
 // ProcessHistoryRequest asks for the points of one process. A MaxPoints of
-// 0 gives 300.
+// 0 gives 300. The points are Step or more apart.
 type ProcessHistoryRequest struct {
 	OrgID, NodeID uuid.UUID
 	Key           wire.ProcessKey
 	From, To      time.Time
+	Step          time.Duration
 	MaxPoints     int
 }
 
@@ -193,10 +194,9 @@ type ProcessHistory struct {
 	Repo     string
 	Points   []clickhouse.ProcPoint
 	Facts    *clickhouse.ProcFacts
-	Start    ProcStart
 }
 
-// ProcessHistory gives the points, the facts and the start of a process.
+// ProcessHistory gives the points and the facts of a process.
 // The plan clamps From. A process with no row in the range gives
 // ErrProcessNotFound.
 func (s *Service) ProcessHistory(ctx context.Context, r ProcessHistoryRequest) (ProcessHistory, error) {
@@ -211,7 +211,7 @@ func (s *Service) ProcessHistory(ctx context.Context, r ProcessHistoryRequest) (
 	from, to, clamped := s.clampRange(ctx, r.OrgID, r.From, r.To, now)
 	span := to.Sub(from)
 	out := ProcessHistory{From: from, To: to, Clamped: clamped}
-	out.Step = clickhouse.FitStep(span, now.Sub(from), (span+time.Duration(maxPoints)-1)/time.Duration(maxPoints))
+	out.Step = clickhouse.FitStep(span, now.Sub(from), max(r.Step, (span+time.Duration(maxPoints)-1)/time.Duration(maxPoints)))
 	var err error
 	out.Cmd, out.Repo, err = s.ch.ProcessInfo(ctx, r.OrgID, r.NodeID, r.Key, from, to)
 	if errors.Is(err, clickhouse.ErrNoProcess) {
@@ -236,11 +236,5 @@ func (s *Service) ProcessHistory(ctx context.Context, r ProcessHistoryRequest) (
 			out.Facts = &f
 		}
 	}
-	key := clickhouse.ProcStartKey{NodeID: r.NodeID, Key: r.Key}
-	starts, err := s.ProcessStarts(ctx, r.OrgID, []clickhouse.ProcStartKey{key}, to)
-	if err != nil {
-		return ProcessHistory{}, err
-	}
-	out.Start = starts[key]
 	return out, nil
 }

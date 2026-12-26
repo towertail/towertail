@@ -93,10 +93,13 @@ func (s *Service) ExplainChange(ctx context.Context, r ChangeRequest) (ChangeRep
 		return out, nil
 	}
 	step := ((to.Sub(from)/changeBuckets + time.Second - 1) / time.Second) * time.Second
-	pts, bucket, err := s.ch.QueryHistory(ctx, clickhouse.HistoryQuery{OrgID: r.OrgID, NodeID: r.NodeID, Metric: r.Metric, From: from, To: to, Step: step})
+	series, bucket, err := s.ch.QueryHistoryMulti(ctx, clickhouse.HistoryMultiQuery{
+		OrgID: r.OrgID, NodeIDs: []uuid.UUID{r.NodeID}, Metrics: []string{r.Metric}, From: from, To: to, Step: step,
+	})
 	if err != nil {
 		return ChangeReport{}, err
 	}
+	pts := series[r.NodeID][r.Metric]
 	out.Bucket = bucket
 	values := make([]float64, len(pts))
 	for i, p := range pts {

@@ -21,17 +21,6 @@ type HistoryPoint struct {
 	Max   float64
 }
 
-// HistoryQuery parameters.
-type HistoryQuery struct {
-	OrgID    uuid.UUID
-	NodeID   uuid.UUID
-	Metric   string // "cpu" | "mem" | "net_rx" | "net_tx" | "disk_read" | "disk_write"
-	From, To time.Time
-	// Step groups the points. A step smaller than the bucket of the tier
-	// gives the points of the tier.
-	Step time.Duration
-}
-
 // ErrUnknownMetric is returned for a metric that has no column.
 var ErrUnknownMetric = errors.New("clickhouse: unknown metric")
 
@@ -103,46 +92,6 @@ func historyTier(span, age time.Duration) tier {
 	return bySpan
 }
 
-// QueryHistory returns the points of one metric in the range, and the
-// bucket of the points (0 means one point for each sample). The tier
-// comes from the range, and the step groups the points of the tier.
-func (c *Client) QueryHistory(ctx context.Context, q HistoryQuery) ([]HistoryPoint, time.Duration, error) {
-	t := historyTier(q.To.Sub(q.From), time.Since(q.From))
-	family, err := metricFamily(t, q.Metric)
-	if err != nil {
-		return nil, 0, err
-	}
-	sql, err := c.historySQL(t, family, []string{q.Metric}, q.Step, false)
-	if err != nil {
-		return nil, 0, err
-	}
-	rows, err := c.conn.Query(ctx, sql, q.OrgID, q.NodeID, q.From, q.To)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	var out []HistoryPoint
-	for rows.Next() {
-		var (
-			ts   time.Time
-			v, m *float64
-		)
-		if err := rows.Scan(&ts, &v, &m); err != nil {
-			return nil, 0, err
-		}
-		if v == nil {
-			continue
-		}
-		p := HistoryPoint{TS: ts, Value: *v, Max: *v}
-		if m != nil {
-			p.Max = *m
-		}
-		out = append(out, p)
-	}
-	return out, t.resolution(q.Step), rows.Err()
-}
-
 // HistoryMultiQuery asks for many metrics of many nodes of one org.
 type HistoryMultiQuery struct {
 	OrgID    uuid.UUID
@@ -157,11 +106,12 @@ type HistoryMultiQuery struct {
 var ErrNoRollup = errors.New("clickhouse: metric has no rollup for this range")
 
 // QueryHistoryMulti returns the points of each metric of each node in
-// the range, and the bucket of the points. A node of another org, or a
-// node with no points, has no entry. A bucket with no value of a metric
-// has no point of that metric. The tier rules are the same as in
-// QueryHistory. On a rollup tier, the metrics of each family come from
-// their own table, so the query runs once for each family.
+// the range, and the bucket of the points (0 means one point for each
+// sample). The tier comes from the range, and the step groups the points
+// of the tier. A node of another org, or a node with no points, has no
+// entry. A bucket with no value of a metric has no point of that metric.
+// On a rollup tier, the metrics of each family come from their own table,
+// so the query runs once for each family.
 func (c *Client) QueryHistoryMulti(ctx context.Context, q HistoryMultiQuery) (map[uuid.UUID]map[string][]HistoryPoint, time.Duration, error) {
 	t := historyTier(q.To.Sub(q.From), time.Since(q.From))
 	out, err := c.queryTier(ctx, t, q)
@@ -208,18 +158,12 @@ func (c *Client) queryTier(ctx context.Context, t tier, q HistoryMultiQuery) (ma
 // queryFamily runs the query of the metrics of one family and adds the
 // points to out.
 func (c *Client) queryFamily(ctx context.Context, t tier, family string, metrics []string, q HistoryMultiQuery, out map[uuid.UUID]map[string][]HistoryPoint) error {
-	sql, err := c.historySQL(t, family, metrics, q.Step, true)
+	sql, err := c.historySQL(t, family, metrics, q.Step)
 	if err != nil {
 		return err
 	}
-	rows, err := c.conn.Query(ctx, sql, q.OrgID, q.NodeIDs, q.From, q.To)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
 	vals := make([]*float64, 2*len(metrics))
-	for rows.Next() {
+	return c.eachRow(ctx, sql, []any{q.OrgID, q.NodeIDs, q.From, q.To}, func(rows driver.Rows) error {
 		var (
 			id uuid.UUID
 			ts time.Time
@@ -247,8 +191,8 @@ func (c *Client) queryFamily(ctx context.Context, t tier, family string, metrics
 			}
 			series[m] = append(series[m], p)
 		}
-	}
-	return rows.Err()
+		return nil
+	})
 }
 
 // resolution is the bucket of the points for the step.
@@ -438,10 +382,8 @@ func metricExprs(t tier, metric string, group bool) (v, m string, err error) {
 }
 
 // historySQL builds the query of the metrics of one family. Each metric
-// gives a value and a max column (v0, m0, v1, ...). Both can be null. With
-// multiNode, the rows also have the node_id and the node_id filter is a
-// list.
-func (c *Client) historySQL(t tier, family string, metrics []string, step time.Duration, multiNode bool) (string, error) {
+// gives a value and a max column (v0, m0, v1, ...). Both can be null.
+func (c *Client) historySQL(t tier, family string, metrics []string, step time.Duration) (string, error) {
 	ts := t.ts
 	res := t.resolution(step)
 	group := res > t.bucket
@@ -462,16 +404,12 @@ func (c *Client) historySQL(t tier, family string, metrics []string, step time.D
 		}
 		cols = append(cols, fmt.Sprintf("toNullable(toFloat64(%s)) AS v%d, toNullable(toFloat64(%s)) AS m%d", v, i, m, i))
 	}
-	sel, where, groupBy, orderBy := "", "node_id = ?", "t", "t"
-	if multiNode {
-		sel, where, groupBy, orderBy = "node_id, ", "node_id IN ?", "node_id, t", "node_id, t"
-	}
-	sql := fmt.Sprintf("SELECT %s%s AS t, %s FROM %s WHERE org_id = ? AND %s AND %s BETWEEN ? AND ?",
-		sel, ts, strings.Join(cols, ", "), c.table(t.tableOf(family)), where, t.ts)
+	sql := fmt.Sprintf("SELECT node_id, %s AS t, %s FROM %s WHERE org_id = ? AND node_id IN ? AND %s BETWEEN ? AND ?",
+		ts, strings.Join(cols, ", "), c.table(t.tableOf(family)), t.ts)
 	if group {
-		sql += " GROUP BY " + groupBy
+		sql += " GROUP BY node_id, t"
 	}
-	return sql + " ORDER BY " + orderBy, nil
+	return sql + " ORDER BY node_id, t", nil
 }
 
 // NodeLatest is the newest sample values of a node.
