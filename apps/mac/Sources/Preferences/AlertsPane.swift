@@ -8,7 +8,6 @@ struct AlertsPane: View {
     @Environment(ServerSettings.self) private var settings
     @Environment(ServerStore.self) private var serverStore
     @Environment(NodeStore.self) private var nodeStore
-    @Environment(\.backend) private var backend
     @State private var showMoreHealth: Bool
 
     init(onShowServer: @escaping (UUID) -> Void, showMoreHealth: Bool = false) {
@@ -247,8 +246,7 @@ struct AlertsPane: View {
             muted: Binding(get: { settings.mutedSignals.contains(m) }, set: {
                 settings.mutedSignals.set(m, muted: $0)
                 settings.persist()
-            }),
-            unsupported: backend is RemoteBackend
+            })
         )
     }
 

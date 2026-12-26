@@ -12,7 +12,7 @@ struct ServerCardView: View {
     @Environment(CloudSession.self) private var cloud: CloudSession?
     @State private var terminalError: String?
 
-    /// Per-render bundle of node metadata + backend mutations. Re-derived
+    /// Per-render bundle of node metadata and the snooze action. Re-derived
     /// each body invocation so changes to NodeStore (favorite toggled
     /// elsewhere, snooze cleared) flow through naturally.
     private var model: ServerCardModel {
@@ -216,7 +216,7 @@ struct ServerCardView: View {
             .disabled(node == nil)
             Button {
                 if let n = node {
-                    model.toggleFavorite(id: n.id, currentlyFavorite: n.favorite)
+                    nodeStore.setFavorite(id: n.id, favorite: !n.favorite)
                 }
             } label: {
                 Image(systemName: model.isFavorite ? "star.fill" : "star")

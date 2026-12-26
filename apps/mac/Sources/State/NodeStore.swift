@@ -61,18 +61,6 @@ final class NodeStore {
         }
     }
 
-    func setEnabled(id: UUID, enabled: Bool) {
-        if let i = nodes.firstIndex(where: { $0.id == id }) {
-            nodes[i].enabled = enabled
-            persist()
-            Logger.shared.info(
-                "server: \(enabled ? "enabled" : "disabled")",
-                category: "servers",
-                hostID: id, host: nodes[i].displayName
-            )
-        }
-    }
-
     /// Sets the node's snooze expiry (or clears it with `nil`). Persists
     /// immediately so an app restart doesn't un-snooze — a user quieting a
     /// noisy disk and getting re-buzzed within minutes would be worse than
@@ -139,13 +127,6 @@ final class NodeStore {
     func replaceAllFromDisk() {
         let s = SettingsPersistence.load(from: url)
         self.nodes = s.nodes.isEmpty ? [Node.localMac()] : s.nodes
-    }
-
-    /// Replaces the entire node list with `newNodes` without touching
-    /// local disk. Remote mode uses this when the server is the source
-    /// of truth — persisting would fight the `node_updated` WS stream.
-    func replaceAll(with newNodes: [Node]) {
-        self.nodes = newNodes
     }
 
     func node(withId id: UUID) -> Node? {

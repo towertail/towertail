@@ -19,7 +19,7 @@ struct StreamEvent: Decodable, Equatable, Sendable {
 enum StreamMessage {
     case sample(UUID, Sample)
     case nodeUpdated(RemoteNode)
-    case settingsUpdated(RemoteServerSettings)
+    case settingsUpdated
     case diskScan(DiskScanJob)
     /// `cleanup_plan_updated`: a notification only. It approves nothing.
     case cleanupPlan(CleanupPlan)
@@ -62,8 +62,7 @@ enum StreamMessage {
             struct Wrap: Decodable { let node: RemoteNode }
             return (try? decoder.decode(Wrap.self, from: data)).map { .nodeUpdated($0.node) } ?? .other
         case "settings_updated":
-            struct Wrap: Decodable { let settings: RemoteServerSettings }
-            return (try? decoder.decode(Wrap.self, from: data)).map { .settingsUpdated($0.settings) } ?? .other
+            return .settingsUpdated
         case "disk_scan_updated":
             struct Wrap: Decodable { let job: DiskScanJob }
             return (try? decoder.decode(Wrap.self, from: data)).map { .diskScan($0.job) } ?? .other

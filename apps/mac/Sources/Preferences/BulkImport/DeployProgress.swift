@@ -9,8 +9,6 @@ struct DeployProgress: View {
     @Binding var keepFailedAsDisabled: Bool
     let nodeStore: NodeStore
 
-    @Environment(\.backend) private var backend
-
     @State private var running: Bool = false
     @State private var started: Bool = false
     @State private var committedIDs: Set<UUID> = []
@@ -210,21 +208,20 @@ struct DeployProgress: View {
         }
     }
 
-    /// Append the row's node via the backend exactly once, even if the
+    /// Append the row's node exactly once, even if the
     /// user hits Retry several times or we end up re-queuing.
     @MainActor
     private func commit(id: UUID, enabled: Bool) {
         guard !committedIDs.contains(id),
               let row = rows.first(where: { $0.id == id }) else { return }
         let node = enabled ? row.toNode() : row.toDisabledNode()
-        let b = backend
-        Task { try? await b?.addNode(node) }
+        nodeStore.add(node)
         committedIDs.insert(id)
     }
 
     /// After deploy finishes, write out any failed rows as disabled nodes
-    /// if the user opted in. Bulk paths use `addNodes` so NodeStore
-    /// persists once and the UI doesn't flash through intermediate states.
+    /// if the user opted in. `addMany` persists once, so the UI doesn't
+    /// flash through intermediate states.
     @MainActor
     private func commitFailedAsDisabled() {
         guard keepFailedAsDisabled else { return }
@@ -235,8 +232,7 @@ struct DeployProgress: View {
             committedIDs.insert(row.id)
         }
         guard !pending.isEmpty else { return }
-        let b = backend
-        Task { try? await b?.addNodes(pending) }
+        nodeStore.addMany(pending)
     }
 
     // MARK: - Status helpers

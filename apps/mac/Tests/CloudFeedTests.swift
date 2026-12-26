@@ -33,7 +33,7 @@ final class CloudFeedTests: XCTestCase {
     }
 
     private func serveNodes(_ list: [Node]) {
-        let payload = (try? JSONEncoder().encode(list.map { $0.toRemote(global: .defaults) })) ?? Data()
+        let payload = (try? JSONEncoder().encode(list.map { $0.toRemote() })) ?? Data()
         server.on("GET", "/v1/nodes") { _ in .json(200, payload) }
         server.on("GET", "/v1/alerts") { _ in .json(200, Data("{\"alerts\":[]}".utf8)) }
     }
@@ -365,15 +365,8 @@ final class CloudFeedTests: XCTestCase {
         let node = Node(displayName: "web", kind: .ssh, sshUser: "u", sshHost: "h", cloud: CloudLink(enrolledAt: Date()))
         serveNodes([node])
         try await connect()
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        let settings = try enc.encode(RemoteServerSettings(
-            thresholds: .defaults, localPollingIntervalSeconds: 2, sshPollingIntervalSeconds: 10,
-            notificationsEnabled: true, notifyWarn: true, notifyCritical: true, notifyDebounceSeconds: 90,
-            autoUpdateSamplersEnabled: true, postWakeGraceSeconds: 15))
-        let frame = #"{"type":"settings_updated","settings":"# + String(decoding: settings, as: UTF8.self) + "}"
         let before = rulesFetches()
-        server.sendToAllWebSockets(text: frame)
+        server.sendToAllWebSockets(text: #"{"type":"settings_updated","settings":{"notifyDebounceSeconds":90}}"#)
         try await waitFor { self.rulesFetches() > before }
     }
 
@@ -387,7 +380,7 @@ final class CloudFeedTests: XCTestCase {
         await rules.refresh()
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        let remote = try enc.encode(node.toRemote(global: .defaults))
+        let remote = try enc.encode(node.toRemote())
         let frame = #"{"type":"node_updated","node":"# + String(decoding: remote, as: UTF8.self) + "}"
         let before = rulesFetches()
         for _ in 0..<4 { server.sendToAllWebSockets(text: frame) }
@@ -462,7 +455,7 @@ final class CloudFeedTests: XCTestCase {
         var enrolled = node
         enrolled.tags = []
         serveNodes([enrolled])
-        let stored = try JSONEncoder().encode(enrolled.toRemote(global: .defaults))
+        let stored = try JSONEncoder().encode(enrolled.toRemote())
         server.on("GET", "/v1/nodes/\(node.id.uuidString)") { _ in .json(200, stored) }
         server.on("PUT", "/v1/nodes/\(node.id.uuidString)") { req in .json(200, req.body) }
         let puts = { self.server.captured.filter { $0.method == "PUT" } }
@@ -495,7 +488,7 @@ final class CloudFeedTests: XCTestCase {
         var enrolled = node
         enrolled.tags = []
         serveNodes([enrolled])
-        let stored = try JSONEncoder().encode(enrolled.toRemote(global: .defaults))
+        let stored = try JSONEncoder().encode(enrolled.toRemote())
         server.on("GET", "/v1/nodes/\(node.id.uuidString)") { _ in .json(200, stored) }
         server.on("PUT", "/v1/nodes/\(node.id.uuidString)") { _ in .json(403, Data(#"{"error":"forbidden"}"#.utf8)) }
 
@@ -517,7 +510,7 @@ final class CloudFeedTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        let remote = try enc.encode(plain.toRemote(global: .defaults))
+        let remote = try enc.encode(plain.toRemote())
         let before = rulesFetches()
         server.sendToAllWebSockets(text: #"{"type":"node_updated","node":"# + String(decoding: remote, as: UTF8.self) + "}")
         try await Task.sleep(nanoseconds: 400_000_000)
@@ -544,7 +537,7 @@ final class CloudFeedTests: XCTestCase {
 
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
-        let off = try enc.encode(linked.toRemote(global: .defaults))
+        let off = try enc.encode(linked.toRemote())
         feed.handle(#"{"type":"node_updated","node":"# + String(decoding: off, as: UTF8.self) + "}")
         XCTAssertEqual(nodes.node(withId: linked.id)?.allowDiskScan, false)
     }

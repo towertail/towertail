@@ -1,12 +1,9 @@
 import Foundation
 
-/// Wraps today's in-process collector stack — RealCollector, ServerStore,
-/// NodeStore, HistoryStore, ThresholdNotifier, SamplerUpdateCoordinator,
-/// SystemReachabilityMonitor — behind the `Backend` protocol. Behavior
-/// is identical to the pre-refactor `AppEnvironment`: the split is
-/// structural, not functional.
+/// Owns the stores, the collector and the notifier. It also picks the local
+/// or the Cloud path of an action on a host.
 @MainActor
-final class LocalBackend: Backend {
+final class LocalBackend {
     let servers: ServerStore
     let nodes: NodeStore
     let clientSettings: ClientSettings
@@ -19,6 +16,7 @@ final class LocalBackend: Backend {
     weak var cloud: CloudSession? {
         didSet { collector.cloudRules = cloud }
     }
+    /// Loads Cloud history over REST. Nil when no Cloud account is signed in.
     var cloudHistory: (any CloudHistoryLoader)? { cloud?.history }
     let collector: RealCollector
     let notifier: ThresholdNotifier
@@ -93,43 +91,11 @@ final class LocalBackend: Backend {
         }
     }
 
-    func stop() {
-        Logger.shared.info("collector: stopping", category: "lifecycle")
-        task?.cancel()
-        task = nil
-        reachability.stop()
-    }
-
-    // MARK: - Node CRUD
-
-    func addNode(_ node: Node) async throws {
-        nodes.add(node)
-    }
-
-    func addNodes(_ newNodes: [Node]) async throws {
-        nodes.addMany(newNodes)
-    }
-
-    func updateNode(_ node: Node) async throws {
-        nodes.update(node)
-    }
-
-    func removeNode(id: UUID) async throws {
+    /// Removes the host and its stored history and disk scans.
+    func removeNode(id: UUID) {
         nodes.remove(id: id)
         history.deleteNode(nodeID: id)
         diskScans.removeAll(nodeID: id)
-    }
-
-    /// A Cloud host keeps "Monitor this server" in the cloud.
-    func setNodeEnabled(id: UUID, enabled: Bool) async throws {
-        guard let node = nodes.node(withId: id), node.isCloud else {
-            nodes.setEnabled(id: id, enabled: enabled)
-            return
-        }
-        guard let hosts = cloud?.hosts else { throw CloudHostError.signedOut }
-        var fields = node.cloudFields
-        fields.enabled = enabled
-        try await hosts.save(fields, for: id)
     }
 
     /// A Cloud host keeps its snooze in the cloud, so every Mac and the web see it.
@@ -140,14 +106,6 @@ final class LocalBackend: Backend {
         }
         guard let hosts = cloud?.hosts else { throw CloudHostError.signedOut }
         try await hosts.snooze(id, until: until)
-    }
-
-    func setNodeFavorite(id: UUID, favorite: Bool) async throws {
-        nodes.setFavorite(id: id, favorite: favorite)
-    }
-
-    func respawnPacer(id: UUID) async {
-        collector.respawnPacer(id: id)
     }
 
     func diskScanner(for node: Node) -> any DiskScanner {
@@ -163,13 +121,5 @@ final class LocalBackend: Backend {
     func diskCloud(for node: Node) -> DiskCloud? {
         guard node.isCloud, let cloud, let client = cloud.client else { return nil }
         return DiskCloud(client: client, scanJobs: cloud.scanJobs, planFeed: cloud.cleanupPlanFeed)
-    }
-
-    func updateServerSettings(_ settings: ServerSettings) async throws {
-        // ServerSettings is already the canonical @Observable — Local
-        // callers mutate it directly and call persist(). This method
-        // exists for protocol symmetry with Remote, which will POST the
-        // payload to the server and refresh its local copy on success.
-        settings.persist()
     }
 }

@@ -1,25 +1,19 @@
 import Foundation
 
-/// Bundles the node lookup + backend mutations a `ServerCardView` needs
-/// into a single value. Exists so the card body doesn't open-code the
-/// `let b = backend; let id = vm.id; Task { try? await b?.foo(...) }`
-/// pattern five times — and so adding a new per-node action only touches
-/// one file.
+/// What a `ServerCardView` reads of its node, and the snooze action.
 @MainActor
 struct ServerCardModel {
     let node: Node?
     let isUpdatingSampler: Bool
     let tag: HostTag?
 
-    /// Captured weakly via the optional protocol type so the closures
-    /// don't keep the backend alive past the card's lifetime.
-    private let backend: (any Backend)?
+    private let backend: LocalBackend?
 
     init(
         nodeID: UUID,
         nodeStore: NodeStore,
         samplerUpdater: SamplerUpdateCoordinator,
-        backend: (any Backend)?,
+        backend: LocalBackend?,
         cloud: CloudSession?
     ) {
         self.node = nodeStore.node(withId: nodeID)
@@ -40,11 +34,5 @@ struct ServerCardModel {
                 Logger.shared.warn("snooze failed: \(error.localizedDescription)", category: "servers", hostID: id)
             }
         }
-    }
-
-    func toggleFavorite(id: UUID, currentlyFavorite: Bool) {
-        let b = backend
-        let next = !currentlyFavorite
-        Task { try? await b?.setNodeFavorite(id: id, favorite: next) }
     }
 }

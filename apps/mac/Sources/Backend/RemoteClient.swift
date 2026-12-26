@@ -1,8 +1,7 @@
 import Foundation
 
-/// Minimal HTTP + WebSocket client for the Towertail server. Owned by
-/// `RemoteBackend`. Not a generic SDK — it only covers the endpoints
-/// the Mac client needs. All calls are async and throw; callers route
+/// Minimal HTTP + WebSocket client for the Towertail server. Not a
+/// generic SDK — it only covers the endpoints the Mac client needs. All calls are async and throw; callers route
 /// failures to the UI.
 @MainActor
 final class RemoteClient {
@@ -50,10 +49,6 @@ final class RemoteClient {
 
     func listNodes() async throws -> [RemoteNode] {
         try await get("/v1/nodes")
-    }
-
-    func createNode(_ node: RemoteNode) async throws -> RemoteNode {
-        try await send("POST", "/v1/nodes", body: node)
     }
 
     /// Replaces the full node. Needs the admin role: a 403 gives a plain message.
@@ -160,14 +155,6 @@ final class RemoteClient {
 
     func deleteNode(id: UUID) async throws {
         _ = try await raw("DELETE", "/v1/nodes/\(id.uuidString)")
-    }
-
-    func getSettings() async throws -> RemoteServerSettings {
-        try await get("/v1/settings")
-    }
-
-    func putSettings(_ s: RemoteServerSettings) async throws -> RemoteServerSettings {
-        try await send("PUT", "/v1/settings", body: s)
     }
 
     /// The open alerts of the org, for the reachability and the cards of Cloud hosts.
@@ -890,8 +877,6 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     var iconOnCritical: Bool
     var notifyOnWarn: Bool
     var notifyOnCritical: Bool
-    /// Read from an old server. A request never sends it.
-    var customThresholds: MetricThresholds?
     var snoozedUntil: Date?
     var favorite: Bool
     /// Nil when the server is older than disk scans.
@@ -918,7 +903,7 @@ struct RemoteNode: Codable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, displayName, kind, sshUser, sshHost, tags, enabled
         case iconOnWarn, iconOnCritical, notifyOnWarn, notifyOnCritical
-        case customThresholds, snoozedUntil, favorite, allowDiskScan, allowCleanup, hideProcFolders
+        case snoozedUntil, favorite, allowDiskScan, allowCleanup, hideProcFolders
         case customLongProc, ignoredProcs
         case thresholdOverrides, alertOverrides, mutedSignals, rulesOrigin
         case samplerAllows, machineId
@@ -974,7 +959,6 @@ extension RemoteNode {
         iconOnCritical = try c.decode(Bool.self, forKey: .iconOnCritical)
         notifyOnWarn = try c.decode(Bool.self, forKey: .notifyOnWarn)
         notifyOnCritical = try c.decode(Bool.self, forKey: .notifyOnCritical)
-        customThresholds = try c.decodeIfPresent(MetricThresholds.self, forKey: .customThresholds)
         snoozedUntil = (try? c.decodeIfPresent(Date.self, forKey: .snoozedUntil))
             ?? (try? c.decodeIfPresent(String.self, forKey: .snoozedUntil)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
@@ -992,77 +976,12 @@ extension RemoteNode {
     }
 }
 
-struct RemoteServerSettings: Codable, Sendable {
-    var thresholds: MetricThresholds
-    var localPollingIntervalSeconds: Int
-    var sshPollingIntervalSeconds: Int
-    var notificationsEnabled: Bool
-    var notifyWarn: Bool
-    var notifyCritical: Bool
-    var notifyDebounceSeconds: Int
-    var autoUpdateSamplersEnabled: Bool
-    var postWakeGraceSeconds: Int
-    /// Nil when the server is older than long-running process alerts.
-    var longProc: LongProcRule?
-}
-
 extension Node {
-    init(remote r: RemoteNode) {
-        self.init(
-            id: r.id,
-            displayName: r.displayName,
-            kind: NodeKind(rawValue: r.kind) ?? .ssh,
-            sshUser: r.sshUser,
-            sshHost: r.sshHost,
-            tags: r.tags,
-            enabled: r.enabled,
-            iconOnWarn: r.iconOnWarn,
-            iconOnCritical: r.iconOnCritical,
-            notifyOnWarn: r.notifyOnWarn,
-            notifyOnCritical: r.notifyOnCritical,
-            thresholdOverrides: r.thresholdOverrides ?? r.customThresholds.map(ThresholdOverrides.init(legacy:)),
-            customLongProc: r.customLongProc,
-            ignoredProcs: r.ignoredProcs ?? [],
-            mutedSignals: r.mutedSignals ?? .empty,
-            snoozedUntil: r.snoozedUntil,
-            favorite: r.favorite,
-            allowDiskScan: r.allowDiskScan ?? false,
-            sendProcFolders: !(r.hideProcFolders ?? false)
-        )
-    }
-
     /// Copies what the cloud holds for a Cloud host onto the local node.
     /// Favorite and the SSH fields stay on this Mac.
     mutating func takeCloud(_ r: RemoteNode) {
         cloudFields = r.cloudFields
         snoozedUntil = r.snoozedUntil
-    }
-
-    /// Sends the host overrides and mutes as they are, so `global` has no
-    /// use now. `hideProcFolders` is sent only when it is not nil.
-    func toRemote(global: MetricThresholds, hideProcFolders: Bool? = nil) -> RemoteNode {
-        RemoteNode(
-            id: id,
-            displayName: displayName,
-            kind: kind.rawValue,
-            sshUser: sshUser,
-            sshHost: sshHost,
-            tags: tags,
-            enabled: enabled,
-            iconOnWarn: iconOnWarn,
-            iconOnCritical: iconOnCritical,
-            notifyOnWarn: notifyOnWarn,
-            notifyOnCritical: notifyOnCritical,
-            customThresholds: nil,
-            snoozedUntil: snoozedUntil,
-            favorite: favorite,
-            allowDiskScan: allowDiskScan,
-            hideProcFolders: hideProcFolders,
-            customLongProc: customLongProc,
-            ignoredProcs: ignoredProcs,
-            thresholdOverrides: thresholdOverrides,
-            mutedSignals: mutedSignals
-        )
     }
 }
 

@@ -12,7 +12,7 @@ extension CloudRules: CloudIgnoreRules {}
 /// Adds a process name to an ignore list, saves it and pushes the new list
 /// to each host at once. A Cloud host writes the rules of the cloud: the
 /// host rules, or the org rule for all hosts. Other hosts write the local
-/// lists through the backend.
+/// lists.
 @MainActor
 struct LongProcIgnore {
     enum Scope {
@@ -23,7 +23,6 @@ struct LongProcIgnore {
     let settings: ServerSettings
     let nodes: NodeStore
     let servers: ServerStore
-    let backend: (any Backend)?
     /// The rules of the cloud. Nil when no Cloud account is signed in.
     var cloud: (any CloudIgnoreRules)? = nil
 
@@ -45,13 +44,13 @@ struct LongProcIgnore {
         case .allHosts:
             guard !settings.longProc.ignoreSet().contains(name.lowercased()) else { return }
             settings.longProc.ignore.append(name)
-            if let backend { try await backend.updateServerSettings(settings) } else { settings.persist() }
+            settings.persist()
         case .host(let id):
             guard var node = nodes.node(withId: id),
                   !Set(node.ignoredProcs.map { $0.lowercased() }).contains(name.lowercased())
             else { return }
             node.ignoredProcs.append(name)
-            if let backend { try await backend.updateNode(node) } else { nodes.update(node) }
+            nodes.update(node)
         }
     }
 

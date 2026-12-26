@@ -39,7 +39,7 @@ final class LongProcIgnoreTests: XCTestCase {
     }
 
     private func action(cloud: Bool = true) -> LongProcIgnore {
-        LongProcIgnore(settings: settings, nodes: nodes, servers: ServerStore(), backend: nil, cloud: cloud ? rules : nil)
+        LongProcIgnore(settings: settings, nodes: nodes, servers: ServerStore(), cloud: cloud ? rules : nil)
     }
 
     private func body(_ method: String, _ path: String) throws -> [String: Any] {

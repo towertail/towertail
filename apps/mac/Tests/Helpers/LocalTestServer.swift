@@ -2,7 +2,7 @@ import CommonCrypto
 import Foundation
 import Network
 
-/// A minimal, real HTTP/1.1 + WebSocket server used by RemoteBackend tests.
+/// A minimal, real HTTP/1.1 + WebSocket server for the tests of the cloud code.
 ///
 /// This is **not** a mock — it speaks the actual protocols over a TCP
 /// socket bound to `127.0.0.1:0`. Tests use it to exercise the full

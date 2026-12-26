@@ -21,7 +21,7 @@ final class ServerTester {
     /// Runs a sample end to end (uploads the sampler if missing). A host
     /// that passes is marked warm and its pacer respawns, so a pacer that
     /// halted on a permanent error resumes.
-    func test(_ nodes: [Node], backend: (any Backend)?, nodeStore: NodeStore) {
+    func test(_ nodes: [Node], backend: LocalBackend?, nodeStore: NodeStore) {
         guard !nodes.isEmpty, !running else { return }
         running = true
         outcome = Outcome(ok: true, message: nodes.count == 1 ? "Testing \(nodes[0].displayName)…" : "Testing \(nodes.count) hosts…")
@@ -37,7 +37,7 @@ final class ServerTester {
             }
             for (node, _) in ok {
                 nodeStore.markConnected(id: node.id)
-                await backend?.respawnPacer(id: node.id)
+                backend?.collector.respawnPacer(id: node.id)
             }
             running = false
             outcome = Self.summary(verb: "Tested", total: nodes.count, ok: ok, failed: failed)

@@ -365,7 +365,7 @@ struct FullViewWindow: View {
 
     private func ignoreProc(_ name: String, scope: LongProcIgnore.Scope) {
         let action = LongProcIgnore(
-            settings: settings, nodes: nodeStore, servers: store, backend: backend, cloud: session?.rules
+            settings: settings, nodes: nodeStore, servers: store, cloud: session?.rules
         )
         let source = activeHostId
         Task {

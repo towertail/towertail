@@ -21,7 +21,7 @@ struct DisksTab: View {
             let scans = server.map { s in
                 DiskScanAccess(
                     node: current, switches: installer,
-                    setServer: { try await setScans(node: node, server: s, backend: backend, allow: $0) },
+                    setServer: { try await setScans(node: node, server: s, allow: $0) },
                     serverAllows: { try await s.client.getNode(id: node.id).samplerAllows })
             }
             DiskUsageView(
@@ -83,15 +83,12 @@ struct DisksTab: View {
         }
     }
 
-    /// Sets `allowDiskScan` on the server node. In normal mode the app
-    /// sets it in Cloud first, then on its copy of the node.
-    private func setScans(node: Node, server: DiskCloud, backend: any Backend, allow: Bool) async throws {
+    /// Sets `allowDiskScan` in Cloud first, then on the local copy of the node.
+    private func setScans(node: Node, server: DiskCloud, allow: Bool) async throws {
         guard var n = nodeStore.node(withId: node.id) else { return }
         n.allowDiskScan = allow
-        if !(backend is RemoteBackend) {
-            try await server.client.setAllowDiskScan(nodeID: n.id, allow: allow)
-        }
-        try await backend.updateNode(n)
+        try await server.client.setAllowDiskScan(nodeID: n.id, allow: allow)
+        nodeStore.update(n)
     }
 
     private var pinned: Date? {

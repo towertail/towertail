@@ -182,8 +182,6 @@ struct MuteToggle: View {
     @Binding var muted: Bool
     /// Muted in the global defaults. The host cannot unmute it.
     var inheritedMute: Bool = false
-    /// The backend cannot store mutes (Remote mode).
-    var unsupported: Bool = false
     /// The role of the user cannot mute.
     var denied: Bool = false
 
@@ -200,13 +198,12 @@ struct MuteToggle: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(inheritedMute || unsupported || denied)
+        .disabled(inheritedMute || denied)
         .help(helpText)
         .accessibilityLabel(shown ? "Unmute notifications" : "Mute notifications")
     }
 
     private var helpText: String {
-        if unsupported { return "Not supported by this server" }
         if denied { return "Your role in the org cannot mute alerts" }
         if inheritedMute { return "Muted in the Alerts defaults" }
         return "Mute notifications and the menu-bar tint for this signal. The card still shows the value."

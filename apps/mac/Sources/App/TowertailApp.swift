@@ -34,7 +34,7 @@ struct TowertailApp: App {
             ZStack {
                 MenuBarIcon(store: env.store, settings: env.clientSettings)
                 SceneTapInstaller(showWelcome: {
-                    env.installer != nil && WelcomeState.shouldShow(nodes: env.nodeStore.nodes, settings: env.clientSettings)
+                    WelcomeState.shouldShow(nodes: env.nodeStore.nodes, settings: env.clientSettings)
                 })
             }
         }

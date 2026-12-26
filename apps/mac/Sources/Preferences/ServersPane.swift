@@ -54,12 +54,8 @@ struct ServersPane: View {
         }
         .sheet(isPresented: $showAdd) {
             AddServerSheet { node in
-                let b = backend
-                let t = tester
-                Task {
-                    try? await b?.addNode(node)
-                    t.reinstall([node])
-                }
+                nodeStore.add(node)
+                tester.reinstall([node])
                 selection = [node.id]
                 showAdd = false
             } onCancel: {
@@ -254,7 +250,7 @@ struct ServersPane: View {
                     tester.fail("\(node.displayName): \(error.localizedDescription)")
                 }
             }
-            for id in ids where !kept.contains(id) { try? await b?.removeNode(id: id) }
+            for id in ids where !kept.contains(id) { b?.removeNode(id: id) }
         }
         selection = []
     }

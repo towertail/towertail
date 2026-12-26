@@ -33,7 +33,9 @@ final class RemoteDiskScanTests: XCTestCase {
 
     private let token = "scan-token"
     private var server: LocalTestServer!
-    private var backend: RemoteBackend!
+    private var client: RemoteClient!
+    private let scanJobs = DiskScanJobFeed()
+    private var feed: CloudFeed!
     private var state: ScanState!
     private var node: Node!
     private var dbURL: URL!
@@ -42,33 +44,31 @@ final class RemoteDiskScanTests: XCTestCase {
         server = try LocalTestServer(token: token)
         try server.start()
         let nodeID = UUID()
-        node = Node(id: nodeID, displayName: "web-1", kind: .ssh, sshUser: "deploy", sshHost: "web-1", allowDiskScan: true)
+        node = Node(id: nodeID, displayName: "web-1", kind: .ssh, sshUser: "deploy", sshHost: "web-1", allowDiskScan: true,
+                    cloud: CloudLink(enrolledAt: Date()))
         state = ScanState(job: DiskScanJob(id: "job-1", nodeId: nodeID.uuidString.lowercased(), state: .queued,
                                            root: "/", createdTs: Date(timeIntervalSince1970: 1_800_000_000)))
         dbURL = FileManager.default.temporaryDirectory.appendingPathComponent("tt-remote-scan-\(UUID().uuidString).sqlite")
         try register()
-        backend = RemoteBackend(endpoint: server.baseURL, token: token)
-        backend.start()
-        try await waitFor { self.backend.nodes.nodes.count == 1 }
+        client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
+        let nodes = NodeStore(nodes: [node], url: dbURL.appendingPathExtension("json"))
+        feed = CloudFeed(client: client, servers: ServerStore(), nodes: nodes, scanJobs: scanJobs)
+        feed.start()
         try await waitFor { self.server.hasWebSocketClient }
     }
 
     override func tearDown() async throws {
-        backend?.stop()
+        feed?.stop()
         server?.stop()
-        if let dbURL { try? FileManager.default.removeItem(at: dbURL) }
+        if let dbURL {
+            try? FileManager.default.removeItem(at: dbURL)
+            try? FileManager.default.removeItem(at: dbURL.appendingPathExtension("json"))
+        }
     }
 
     private func register() throws {
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        let nodes = try enc.encode([node.toRemote(global: .defaults)])
+        let nodes = try JSONEncoder().encode([node.toRemote()])
         server.on("GET", "/v1/nodes") { _ in .json(200, nodes) }
-        let settings = try enc.encode(RemoteServerSettings(
-            thresholds: .defaults, localPollingIntervalSeconds: 2, sshPollingIntervalSeconds: 10,
-            notificationsEnabled: true, notifyWarn: true, notifyCritical: true, notifyDebounceSeconds: 90,
-            autoUpdateSamplersEnabled: true, postWakeGraceSeconds: 15))
-        server.on("GET", "/v1/settings") { _ in .json(200, settings) }
         let state = self.state!
         let id = node.id.uuidString
         server.on("POST", "/v1/nodes/\(id)/disk-scans") { req in
@@ -133,8 +133,8 @@ final class RemoteDiskScanTests: XCTestCase {
         return c
     }
 
-    private func scanner(poll: TimeInterval = 60) throws -> RemoteDiskScanner {
-        var s = try XCTUnwrap(backend.diskScanner(for: node) as? RemoteDiskScanner)
+    private func scanner(poll: TimeInterval = 60) -> RemoteDiskScanner {
+        var s = RemoteDiskScanner(service: client, feed: scanJobs)
         s.pollInterval = poll
         return s
     }
@@ -187,7 +187,7 @@ final class RemoteDiskScanTests: XCTestCase {
     func testStartProgressDoneDownloadsResult() async throws {
         let (r, line) = try fixtureResult()
         state.with { $0.result = try! self.gzip(line) }
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest(root: "/")))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest(root: "/")))
         try await waitFor { self.states(c).contains(.queued) }
         let body = try XCTUnwrap(state.with { $0.startBody })
         XCTAssertEqual(try JSONDecoder().decode(DiskScanRequest.self, from: body), DiskScanRequest(root: "/"))
@@ -210,7 +210,7 @@ final class RemoteDiskScanTests: XCTestCase {
             $0.resultHeaders = ["Content-Type": "application/octet-stream"]
         }
         state.job = job(.done, resultBytes: 10)
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest(root: "/")))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest(root: "/")))
         try await waitFor { c.finished }
         XCTAssertNil(c.error)
         XCTAssertEqual(c.events.last, .result(r))
@@ -218,13 +218,13 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testDoneWithoutResultFails() async throws {
         state.job = job(.done)
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest()))
         try await waitFor { c.finished }
         XCTAssertEqual(c.error as? DiskScanError, .remote("The server has no result for this scan."))
     }
 
     func testCancelAsksServer() async throws {
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest()))
         try await waitFor { self.states(c).contains(.queued) }
         push(job(.running))
         try await waitFor { self.states(c).contains(.running) }
@@ -234,7 +234,7 @@ final class RemoteDiskScanTests: XCTestCase {
     }
 
     func testFailedJobGivesError() async throws {
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest()))
         try await waitFor { self.states(c).contains(.queued) }
         let msg = "disk scans are off on this host: run the sampler with --allow-disk-scan"
         push(job(.failed, error: msg))
@@ -244,7 +244,7 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testForbiddenGivesScansOff() async throws {
         state.with { $0.startStatus = 403 }
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest()))
         try await waitFor { c.finished }
         XCTAssertEqual(c.error as? DiskScanError, .scansOff("Disk scans are off for this node."))
     }
@@ -253,7 +253,7 @@ final class RemoteDiskScanTests: XCTestCase {
         let (r, line) = try fixtureResult()
         state.with { $0.startStatus = 409; $0.result = try! self.gzip(line) }
         state.job = job(.running, progress: DiskScanProgress(files: 3))
-        let c = collect(try scanner().scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner().scan(node: node, request: DiskScanRequest()))
         try await waitFor { self.states(c).contains(.running) }
         push(job(.done, resultBytes: 100))
         try await waitFor { c.finished }
@@ -264,7 +264,7 @@ final class RemoteDiskScanTests: XCTestCase {
     func testLostWebSocketRefetchesJob() async throws {
         let (r, line) = try fixtureResult()
         state.with { $0.result = try! self.gzip(line) }
-        let c = collect(try scanner(poll: 600).scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner(poll: 600).scan(node: node, request: DiskScanRequest()))
         try await waitFor { self.states(c).contains(.queued) }
         push(job(.running))
         try await waitFor { self.states(c).contains(.running) }
@@ -281,7 +281,7 @@ final class RemoteDiskScanTests: XCTestCase {
     }
 
     func testPollFindsEndWithoutWebSocket() async throws {
-        let c = collect(try scanner(poll: 0.1).scan(node: node, request: DiskScanRequest()))
+        let c = collect(scanner(poll: 0.1).scan(node: node, request: DiskScanRequest()))
         try await waitFor { self.states(c).contains(.queued) }
         state.job = job(.cancelled)
         try await waitFor { c.finished }
@@ -296,7 +296,7 @@ final class RemoteDiskScanTests: XCTestCase {
         state.job = running
         state.with { $0.jobs = [running]; $0.result = try! self.gzip(line) }
         let store = DiskScanStore(url: dbURL)
-        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "~")
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner(), scope: "~")
         let attach = Task { await m.attach() }
         defer { attach.cancel() }
         try await waitFor { m.isRunning && m.job?.state == .running }
@@ -315,7 +315,7 @@ final class RemoteDiskScanTests: XCTestCase {
         state.job = done
         state.with { $0.jobs = [done]; $0.result = try! self.gzip(line) }
         let store = DiskScanStore(url: dbURL)
-        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/", inCloud: true)
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner(), scope: "/", inCloud: true)
         let attach = Task { await m.attach() }
         defer { attach.cancel() }
         try await waitFor { m.phase == .done }
@@ -326,7 +326,7 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testPlanAndSamplerErrorsOfStart() async throws {
         let store = DiskScanStore(url: dbURL)
-        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/", inCloud: true)
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner(), scope: "/", inCloud: true)
         state.with { $0.startStatus = 402 }
         m.start()
         try await waitFor { !m.isRunning }
@@ -342,7 +342,7 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testModelSeesNewJobWhileOpen() async throws {
         let store = DiskScanStore(url: dbURL)
-        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/")
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner(), scope: "/")
         let attach = Task { await m.attach() }
         defer { attach.cancel() }
         try await Task.sleep(nanoseconds: 200_000_000)
@@ -355,7 +355,7 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testModelForbiddenAndSamplerOff() async throws {
         let store = DiskScanStore(url: dbURL)
-        let m = DiskUsageModel(node: node, store: store, scanner: try scanner(), scope: "/")
+        let m = DiskUsageModel(node: node, store: store, scanner: scanner(), scope: "/")
         state.with { $0.startStatus = 403 }
         m.start()
         try await waitFor { !m.isRunning }
@@ -376,14 +376,12 @@ final class RemoteDiskScanTests: XCTestCase {
 
     func testNodeAllowDiskScanRoundTrip() throws {
         let json = #"{"id":"\#(UUID().uuidString)","displayName":"a","kind":"ssh","tags":[],"enabled":true,"iconOnWarn":true,"iconOnCritical":true,"notifyOnWarn":true,"notifyOnCritical":true,"favorite":false}"#
-        let old = try JSONDecoder().decode(RemoteNode.self, from: Data(json.utf8))
-        XCTAssertNil(old.allowDiskScan)
-        XCTAssertFalse(Node(remote: old).allowDiskScan)
-        var n = Node(remote: old)
-        n.allowDiskScan = true
-        let out = try JSONSerialization.jsonObject(with: JSONEncoder().encode(n.toRemote(global: .defaults))) as? [String: Any]
+        var remote = try JSONDecoder().decode(RemoteNode.self, from: Data(json.utf8))
+        XCTAssertNil(remote.allowDiskScan)
+        remote.allowDiskScan = true
+        let out = try JSONSerialization.jsonObject(with: JSONEncoder().encode(remote)) as? [String: Any]
         XCTAssertEqual(out?["allowDiskScan"] as? Bool, true)
-        let local = try JSONDecoder().decode(Node.self, from: JSONEncoder().encode(n))
+        let local = try JSONDecoder().decode(Node.self, from: JSONEncoder().encode(node))
         XCTAssertTrue(local.allowDiskScan)
     }
 
@@ -445,7 +443,6 @@ final class RemoteDiskScanTests: XCTestCase {
             return .json(200, body)
         }
         server.on("POST", "/v1/nodes/\(id)/daily-scan/hint") { _ in .empty(204) }
-        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
 
         let s = try await client.dailyScan(nodeId: node.id)
         XCTAssertNotNil(s.hint)
@@ -482,7 +479,6 @@ final class RemoteDiskScanTests: XCTestCase {
             if req.path.contains("from=other") { return .json(422, Data(#"{"error":{"code":"root_mismatch","message":"roots differ"}}"#.utf8)) }
             return .json(200, body)
         }
-        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
 
         _ = try await client.diskScanDiff(nodeId: node.id, from: "previous", to: "b", path: nil, depth: 3)
         let d = try await client.diskScanDiff(nodeId: node.id, from: "a", to: "b", path: "/var/my dir", depth: 3)
@@ -510,7 +506,6 @@ final class RemoteDiskScanTests: XCTestCase {
         server.on("GET", "/v1/nodes/\(node.id.uuidString)/daily-scan") { _ in
             .json(503, Data(#"{"error":{"code":"unavailable","message":"disk scans are off on this server"}}"#.utf8))
         }
-        let client = RemoteClient(config: .init(endpoint: server.baseURL, token: token))
         do {
             _ = try await client.dailyScan(nodeId: node.id)
             XCTFail("expected unavailable")

@@ -179,7 +179,7 @@ final class ServerStore {
         max(3 * TimeInterval(pollSeconds), 30)
     }
 
-    /// Run `checkStale` every 5 s until `stopStaleWatchdog()`.
+    /// Runs `checkStale` every 5 s.
     func startStaleWatchdog(pollSeconds: @escaping @MainActor (NodeKind) -> Int) {
         guard watchdog == nil else { return }
         watchdog = Task { [weak self] in
@@ -188,11 +188,6 @@ final class ServerStore {
                 self?.checkStale(now: Date(), pollSeconds: pollSeconds)
             }
         }
-    }
-
-    func stopStaleWatchdog() {
-        watchdog?.cancel()
-        watchdog = nil
     }
 
     func checkStale(now: Date, pollSeconds: (NodeKind) -> Int) {

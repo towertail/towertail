@@ -461,8 +461,7 @@ struct ServerDetailView: View {
                     draft.mutedSignals.set(m, muted: $0)
                     commit()
                 }),
-                inheritedMute: inherited,
-                unsupported: backend is RemoteBackend
+                inheritedMute: inherited
             )
         }
     }
@@ -630,12 +629,8 @@ struct ServerDetailView: View {
         }
 
         guard n != stored || passwordChanged else { return }
-        let b = backend
-        let node = n
-        Task {
-            try? await b?.updateNode(node)
-            // A new password does not change the node, so restart its pacer.
-            if passwordChanged, node == stored { await b?.respawnPacer(id: node.id) }
-        }
+        nodeStore.update(n)
+        // A new password does not change the node, so restart its pacer.
+        if passwordChanged, n == stored { backend?.collector.respawnPacer(id: n.id) }
     }
 }

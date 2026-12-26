@@ -27,7 +27,7 @@ final class CloudSessionTests: XCTestCase {
         cloudOnly = Node(displayName: "edge", kind: .cloud, cloud: CloudLink(enrolledAt: Date()))
         nodes = NodeStore(nodes: [linked, plain, cloudOnly], url: url)
 
-        let remote = try JSONEncoder().encode([linked!, cloudOnly!].map { $0.toRemote(global: .defaults) })
+        let remote = try JSONEncoder().encode([linked!, cloudOnly!].map { $0.toRemote() })
         server.on("GET", "/v1/me") { _ in
             .json(200, Data("""
             {"user":{"id":"u1","email":"ana@acme.dev"},"org":{"id":"o1","name":"Acme","plan":"free"},"logins":[]}

@@ -49,17 +49,6 @@ final class NodeStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.nodes.first?.kind, .local)
     }
 
-    func testSetEnabledRoundTrips() {
-        let url = tempURL()
-        let store = NodeStore(nodes: [], url: url)
-        let remote = Node(displayName: "x", kind: .ssh, sshUser: "u", sshHost: "h")
-        store.add(remote)
-        store.setEnabled(id: remote.id, enabled: false)
-
-        let reloaded = NodeStore.loadFromDisk(url: url)
-        XCTAssertEqual(reloaded.nodes.first?.enabled, false)
-    }
-
     func testMutedSignalsRoundTripAndOldNodeDecodesEmpty() throws {
         let url = tempURL()
         let store = NodeStore(nodes: [], url: url)

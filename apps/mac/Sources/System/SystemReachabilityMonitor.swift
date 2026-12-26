@@ -58,7 +58,6 @@ final class SystemReachabilityMonitor {
     private let settings: ServerSettings
     private let pathMonitor: NWPathMonitor
     private let pathQueue: DispatchQueue
-    private var observers: [NSObjectProtocol] = []
     private var warmupTimer: Timer?
     /// Tracks whether the most recent network path was satisfied. Starts
     /// true so we don't emit a spurious "network is back" on launch.
@@ -77,18 +76,12 @@ final class SystemReachabilityMonitor {
         started = true
 
         let workspace = NSWorkspace.shared.notificationCenter
-        observers.append(workspace.addObserver(
-            forName: NSWorkspace.willSleepNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
+        _ = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.handleWillSleep() }
-        })
-        observers.append(workspace.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
+        }
+        _ = workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.handleDidWake() }
-        })
+        }
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let satisfied = path.status == .satisfied
@@ -101,17 +94,6 @@ final class SystemReachabilityMonitor {
             category: "lifecycle",
             kv: ["postWakeGrace": String(settings.postWakeGraceSeconds)]
         )
-    }
-
-    func stop() {
-        guard started else { return }
-        started = false
-        let center = NSWorkspace.shared.notificationCenter
-        for o in observers { center.removeObserver(o) }
-        observers.removeAll()
-        pathMonitor.cancel()
-        warmupTimer?.invalidate()
-        warmupTimer = nil
     }
 
     // MARK: - Transitions

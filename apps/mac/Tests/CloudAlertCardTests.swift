@@ -82,7 +82,7 @@ final class CloudAlertCardTests: XCTestCase {
             nodes.add(n)
             servers.register(ServerViewModel(id: n.id, hostname: n.displayName, dnsName: "x", osArch: "linux", state: .online))
         }
-        let nodesBody = (try? JSONEncoder().encode([cloudNode.toRemote(global: .defaults)])) ?? Data()
+        let nodesBody = (try? JSONEncoder().encode([cloudNode.toRemote()])) ?? Data()
         server.on("GET", "/v1/nodes") { _ in .json(200, nodesBody) }
         let alertID = UUID()
         let open = CloudAlertFixtures.data(["alerts": [

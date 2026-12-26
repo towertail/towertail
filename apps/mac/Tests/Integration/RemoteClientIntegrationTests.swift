@@ -11,7 +11,7 @@ import XCTest
 /// Skipped unless TOWERTAIL_INTEGRATION=1 so regular `xcodebuild test`
 /// passes without Docker. Use `scripts/tests.sh --swift-integration`.
 @MainActor
-final class RemoteBackendIntegrationTests: XCTestCase {
+final class RemoteClientIntegrationTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         try XCTSkipUnless(IntegrationConfig.enabled, "set TOWERTAIL_INTEGRATION=1 and boot docker stack")
@@ -31,23 +31,19 @@ final class RemoteBackendIntegrationTests: XCTestCase {
         _ = nodes
     }
 
-    func testSettingsRoundtripThroughRealServer() async throws {
+    func testOrgLongProcRoundtripThroughRealServer() async throws {
         let client = RemoteClient(config: .init(
             endpoint: IntegrationConfig.endpoint,
             token: IntegrationConfig.adminToken
         ))
-        let original = try await client.getSettings()
-        var modified = original
-        modified.notifyDebounceSeconds = (original.notifyDebounceSeconds % 120) + 31
-        let saved = try await client.putSettings(modified)
-        XCTAssertEqual(saved.notifyDebounceSeconds, modified.notifyDebounceSeconds)
-
-        // Re-read to confirm persistence.
-        let reread = try await client.getSettings()
-        XCTAssertEqual(reread.notifyDebounceSeconds, modified.notifyDebounceSeconds)
-
-        // Restore.
-        _ = try await client.putSettings(original)
+        let origin = RemoteRulesOrigin(client: "mac", device: "integration-test")
+        let original = try await client.rules().org.longProc
+        var changed = original
+        changed.cpuPct = original.cpuPct == 90 ? 95 : 90
+        try await client.putOrgLongProc(changed, origin: origin)
+        let stored = try await client.rules().org.longProc
+        XCTAssertEqual(stored, changed)
+        try await client.putOrgLongProc(original, origin: origin)
     }
 
     // MARK: - Sampler enroll + push → WS fan-out
@@ -57,9 +53,7 @@ final class RemoteBackendIntegrationTests: XCTestCase {
     /// sample frame arrives for our node.
     ///
     /// We use `RemoteClient` (HTTP) + a raw `URLSessionWebSocketTask`
-    /// instead of the full `RemoteBackend` so the test doesn't mutate
-    /// the user's on-disk NodeStore / SettingsPersistence (that was
-    /// interfering with any Towertail app running on the dev Mac).
+    /// so the test does not change the settings of the user.
     func testSamplerPushDeliversSampleOverWebSocket() async throws {
         let client = RemoteClient(config: .init(
             endpoint: IntegrationConfig.endpoint,
@@ -208,7 +202,7 @@ final class RemoteBackendIntegrationTests: XCTestCase {
             dir.deleteLastPathComponent()
         }
         // Source-file walk (this test file is at
-        // <repo>/apps/mac/Tests/Integration/RemoteBackendIntegrationTests.swift).
+        // <repo>/apps/mac/Tests/Integration/RemoteClientIntegrationTests.swift).
         var src = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 {
             src.deleteLastPathComponent()

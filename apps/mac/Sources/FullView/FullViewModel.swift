@@ -217,7 +217,7 @@ final class FullViewModel {
 
     /// A model made before the host got or lost its Cloud link, or before a new sign-in of the
     /// account or the host, is made again.
-    func usageModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskUsageModel {
+    func usageModel(for node: Node, backend: LocalBackend, defaultScope: String) -> DiskUsageModel {
         let client = backend.diskCloud(for: node).map { ObjectIdentifier($0.client) }
         let old = usageModels[node.id]
         if let old, old.client == client, old.model.node.isCloud == node.isCloud,
@@ -286,7 +286,7 @@ final class FullViewModel {
     @ObservationIgnored private var changesModels: [UUID: Bound<DiskChangesModel>] = [:]
 
     /// One "What changed" model per node and client. It starts on the scope of the Usage model.
-    func changesModel(for node: Node, backend: any Backend, defaultScope: String) -> DiskChangesModel {
+    func changesModel(for node: Node, backend: LocalBackend, defaultScope: String) -> DiskChangesModel {
         let cloud = backend.diskCloud(for: node)
         let client = cloud.map { ObjectIdentifier($0.client) }
         if let old = changesModels[node.id], old.client == client { return old.model }

@@ -16,9 +16,7 @@ private struct UnavailableDiskScanner: DiskScanner {
     }
 }
 
-/// Scanner for a node of the local backend. A Cloud host scans through
-/// `cloud`, also when it has SSH fields. Remote mode uses
-/// `RemoteBackend.diskScanner(for:)`.
+/// A Cloud host scans through `cloud`, also when it has SSH fields.
 @MainActor
 func makeDiskScanner(
     for node: Node,

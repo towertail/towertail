@@ -138,12 +138,6 @@ final class ViewLeaseController {
         }
     }
 
-    func stopObservingSleep() {
-        let center = NSWorkspace.shared.notificationCenter
-        sleepObservers.forEach(center.removeObserver)
-        sleepObservers = []
-    }
-
     // MARK: - View
 
     private func desired() -> LiveView {
