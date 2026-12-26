@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/config"
+	"github.com/towertail/towertail/server/internal/actions/actionstest"
 	"github.com/towertail/towertail/server/internal/agents"
 	"github.com/towertail/towertail/server/internal/alerter"
 	"github.com/towertail/towertail/server/internal/auth"
@@ -55,7 +56,7 @@ func (e *testEnv) serve(d Deps) *Server {
 		d.Hub = hub.New(d.Log, hub.Options{})
 	}
 	if d.Journal == nil {
-		d.Journal = &fakeJournal{}
+		d.Journal = &actionstest.Journal{}
 	}
 	if d.Alerter == nil {
 		d.Alerter = alerter.New(d.Log, nil, nil, &registeredStore{}, e.st)

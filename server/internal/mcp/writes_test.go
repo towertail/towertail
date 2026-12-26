@@ -18,9 +18,9 @@ import (
 
 	"github.com/towertail/towertail/server/authctx"
 	"github.com/towertail/towertail/server/internal/actions"
+	"github.com/towertail/towertail/server/internal/actions/actionstest"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/query"
-	"github.com/towertail/towertail/server/notify"
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
@@ -30,90 +30,26 @@ var writeToolNames = []string{"ack_alert", "snooze_alert", "snooze_host", "mute_
 // latestWriteToolNames adds the write tools that /mcp/v1 does not have.
 var latestWriteToolNames = append(slices.Clone(writeToolNames), "start_disk_scan", "request_cleanup_approval")
 
-// fakeAlertReader holds alert rows for the actions service.
-type fakeAlertReader map[uuid.UUID]clickhouse.AlertRow
-
-func (fakeAlertReader) Ready() bool { return true }
-
-func (f fakeAlertReader) Alert(_ context.Context, _, id uuid.UUID) (clickhouse.AlertRow, error) {
-	if r, ok := f[id]; ok {
-		return r, nil
-	}
-	return clickhouse.AlertRow{}, clickhouse.ErrNoAlert
+// rowReader gives the alert rows to the query service. Any other read
+// panics.
+type rowReader struct {
+	actionstest.Alerts
+	noReads
 }
 
-func (f fakeAlertReader) AlertsByID(_ context.Context, _ uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]clickhouse.AlertRow, error) {
-	out := map[uuid.UUID]clickhouse.AlertRow{}
-	for _, id := range ids {
-		if r, ok := f[id]; ok {
-			out[id] = r
-		}
+// noReads is one level deeper than Alerts, so the methods of Alerts win.
+type noReads struct{ query.Reader }
+
+func (r rowReader) AlertEvents(ctx context.Context, org, id uuid.UUID) ([]clickhouse.EventRow, error) {
+	a, err := r.Alert(ctx, org, id)
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return []clickhouse.EventRow{{TS: a.TS, NodeID: a.NodeID, EventID: a.EventID, AlertID: a.AlertID, Kind: a.Kind, Metric: a.Metric, Tint: a.Tint, Payload: a.Payload}}, nil
 }
 
-func (fakeAlertReader) AlertMarks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]clickhouse.AlertMark, error) {
+func (rowReader) AlertLines(context.Context, uuid.UUID, uuid.UUID) ([]clickhouse.AlertLine, error) {
 	return nil, nil
-}
-
-type fakeJournal struct{}
-
-func (fakeJournal) Write(context.Context, ...notify.Line) error { return nil }
-
-type fakeEngine struct{}
-
-func (fakeEngine) Acked(context.Context, notify.Ack) {}
-func (fakeEngine) InvalidateSettings(uuid.UUID)      {}
-
-type fakeEvents struct{}
-
-func (fakeEvents) BroadcastOrg(uuid.UUID, wire.WSMessage) {}
-
-// writeQueries reads the hosts and the rules from the store, so a tool sees
-// its own writes.
-type writeQueries struct {
-	*fakeQueries
-	st   store.ConfigStore
-	rows fakeAlertReader
-}
-
-func (q writeQueries) AlertDetail(_ context.Context, _, id uuid.UUID) (wire.AlertDetail, error) {
-	r, ok := q.rows[id]
-	if !ok {
-		return wire.AlertDetail{}, clickhouse.ErrNoAlert
-	}
-	return wire.AlertDetail{Alert: query.AlertFromRow(r, clickhouse.AlertMark{})}, nil
-}
-
-func (q writeQueries) ResolveHost(ctx context.Context, org uuid.UUID, ref string) (store.Node, error) {
-	nodes, err := q.st.ListNodes(ctx, org)
-	if err != nil {
-		return store.Node{}, err
-	}
-	for _, n := range nodes {
-		if n.DisplayName == ref || n.ID.String() == ref {
-			return n, nil
-		}
-	}
-	return store.Node{}, query.ErrHostNotFound
-}
-
-func (q writeQueries) Rules(ctx context.Context, org, node uuid.UUID) (query.RulesResult, error) {
-	cfg, err := q.st.GetSettings(ctx, org)
-	if err != nil {
-		return query.RulesResult{}, err
-	}
-	res := query.RulesResult{NodeID: node, Org: cfg.Rules(), Cooldown: time.Duration(cfg.NotifyCooldownSeconds) * time.Second}
-	if node != uuid.Nil {
-		n, err := q.st.GetNode(ctx, org, node)
-		if err != nil {
-			return query.RulesResult{}, err
-		}
-		h := n.Rules()
-		eff := res.Org.For(h)
-		res.Host, res.Effective = &h, &eff
-	}
-	return res, nil
 }
 
 type writeEnv struct {
@@ -135,9 +71,9 @@ func newWriteEnv(t *testing.T, ai store.AIChanges) *writeEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	f := newFake()
-	e := &writeEnv{st: st, logs: &bytes.Buffer{}, web: f.nodes[0], db: f.nodes[1], open: uuid.New(), closed: uuid.New(), proc: uuid.New(), user: uuid.New()}
-	for _, n := range f.nodes {
+	nodes := newFake().nodes
+	e := &writeEnv{st: st, logs: &bytes.Buffer{}, web: nodes[0], db: nodes[1], open: uuid.New(), closed: uuid.New(), proc: uuid.New(), user: uuid.New()}
+	for _, n := range nodes {
 		n.Kind, n.Enabled = "ssh", true
 		if err := st.PutNode(t.Context(), orgA, n); err != nil {
 			t.Fatal(err)
@@ -154,13 +90,13 @@ func newWriteEnv(t *testing.T, ai store.AIChanges) *writeEnv {
 	row := func(id uuid.UUID, kind, tint, payload string) clickhouse.AlertRow {
 		return clickhouse.AlertRow{EventID: id, AlertID: id, NodeID: e.web.ID, Kind: kind, Metric: "cpu", Tint: tint, TS: now, Payload: payload}
 	}
-	rows := fakeAlertReader{
+	rows := actionstest.Alerts{
 		e.open:   row(e.open, "threshold_crossed", "warn", `{"value":0.9}`),
 		e.closed: row(e.closed, "threshold_crossed", "ok", `{"value":0.1}`),
 		e.proc:   row(e.proc, "long_process", "warn", `{"value":90,"pid":42,"name":"node","cmd":"node server.js","cpu_pct":95}`),
 	}
-	e.svc = actions.NewService(st, rows, fakeJournal{}, fakeEngine{}, fakeEvents{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	e.srv = New(writeQueries{f, st, rows}, Options{Version: "test", Log: slog.New(slog.NewTextHandler(e.logs, nil)), Settings: st, Actions: e.svc})
+	e.svc = actions.NewService(st, rows, &actionstest.Journal{}, &actionstest.Engine{}, &actionstest.Events{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.srv = New(query.NewService(rowReader{Alerts: rows}, st, nil, nil, query.WithConfig(st)), Options{Version: "test", Log: slog.New(slog.NewTextHandler(e.logs, nil)), Settings: st, Actions: e.svc})
 	e.srv.now = time.Now
 	return e
 }

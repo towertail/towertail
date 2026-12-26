@@ -4,75 +4,23 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/towertail/towertail/server/internal/actions/actionstest"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/notify"
 	"github.com/towertail/towertail/server/store"
-	"github.com/towertail/towertail/server/wire"
 )
-
-type fakeAlerts struct {
-	rows map[uuid.UUID]clickhouse.AlertRow
-}
-
-func (fakeAlerts) Ready() bool { return true }
-
-func (f fakeAlerts) Alert(_ context.Context, _, id uuid.UUID) (clickhouse.AlertRow, error) {
-	if r, ok := f.rows[id]; ok {
-		return r, nil
-	}
-	return clickhouse.AlertRow{}, clickhouse.ErrNoAlert
-}
-
-func (f fakeAlerts) AlertsByID(_ context.Context, _ uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]clickhouse.AlertRow, error) {
-	out := map[uuid.UUID]clickhouse.AlertRow{}
-	for _, id := range ids {
-		if r, ok := f.rows[id]; ok {
-			out[id] = r
-		}
-	}
-	return out, nil
-}
-
-func (fakeAlerts) AlertMarks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]clickhouse.AlertMark, error) {
-	return nil, nil
-}
-
-type fakeJournal struct {
-	mu    sync.Mutex
-	lines []notify.Line
-}
-
-func (j *fakeJournal) Write(_ context.Context, lines ...notify.Line) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.lines = append(j.lines, lines...)
-	return nil
-}
-
-type fakeEngine struct {
-	acks        []notify.Ack
-	invalidated int
-}
-
-func (e *fakeEngine) Acked(_ context.Context, a notify.Ack) { e.acks = append(e.acks, a) }
-func (e *fakeEngine) InvalidateSettings(uuid.UUID)          { e.invalidated++ }
-
-type fakeEvents struct{ types []string }
-
-func (e *fakeEvents) BroadcastOrg(_ uuid.UUID, m wire.WSMessage) { e.types = append(e.types, m.Type) }
 
 type env struct {
 	svc     *Service
 	st      store.ConfigStore
-	journal *fakeJournal
-	engine  *fakeEngine
-	events  *fakeEvents
+	journal *actionstest.Journal
+	engine  *actionstest.Engine
+	events  *actionstest.Events
 	actor   Actor
 	node    uuid.UUID
 	open    uuid.UUID
@@ -86,7 +34,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	e := &env{st: st, journal: &fakeJournal{}, engine: &fakeEngine{}, events: &fakeEvents{},
+	e := &env{st: st, journal: &actionstest.Journal{}, engine: &actionstest.Engine{}, events: &actionstest.Events{},
 		node: uuid.New(), open: uuid.New(), closed: uuid.New(),
 		actor: Actor{OrgID: store.ZeroOrg, By: uuid.New()}}
 	if err := st.PutNode(t.Context(), store.ZeroOrg, store.Node{ID: e.node, DisplayName: "web1", Kind: "ssh", Enabled: true}); err != nil {
@@ -95,7 +43,7 @@ func newEnv(t *testing.T) *env {
 	row := func(id uuid.UUID, tint string) clickhouse.AlertRow {
 		return clickhouse.AlertRow{EventID: id, AlertID: id, NodeID: e.node, Kind: "threshold_crossed", Metric: "cpu", Tint: tint, TS: time.Now(), Payload: `{"value":0.9}`}
 	}
-	alerts := fakeAlerts{rows: map[uuid.UUID]clickhouse.AlertRow{e.open: row(e.open, "warn"), e.closed: row(e.closed, "ok")}}
+	alerts := actionstest.Alerts{e.open: row(e.open, "warn"), e.closed: row(e.closed, "ok")}
 	e.svc = NewService(st, alerts, e.journal, e.engine, e.events, nil)
 	return e
 }
@@ -122,14 +70,14 @@ func TestServiceMarkAlert(t *testing.T) {
 	if a.AckedBy == nil || *a.AckedBy != e.actor.By {
 		t.Errorf("acked by = %v", a.AckedBy)
 	}
-	if len(e.journal.lines) != 1 || e.journal.lines[0].Kind != notify.LineAcked {
-		t.Errorf("journal = %+v", e.journal.lines)
+	if len(e.journal.Lines) != 1 || e.journal.Lines[0].Kind != notify.LineAcked {
+		t.Errorf("journal = %+v", e.journal.Lines)
 	}
-	if len(e.engine.acks) != 1 || e.engine.acks[0].Undo {
-		t.Errorf("engine acks = %+v", e.engine.acks)
+	if len(e.engine.Acks) != 1 || e.engine.Acks[0].Undo {
+		t.Errorf("engine acks = %+v", e.engine.Acks)
 	}
-	if !slices.Equal(e.events.types, []string{"alert_updated"}) {
-		t.Errorf("events = %v", e.events.types)
+	if !slices.Equal(e.events.Types, []string{"alert_updated"}) {
+		t.Errorf("events = %v", e.events.Types)
 	}
 	if _, err := e.svc.MarkAlert(ctx, e.actor, e.closed, AlertAction{Kind: ActAck}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("closed alert: %v, want ErrNotFound", err)
@@ -164,8 +112,8 @@ func TestServiceMarkAlertsBulk(t *testing.T) {
 	if !errors.Is(res[2].Err, ErrNotOpen) {
 		t.Errorf("closed: %+v", res[2])
 	}
-	if len(e.journal.lines) != 1 {
-		t.Errorf("journal lines = %d, want 1", len(e.journal.lines))
+	if len(e.journal.Lines) != 1 {
+		t.Errorf("journal lines = %d, want 1", len(e.journal.Lines))
 	}
 }
 
@@ -176,7 +124,7 @@ func TestServiceSetMute(t *testing.T) {
 	if err != nil || res.Node == nil || res.Settings != nil {
 		t.Fatalf("host mute: %+v, %v", res, err)
 	}
-	if e.engine.invalidated != 0 {
+	if e.engine.Invalidated != 0 {
 		t.Errorf("a host mute invalidated the engine settings")
 	}
 	if list, _ := e.st.ListRulesBackups(ctx, store.ZeroOrg); len(list) != 0 {
@@ -186,8 +134,8 @@ func TestServiceSetMute(t *testing.T) {
 	if err != nil || res.Settings == nil || res.Node != nil {
 		t.Fatalf("org mute: %+v, %v", res, err)
 	}
-	if e.engine.invalidated != 1 {
-		t.Errorf("invalidated = %d, want 1", e.engine.invalidated)
+	if e.engine.Invalidated != 1 {
+		t.Errorf("invalidated = %d, want 1", e.engine.Invalidated)
 	}
 	if res.Rules == nil || res.Rules.Backup.ID == uuid.Nil || res.Rules.Backup.Org == nil || res.Rules.Backup.Org.Muted.Has(store.MetricCPU) {
 		t.Errorf("org mute backup: %+v", res.Rules)
@@ -274,8 +222,8 @@ func TestServiceEditRules(t *testing.T) {
 		res.Diff[1].Target != e.node.String() || res.Diff[1].Path != "muted" {
 		t.Errorf("diff: %+v", res.Diff)
 	}
-	if e.engine.invalidated != 1 || !slices.Equal(e.events.types, []string{"settings_updated", "node_updated"}) {
-		t.Errorf("invalidated %d, events %v", e.engine.invalidated, e.events.types)
+	if e.engine.Invalidated != 1 || !slices.Equal(e.events.Types, []string{"settings_updated", "node_updated"}) {
+		t.Errorf("invalidated %d, events %v", e.engine.Invalidated, e.events.Types)
 	}
 	if o := e.settings(t).RulesOrigin; o == nil || o.UserID != e.actor.By || o.Client != store.ClientAPI {
 		t.Errorf("origin: %+v", o)
@@ -359,7 +307,7 @@ func TestServiceRestoreConflict(t *testing.T) {
 	if _, err := e.svc.EditRules(ctx, e.actor, setCPU(0.85)); err != nil {
 		t.Fatal(err)
 	}
-	e.events.types = nil
+	e.events.Types = nil
 	_, err = e.svc.Restore(ctx, e.actor, first.Backup.ID, RestoreIfUnchanged)
 	var conflict *ConflictError
 	if !errors.As(err, &conflict) || !slices.Equal(conflict.Targets, []string{"web1"}) {
@@ -368,8 +316,8 @@ func TestServiceRestoreConflict(t *testing.T) {
 	if n, _ := e.st.GetNode(ctx, store.ZeroOrg, e.node); n.ThresholdOverrides.CPU.Warn != 0.85 {
 		t.Errorf("a conflict wrote: %+v", n.ThresholdOverrides)
 	}
-	if len(e.events.types) != 0 {
-		t.Errorf("a conflict sent events: %v", e.events.types)
+	if len(e.events.Types) != 0 {
+		t.Errorf("a conflict sent events: %v", e.events.Types)
 	}
 	if list, _ := e.st.ListRulesBackups(ctx, store.ZeroOrg); len(list) != 2 {
 		t.Errorf("%d backups, want 2", len(list))
@@ -439,8 +387,8 @@ func TestServicePreview(t *testing.T) {
 	if after := e.settings(t); after.Thresholds.CPUWarn != before.Thresholds.CPUWarn || after.RulesOrigin != nil {
 		t.Errorf("settings changed: %+v", after.Thresholds)
 	}
-	if e.engine.invalidated != 0 || len(e.events.types) != 0 {
-		t.Errorf("invalidated %d, events %v", e.engine.invalidated, e.events.types)
+	if e.engine.Invalidated != 0 || len(e.events.Types) != 0 {
+		t.Errorf("invalidated %d, events %v", e.engine.Invalidated, e.events.Types)
 	}
 
 	// An edit through a pointer of the stored value does not reach the store.

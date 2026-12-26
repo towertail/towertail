@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/internal/actions"
+	"github.com/towertail/towertail/server/internal/actions/actionstest"
 	"github.com/towertail/towertail/server/internal/clickhouse"
 	"github.com/towertail/towertail/server/internal/hub"
 	"github.com/towertail/towertail/server/internal/query"
@@ -24,57 +24,6 @@ import (
 	"github.com/towertail/towertail/server/store"
 	"github.com/towertail/towertail/server/wire"
 )
-
-type fakeAlerts struct {
-	rows map[uuid.UUID]clickhouse.AlertRow
-}
-
-func (fakeAlerts) Ready() bool { return true }
-
-func (f fakeAlerts) Alert(_ context.Context, _, id uuid.UUID) (clickhouse.AlertRow, error) {
-	if r, ok := f.rows[id]; ok {
-		return r, nil
-	}
-	return clickhouse.AlertRow{}, clickhouse.ErrNoAlert
-}
-
-func (f fakeAlerts) AlertsByID(_ context.Context, _ uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]clickhouse.AlertRow, error) {
-	out := map[uuid.UUID]clickhouse.AlertRow{}
-	for _, id := range ids {
-		if r, ok := f.rows[id]; ok {
-			out[id] = r
-		}
-	}
-	return out, nil
-}
-
-func (fakeAlerts) AlertMarks(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]clickhouse.AlertMark, error) {
-	return nil, nil
-}
-
-type fakeJournal struct {
-	mu     sync.Mutex
-	lines  []notify.Line
-	writes int
-}
-
-func (j *fakeJournal) Write(_ context.Context, lines ...notify.Line) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.writes++
-	j.lines = append(j.lines, lines...)
-	return nil
-}
-
-func (j *fakeJournal) kinds() []notify.LineKind {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	var k []notify.LineKind
-	for _, l := range j.lines {
-		k = append(k, l.Kind)
-	}
-	return k
-}
 
 type mapRoles map[uuid.UUID]store.Role
 
@@ -86,14 +35,14 @@ type alertEnv struct {
 	t       *testing.T
 	ts      *httptest.Server
 	store   store.ConfigStore
-	journal *fakeJournal
+	journal *actionstest.Journal
 	node    uuid.UUID
 	cpu     uuid.UUID
 	long    uuid.UUID
 	closed  uuid.UUID
 	tokens  map[store.Role]string
 	srv     *Server
-	rows    map[uuid.UUID]clickhouse.AlertRow
+	rows    actionstest.Alerts
 	hub     *hub.Hub
 }
 
@@ -102,18 +51,18 @@ func newAlertEnv(t *testing.T) *alertEnv {
 	ctx := context.Background()
 	te := newTestEnv(t)
 	st := te.st
-	e := &alertEnv{t: t, store: st, journal: &fakeJournal{}, node: uuid.New(), cpu: uuid.New(), long: uuid.New(), closed: uuid.New(), tokens: map[store.Role]string{}}
+	e := &alertEnv{t: t, store: st, journal: &actionstest.Journal{}, node: uuid.New(), cpu: uuid.New(), long: uuid.New(), closed: uuid.New(), tokens: map[store.Role]string{}}
 	if err := st.PutNode(ctx, store.ZeroOrg, store.Node{ID: e.node, DisplayName: "web1", Kind: "ssh", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	row := func(id uuid.UUID, kind, metric, tint, payload string) clickhouse.AlertRow {
 		return clickhouse.AlertRow{EventID: id, AlertID: id, NodeID: e.node, Kind: kind, Metric: metric, Tint: tint, TS: time.Now(), Payload: payload}
 	}
-	alerts := fakeAlerts{rows: map[uuid.UUID]clickhouse.AlertRow{
+	alerts := actionstest.Alerts{
 		e.cpu:    row(e.cpu, "threshold_crossed", "cpu", "warn", `{"value":0.9}`),
 		e.long:   row(e.long, "long_process", "long_proc/812/1", "warn", `{"name":"python3","pid":812,"cpu_pct":90}`),
 		e.closed: row(e.closed, "threshold_crossed", "mem", "ok", `{"value":0.1}`),
-	}}
+	}
 	roles := mapRoles{}
 	for _, r := range []store.Role{store.RoleViewer, store.RoleMember, store.RoleAdmin} {
 		u := uuid.New()
@@ -127,11 +76,20 @@ func newAlertEnv(t *testing.T) *alertEnv {
 	e.hub = hub.New(slog.New(slog.DiscardHandler), hub.Options{})
 	srv := te.serve(Deps{Hub: e.hub, Roles: roles, Journal: e.journal})
 	srv.alerts = alerts
-	e.srv, e.rows = srv, alerts.rows
+	e.srv, e.rows = srv, alerts
 	e.rewire(st)
 	e.ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(e.ts.Close)
 	return e
+}
+
+// kinds gives the kind of each line of the alert log.
+func (e *alertEnv) kinds() []notify.LineKind {
+	var k []notify.LineKind
+	for _, l := range e.journal.Lines {
+		k = append(k, l.Kind)
+	}
+	return k
 }
 
 // rewire gives the actions service the store and the fake alerts of the
@@ -308,14 +266,14 @@ func TestAlertActionRoutes(t *testing.T) {
 	}
 
 	want := []notify.LineKind{notify.LineAcked, notify.LineUnacked, notify.LineSnoozed, notify.LineUnsnoozed, notify.LineClosed}
-	got := e.journal.kinds()
+	got := e.kinds()
 	if !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("journal = %v, want a start of %v", got, want)
 	}
-	if l := e.journal.lines[4]; l.Text != "python3 ignored on web1" {
+	if l := e.journal.Lines[4]; l.Text != "python3 ignored on web1" {
 		t.Fatalf("closed line = %q", l.Text)
 	}
-	if l := e.journal.lines[5]; l.Text != "python3 ignored on all hosts" {
+	if l := e.journal.Lines[5]; l.Text != "python3 ignored on all hosts" {
 		t.Fatalf("closed line = %q", l.Text)
 	}
 }
@@ -513,8 +471,8 @@ func TestBulkAlerts(t *testing.T) {
 	if res[0].Alert == nil || res[0].Alert.AckedBy == nil || res[1].Alert == nil || res[2].Alert != nil || res[2].Error != "alert not found" || res[2].ID != unknown {
 		t.Fatalf("ack results = %+v", res)
 	}
-	if e.journal.writes != 1 || !slices.Equal(e.journal.kinds(), []notify.LineKind{notify.LineAcked, notify.LineAcked}) {
-		t.Fatalf("journal: %d writes, %v", e.journal.writes, e.journal.kinds())
+	if e.journal.Writes != 1 || !slices.Equal(e.kinds(), []notify.LineKind{notify.LineAcked, notify.LineAcked}) {
+		t.Fatalf("journal: %d writes, %v", e.journal.Writes, e.kinds())
 	}
 
 	// A closed alert is not open; an id twice gives one result.
@@ -564,18 +522,18 @@ func TestBulkAlerts(t *testing.T) {
 	if code, _ := post(store.RoleAdmin, `{"action":"ignore","scope":"x","ids":`+ids(e.long)+`}`); code != 400 {
 		t.Errorf("ignore with a bad scope: %d", code)
 	}
-	before, writes := cs.ruleEdits, e.journal.writes
+	before, writes := cs.ruleEdits, e.journal.Writes
 	code, res = post(store.RoleAdmin, body)
 	if code != 200 || len(res) != 3 || res[0].Alert == nil || res[1].Alert == nil || res[2].Alert != nil || res[2].Error == "" {
 		t.Fatalf("ignore: %d %+v", code, res)
 	}
-	if cs.ruleEdits-before != 1 || e.journal.writes-writes != 1 {
-		t.Fatalf("rules edits = %d, journal writes = %d, want 1 and 1", cs.ruleEdits-before, e.journal.writes-writes)
+	if cs.ruleEdits-before != 1 || e.journal.Writes-writes != 1 {
+		t.Fatalf("rules edits = %d, journal writes = %d, want 1 and 1", cs.ruleEdits-before, e.journal.Writes-writes)
 	}
 	if n := e.nodeNow(); !slices.Contains(n.IgnoredProcs, "python3") || !slices.Contains(n.IgnoredProcs, "node") || len(n.IgnoredProcs) != 2 {
 		t.Fatalf("ignored = %v", n.IgnoredProcs)
 	}
-	if l := e.journal.lines[len(e.journal.lines)-1]; l.Kind != notify.LineClosed || l.Text != "node ignored on web1" {
+	if l := e.journal.Lines[len(e.journal.Lines)-1]; l.Kind != notify.LineClosed || l.Text != "node ignored on web1" {
 		t.Fatalf("last line = %+v", l)
 	}
 
