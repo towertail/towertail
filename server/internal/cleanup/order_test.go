@@ -367,7 +367,7 @@ func TestCreateOrderRefusals(t *testing.T) {
 		"switch off":    {setup: func(_ *testing.T, e *orderEnv) { n := e.nodes[testNode]; n.AllowCleanup = false; e.nodes[testNode] = n }, want: ErrCleanupOff},
 		"no machine id": {setup: func(_ *testing.T, e *orderEnv) { n := e.nodes[testNode]; n.MachineID = ""; e.nodes[testNode] = n }, want: ErrCleanupOff},
 		"no policy": {setup: func(t *testing.T, e *orderEnv) {
-			_ = e.st.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketPolicies).Delete(testNode[:]) })
+			_ = e.st.db.Update(func(tx *bolt.Tx) error { return bucketPolicies.In(tx).Delete(testNode[:]) })
 		}, want: ErrCleanupOff},
 		"enabled false": {setup: func(t *testing.T, e *orderEnv) { e.putPolicy(t, false, e.key) }, want: ErrCleanupOff},
 		"blocked item": {setup: func(t *testing.T, e *orderEnv) {

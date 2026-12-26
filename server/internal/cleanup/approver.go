@@ -56,8 +56,7 @@ func (a Approver) Wire() wire.ApproverOut {
 // the org has gives ErrBadInput.
 func (s *Store) PutApprover(_ context.Context, a Approver) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketApprovers)
-		list, err := all[Approver](b)
+		list, err := bucketApprovers.All(tx, nil)
 		if err != nil {
 			return err
 		}
@@ -66,22 +65,19 @@ func (s *Store) PutApprover(_ context.Context, a Approver) error {
 				return badInput("the passkey is registered already")
 			}
 		}
-		return putJSON(b, a.ID, a)
+		return bucketApprovers.Put(tx, a.ID[:], a)
 	})
 }
 
 // ListApprovers gives the approvers of the user, the oldest first.
 func (s *Store) ListApprovers(_ context.Context, orgID, userID uuid.UUID) ([]Approver, error) {
+	list, err := bucketApprovers.List(s.db, nil)
 	out := []Approver{}
-	err := s.db.View(func(tx *bolt.Tx) error {
-		list, err := all[Approver](tx.Bucket(bucketApprovers))
-		for _, a := range list {
-			if a.OrgID == orgID && a.UserID == userID {
-				out = append(out, a)
-			}
+	for _, a := range list {
+		if a.OrgID == orgID && a.UserID == userID {
+			out = append(out, a)
 		}
-		return err
-	})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedTS.Before(out[j].CreatedTS) })
 	return out, err
 }
@@ -89,49 +85,39 @@ func (s *Store) ListApprovers(_ context.Context, orgID, userID uuid.UUID) ([]App
 // ApproverByCredential gives the approver of the org with the credential
 // id, or store.ErrNotFound.
 func (s *Store) ApproverByCredential(_ context.Context, orgID uuid.UUID, credID []byte) (Approver, error) {
-	var out Approver
-	err := s.db.View(func(tx *bolt.Tx) error {
-		list, err := all[Approver](tx.Bucket(bucketApprovers))
-		if err != nil {
-			return err
+	list, err := bucketApprovers.List(s.db, nil)
+	if err != nil {
+		return Approver{}, err
+	}
+	for _, a := range list {
+		if a.OrgID == orgID && bytes.Equal(a.CredentialID, credID) {
+			return a, nil
 		}
-		for _, a := range list {
-			if a.OrgID == orgID && bytes.Equal(a.CredentialID, credID) {
-				out = a
-				return nil
-			}
-		}
-		return store.ErrNotFound
-	})
-	return out, err
+	}
+	return Approver{}, store.ErrNotFound
 }
 
 // DeleteApprover removes an approver of the user, or gives store.ErrNotFound.
 func (s *Store) DeleteApprover(_ context.Context, orgID, userID, id uuid.UUID) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketApprovers)
-		var a Approver
-		if err := getJSON(b, id, &a); err != nil {
+		a, err := bucketApprovers.Get(tx, id[:])
+		if err != nil {
 			return err
 		}
 		if a.OrgID != orgID || a.UserID != userID {
 			return store.ErrNotFound
 		}
-		return b.Delete(id[:])
+		return bucketApprovers.In(tx).Delete(id[:])
 	})
 }
 
 // touchApprover sets the last use of the approver.
 func (s *Store) touchApprover(id uuid.UUID, now time.Time) error {
-	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketApprovers)
-		var a Approver
-		if err := getJSON(b, id, &a); err != nil {
-			return err
-		}
+	_, err := bucketApprovers.Edit(s.db, id[:], func(a *Approver) error {
 		a.LastUsedTS = &now
-		return putJSON(b, id, a)
+		return nil
 	})
+	return err
 }
 
 // PlainText tells if s is valid UTF-8 with no control characters: no C0,

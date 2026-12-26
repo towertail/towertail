@@ -105,7 +105,7 @@ func (o *Orders) CreateStop(ctx context.Context, orgID, by, nodeID uuid.UUID, pi
 			IssuedTS: now.Unix(), ExpiresTS: now.Add(digest.MaxStopTTL).Unix(), Nonce: b64url(nonce),
 		},
 	}
-	if err := o.store.db.Update(func(tx *bolt.Tx) error { return putJSON(tx.Bucket(bucketStops), id, s) }); err != nil {
+	if err := bucketStops.Save(o.store.db, id[:], s); err != nil {
 		return none, opts, err
 	}
 	o.publishStop(s)
@@ -118,8 +118,7 @@ func (o *Orders) GetStop(ctx context.Context, orgID, id uuid.UUID) (StopOrder, e
 	if o.gate != nil && !o.gate.DiskCareAllowed(ctx, orgID) {
 		return StopOrder{}, ErrPlan
 	}
-	var s StopOrder
-	err := o.store.db.View(func(tx *bolt.Tx) error { return getJSON(tx.Bucket(bucketStops), id, &s) })
+	s, err := bucketStops.Load(o.store.db, id[:])
 	if err != nil || s.OrgID != orgID {
 		return StopOrder{}, errors.Join(err, store.ErrNotFound)
 	}
@@ -209,17 +208,12 @@ func (o *Orders) ReportStop(_ context.Context, orgID, nodeID, id uuid.UUID, r sc
 // updateStop changes a stop in one transaction and publishes it. If fn
 // gives an error, the stop does not change.
 func (o *Orders) updateStop(id uuid.UUID, fn func(*StopOrder) error) (StopOrder, error) {
-	var s StopOrder
-	err := o.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketStops)
-		if err := getJSON(b, id, &s); err != nil {
-			return err
-		}
-		if err := fn(&s); err != nil {
+	s, err := bucketStops.Edit(o.store.db, id[:], func(s *StopOrder) error {
+		if err := fn(s); err != nil {
 			return err
 		}
 		s.UpdatedTS = o.now()
-		return putJSON(b, id, s)
+		return nil
 	})
 	if err != nil {
 		return StopOrder{}, err
@@ -246,12 +240,8 @@ func (o *Orders) expireStop(id uuid.UUID, from OrderState, reason string) error 
 // sweepStops is Sweep for the stops.
 func (o *Orders) sweepStops() error {
 	now := o.now()
-	var list []StopOrder
-	if err := o.store.db.View(func(tx *bolt.Tx) error {
-		var err error
-		list, err = all[StopOrder](tx.Bucket(bucketStops))
-		return err
-	}); err != nil {
+	list, err := bucketStops.List(o.store.db, nil)
+	if err != nil {
 		return err
 	}
 	var errs []error
@@ -263,7 +253,7 @@ func (o *Orders) sweepStops() error {
 		case s.State == OrderApproved && !now.Before(s.expires().Add(StopReportWait)):
 			err = o.expireStop(s.ID, OrderApproved, "the host did not answer")
 		case s.State.Final() && now.Sub(s.UpdatedTS) > FinalTTL:
-			err = o.store.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketStops).Delete(s.ID[:]) })
+			err = o.store.db.Update(func(tx *bolt.Tx) error { return bucketStops.In(tx).Delete(s.ID[:]) })
 		}
 		errs = append(errs, err)
 	}

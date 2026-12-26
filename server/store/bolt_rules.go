@@ -1,9 +1,7 @@
 package store
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -54,24 +52,16 @@ func (s *BoltStore) EditRules(_ context.Context, orgID uuid.UUID, ed RulesEdit) 
 func (s *BoltStore) loadRuleTargets(tx *bolt.Tx, orgID uuid.UUID, org bool, hosts []uuid.UUID) (*ServerSettings, map[uuid.UUID]*Node, error) {
 	var settings *ServerSettings
 	if org {
-		settings = &ServerSettings{}
-		if v := tx.Bucket(bucketSettings).Get(orgID[:]); v != nil {
-			if err := json.Unmarshal(v, settings); err != nil {
-				return nil, nil, err
-			}
-		} else {
-			*settings = DefaultServerSettings()
+		v, err := orDefault(bucketSettings.Get(tx, orgID[:]))
+		if err != nil {
+			return nil, nil, err
 		}
+		settings = &v
 	}
-	nodeBucket := tx.Bucket(bucketNodes)
 	nodes := make(map[uuid.UUID]*Node, len(hosts))
 	for _, id := range hosts {
-		v := nodeBucket.Get(nodeKey(orgID, id))
-		if v == nil {
-			return nil, nil, ErrNotFound
-		}
-		var n Node
-		if err := json.Unmarshal(v, &n); err != nil {
+		n, err := bucketNodes.Get(tx, nodeKey(orgID, id))
+		if err != nil {
 			return nil, nil, err
 		}
 		nodes[id] = &n
@@ -83,89 +73,46 @@ func (s *BoltStore) loadRuleTargets(tx *bolt.Tx, orgID uuid.UUID, org bool, host
 // and the backups older than the TTL are deleted.
 func (s *BoltStore) saveRuleTargets(tx *bolt.Tx, orgID uuid.UUID, settings *ServerSettings, nodes map[uuid.UUID]*Node, out RulesBackup) error {
 	if settings != nil {
-		data, err := json.Marshal(settings)
-		if err != nil {
-			return err
-		}
-		if err := tx.Bucket(bucketSettings).Put(orgID[:], data); err != nil {
+		if err := bucketSettings.Put(tx, orgID[:], *settings); err != nil {
 			return err
 		}
 	}
-	nodeBucket := tx.Bucket(bucketNodes)
 	for id, n := range nodes {
-		data, err := json.Marshal(n)
-		if err != nil {
-			return err
-		}
-		if err := nodeBucket.Put(nodeKey(orgID, id), data); err != nil {
+		if err := bucketNodes.Put(tx, nodeKey(orgID, id), *n); err != nil {
 			return err
 		}
 	}
 	if out.ID == uuid.Nil {
 		return nil
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
+	if err := bucketRulesBackups.Put(tx, nodeKey(orgID, out.ID), out); err != nil {
 		return err
 	}
-	b := tx.Bucket(bucketRulesBackups)
-	if err := b.Put(nodeKey(orgID, out.ID), data); err != nil {
+	all, err := bucketRulesBackups.All(tx, orgID[:])
+	if err != nil {
 		return err
 	}
 	cutoff := out.At.Add(-RulesBackupTTL)
-	var old [][]byte
-	err = s.eachRulesBackup(b, orgID, func(k []byte, rb RulesBackup) {
+	for _, rb := range all {
 		if rb.At.Before(cutoff) {
-			old = append(old, slices.Clone(k))
+			if err := bucketRulesBackups.In(tx).Delete(nodeKey(orgID, rb.ID)); err != nil {
+				return err
+			}
 		}
-	})
-	if err != nil {
-		return err
-	}
-	for _, k := range old {
-		if err := b.Delete(k); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *BoltStore) eachRulesBackup(b *bolt.Bucket, orgID uuid.UUID, f func(key []byte, rb RulesBackup)) error {
-	prefix := orgPrefix(orgID)
-	c := b.Cursor()
-	for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-		var rb RulesBackup
-		if err := json.Unmarshal(v, &rb); err != nil {
-			return err
-		}
-		f(k, rb)
 	}
 	return nil
 }
 
 func (s *BoltStore) ListRulesBackups(_ context.Context, orgID uuid.UUID) ([]RulesBackup, error) {
-	var out []RulesBackup
 	cutoff := time.Now().Add(-RulesBackupTTL)
-	err := s.db.View(func(tx *bolt.Tx) error {
-		return s.eachRulesBackup(tx.Bucket(bucketRulesBackups), orgID, func(_ []byte, rb RulesBackup) {
-			if rb.At.After(cutoff) {
-				out = append(out, rb)
-			}
-		})
-	})
+	all, err := bucketRulesBackups.List(s.db, orgID[:])
+	out := slices.DeleteFunc(all, func(rb RulesBackup) bool { return !rb.At.After(cutoff) })
 	slices.SortFunc(out, func(a, b RulesBackup) int { return b.At.Compare(a.At) })
 	return out, err
 }
 
 func (s *BoltStore) GetRulesBackup(_ context.Context, orgID, id uuid.UUID) (RulesBackup, error) {
-	var rb RulesBackup
-	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketRulesBackups).Get(nodeKey(orgID, id))
-		if v == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(v, &rb)
-	})
+	rb, err := bucketRulesBackups.Load(s.db, nodeKey(orgID, id))
 	if err == nil && !rb.At.After(time.Now().Add(-RulesBackupTTL)) {
 		return RulesBackup{}, ErrNotFound
 	}

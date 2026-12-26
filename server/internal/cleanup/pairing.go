@@ -152,8 +152,7 @@ func (o *Orders) StartPairing(ctx context.Context, orgID, nodeID uuid.UUID, in s
 		State: PairingWaiting, CreatedTS: now, ExpiresTS: now.Add(PairingTTL),
 	}
 	err = o.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketPairings)
-		list, err := all[Pairing](b)
+		list, err := bucketPairings.All(tx, nil)
 		if err != nil {
 			return err
 		}
@@ -162,20 +161,20 @@ func (o *Orders) StartPairing(ctx context.Context, orgID, nodeID uuid.UUID, in s
 			switch {
 			case q.NodeID == nodeID && q.state(now) == PairingWaiting:
 				q.State = PairingExpired
-				if err := putJSON(b, q.ID, q); err != nil {
+				if err := bucketPairings.Put(tx, q.ID[:], q); err != nil {
 					return err
 				}
 			case q.OrgID == orgID && q.state(now) == PairingWaiting:
 				used[q.Code] = true
 			case now.Sub(q.ExpiresTS) > 24*time.Hour:
-				if err := b.Delete(q.ID[:]); err != nil {
+				if err := bucketPairings.In(tx).Delete(q.ID[:]); err != nil {
 					return err
 				}
 			}
 		}
 		for p.Code = newCode(); used[p.Code]; p.Code = newCode() {
 		}
-		return putJSON(b, p.ID, p)
+		return bucketPairings.Put(tx, p.ID[:], p)
 	})
 	return p, err
 }
@@ -193,40 +192,34 @@ func (o *Orders) PairingByCode(ctx context.Context, orgID uuid.UUID, code string
 		return Pairing{}, ErrTries
 	}
 	code = strings.ToUpper(strings.TrimSpace(code))
-	var out Pairing
-	err := o.store.db.View(func(tx *bolt.Tx) error {
-		list, err := all[Pairing](tx.Bucket(bucketPairings))
-		if err != nil {
-			return err
+	list, err := bucketPairings.List(o.store.db, nil)
+	if err != nil {
+		return Pairing{}, err
+	}
+	for _, p := range list {
+		if p.OrgID == orgID && p.Code == code && p.state(now) == PairingWaiting {
+			return p, nil
 		}
-		for _, p := range list {
-			if p.OrgID == orgID && p.Code == code && p.state(now) == PairingWaiting {
-				out = p
-				return nil
-			}
-		}
-		return store.ErrNotFound
-	})
-	if err == store.ErrNotFound && o.tries.wrong(orgID, now) {
+	}
+	if o.tries.wrong(orgID, now) {
 		if xerr := o.expirePairings(orgID, now); xerr != nil {
 			return Pairing{}, xerr
 		}
 		return Pairing{}, ErrTries
 	}
-	return out, err
+	return Pairing{}, store.ErrNotFound
 }
 
 func (o *Orders) expirePairings(orgID uuid.UUID, now time.Time) error {
 	return o.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketPairings)
-		list, err := all[Pairing](b)
+		list, err := bucketPairings.All(tx, nil)
 		if err != nil {
 			return err
 		}
 		for _, p := range list {
 			if p.OrgID == orgID && p.state(now) == PairingWaiting {
 				p.State = PairingExpired
-				if err := putJSON(b, p.ID, p); err != nil {
+				if err := bucketPairings.Put(tx, p.ID[:], p); err != nil {
 					return err
 				}
 			}
@@ -276,18 +269,12 @@ func (o *Orders) CompletePairing(ctx context.Context, orgID, userID uuid.UUID, c
 		return Pairing{}, Approver{}, err
 	}
 	now := o.now()
-	err = o.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketPairings)
-		var cur Pairing
-		if err := getJSON(b, p.ID, &cur); err != nil {
-			return err
-		}
-		if cur.state(now) != PairingWaiting {
+	p, err = bucketPairings.Edit(o.store.db, p.ID[:], func(p *Pairing) error {
+		if p.state(now) != PairingWaiting {
 			return ErrExpired
 		}
-		cur.State, cur.ApproverID = PairingReady, &ap.ID
-		p = cur
-		return putJSON(b, cur.ID, cur)
+		p.State, p.ApproverID = PairingReady, &ap.ID
+		return nil
 	})
 	if err != nil {
 		return Pairing{}, Approver{}, err
@@ -303,9 +290,8 @@ func (o *Orders) PollPairing(ctx context.Context, orgID, nodeID, pairingID uuid.
 	now := o.now()
 	var out schema.CleanupTrustPoll
 	err := o.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketPairings)
-		var p Pairing
-		if err := getJSON(b, pairingID, &p); err != nil {
+		p, err := bucketPairings.Get(tx, pairingID[:])
+		if err != nil {
 			return err
 		}
 		if p.OrgID != orgID || p.NodeID != nodeID {
@@ -320,8 +306,8 @@ func (o *Orders) PollPairing(ctx context.Context, orgID, nodeID, pairingID uuid.
 			out.State = schema.TrustExpired
 			return nil
 		}
-		var ap Approver
-		if err := getJSON(tx.Bucket(bucketApprovers), *p.ApproverID, &ap); err != nil {
+		ap, err := bucketApprovers.Get(tx, p.ApproverID[:])
+		if err != nil {
 			out.State = schema.TrustExpired
 			return nil
 		}
@@ -331,7 +317,7 @@ func (o *Orders) PollPairing(ctx context.Context, orgID, nodeID, pairingID uuid.
 			Origins: append([]string(nil), o.cfg.Origins...), NodeID: p.NodeID.String(),
 		}}
 		p.State = PairingUsed
-		return putJSON(b, p.ID, p)
+		return bucketPairings.Put(tx, p.ID[:], p)
 	})
 	return out, err
 }

@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/towertail/towertail/server/internal/boltjson"
 )
 
 // BoltStore is the self-hosted ConfigStore. State lives in a single
@@ -22,14 +25,14 @@ type BoltStore struct {
 }
 
 var (
-	bucketNodes    = []byte("nodes")
-	bucketSettings = []byte("settings")
-	bucketTokens   = []byte("tokens")
-	bucketUsers    = []byte("users")
-	bucketControl  = []byte("control")
-	bucketChannels = []byte("channels")
+	bucketNodes    = boltjson.Bucket[Node]{Name: "nodes", Missing: ErrNotFound}
+	bucketSettings = boltjson.Bucket[ServerSettings]{Name: "settings", Missing: ErrNotFound}
+	bucketTokens   = boltjson.Bucket[Token]{Name: "tokens", Missing: ErrNotFound}
+	bucketUsers    = boltjson.Bucket[boltUser]{Name: "users", Missing: ErrNotFound}
+	bucketControl  = boltjson.Bucket[ControlMessage]{Name: "control", Missing: ErrNotFound}
+	bucketChannels = boltjson.Bucket[Channel]{Name: "channels", Missing: ErrNotFound}
 	// bucketRulesBackups: key = orgID | backup id.
-	bucketRulesBackups = []byte("rules_backups")
+	bucketRulesBackups = boltjson.Bucket[RulesBackup]{Name: "rules_backups", Missing: ErrNotFound}
 )
 
 // OpenBolt initialises the ConfigStore backed by a BoltDB file at the
@@ -63,14 +66,8 @@ func OpenBoltFile(dir, name string) (*bolt.DB, error) {
 }
 
 func (s *BoltStore) init() error {
-	return s.db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{bucketNodes, bucketSettings, bucketTokens, bucketUsers, bucketControl, bucketChannels, bucketRulesBackups} {
-			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return boltjson.Create(s.db, bucketNodes.Name, bucketSettings.Name, bucketTokens.Name, bucketUsers.Name,
+		bucketControl.Name, bucketChannels.Name, bucketRulesBackups.Name)
 }
 
 func (s *BoltStore) Close() error { return s.db.Close() }
@@ -88,41 +85,12 @@ func nodeKey(orgID, nodeID uuid.UUID) []byte {
 	return k
 }
 
-func orgPrefix(orgID uuid.UUID) []byte {
-	p := make([]byte, 16)
-	copy(p, orgID[:])
-	return p
-}
-
 func (s *BoltStore) ListNodes(_ context.Context, orgID uuid.UUID) ([]Node, error) {
-	var out []Node
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketNodes)
-		c := b.Cursor()
-		prefix := orgPrefix(orgID)
-		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-			var n Node
-			if err := json.Unmarshal(v, &n); err != nil {
-				return err
-			}
-			out = append(out, n)
-		}
-		return nil
-	})
-	return out, err
+	return bucketNodes.List(s.db, orgID[:])
 }
 
 func (s *BoltStore) GetNode(_ context.Context, orgID, id uuid.UUID) (Node, error) {
-	var n Node
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketNodes)
-		v := b.Get(nodeKey(orgID, id))
-		if v == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(v, &n)
-	})
-	return n, err
+	return bucketNodes.Load(s.db, nodeKey(orgID, id))
 }
 
 func (s *BoltStore) PutNode(_ context.Context, orgID uuid.UUID, node Node) error {
@@ -130,48 +98,29 @@ func (s *BoltStore) PutNode(_ context.Context, orgID uuid.UUID, node Node) error
 		return errors.New("store: node id required")
 	}
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketNodes)
 		key := nodeKey(orgID, node.ID)
-		node.CreatedAt = time.Now().UTC()
-		if v := b.Get(key); v != nil {
-			var old Node
-			if err := json.Unmarshal(v, &old); err != nil {
-				return err
-			}
+		old, err := bucketNodes.Get(tx, key)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			node.CreatedAt = time.Now().UTC()
+		case err != nil:
+			return err
+		default:
 			node.CreatedAt = old.CreatedAt
 		}
-		data, err := json.Marshal(node)
-		if err != nil {
-			return err
-		}
-		return b.Put(key, data)
+		return bucketNodes.Put(tx, key, node)
 	})
 }
 
 func (s *BoltStore) EditNode(_ context.Context, orgID, id uuid.UUID, f func(*Node) error) (Node, error) {
-	var n Node
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketNodes)
-		key := nodeKey(orgID, id)
-		v := b.Get(key)
-		if v == nil {
-			return ErrNotFound
-		}
-		if err := json.Unmarshal(v, &n); err != nil {
-			return err
-		}
+	return bucketNodes.Edit(s.db, nodeKey(orgID, id), func(n *Node) error {
 		created := n.CreatedAt
-		if err := f(&n); err != nil {
+		if err := f(n); err != nil {
 			return err
 		}
 		n.ID, n.CreatedAt = id, created
-		data, err := json.Marshal(n)
-		if err != nil {
-			return err
-		}
-		return b.Put(key, data)
+		return nil
 	})
-	return n, err
 }
 
 // FindNodeByMachineID gives the node of the org with the machine id.
@@ -193,52 +142,37 @@ func (s *BoltStore) FindNodeByMachineID(ctx context.Context, orgID uuid.UUID, ma
 
 func (s *BoltStore) DeleteNode(_ context.Context, orgID, id uuid.UUID) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketNodes).Delete(nodeKey(orgID, id))
+		return bucketNodes.In(tx).Delete(nodeKey(orgID, id))
 	})
 }
 
 func (s *BoltStore) GetSettings(_ context.Context, orgID uuid.UUID) (ServerSettings, error) {
-	var out ServerSettings
-	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketSettings).Get(orgID[:])
-		if v == nil {
-			out = DefaultServerSettings()
-			return nil
-		}
-		return json.Unmarshal(v, &out)
-	})
-	return out, err
+	return orDefault(bucketSettings.Load(s.db, orgID[:]))
+}
+
+// orDefault gives the default settings when the org has none.
+func orDefault(v ServerSettings, err error) (ServerSettings, error) {
+	if errors.Is(err, ErrNotFound) {
+		return DefaultServerSettings(), nil
+	}
+	return v, err
 }
 
 func (s *BoltStore) PutSettings(_ context.Context, orgID uuid.UUID, settings ServerSettings) error {
-	data, err := json.Marshal(settings)
-	if err != nil {
-		return err
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketSettings).Put(orgID[:], data)
-	})
+	return bucketSettings.Save(s.db, orgID[:], settings)
 }
 
 func (s *BoltStore) EditSettings(_ context.Context, orgID uuid.UUID, f func(*ServerSettings) error) (ServerSettings, error) {
 	var out ServerSettings
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketSettings)
-		if v := b.Get(orgID[:]); v != nil {
-			if err := json.Unmarshal(v, &out); err != nil {
-				return err
-			}
-		} else {
-			out = DefaultServerSettings()
+		var err error
+		if out, err = orDefault(bucketSettings.Get(tx, orgID[:])); err != nil {
+			return err
 		}
 		if err := f(&out); err != nil {
 			return err
 		}
-		data, err := json.Marshal(out)
-		if err != nil {
-			return err
-		}
-		return b.Put(orgID[:], data)
+		return bucketSettings.Put(tx, orgID[:], out)
 	})
 	return out, err
 }
@@ -253,30 +187,16 @@ func (s *BoltStore) PutToken(_ context.Context, t Token) error {
 	if len(t.Hash) == 0 {
 		return errors.New("store: token hash required")
 	}
-	data, err := json.Marshal(t)
-	if err != nil {
-		return err
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketTokens).Put(t.Hash, data)
-	})
+	return bucketTokens.Save(s.db, t.Hash, t)
 }
 
 func (s *BoltStore) GetTokenByHash(_ context.Context, hash []byte) (Token, error) {
-	var t Token
-	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketTokens).Get(hash)
-		if v == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(v, &t)
-	})
-	return t, err
+	return bucketTokens.Load(s.db, hash)
 }
 
 func (s *BoltStore) DeleteToken(_ context.Context, id uuid.UUID) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketTokens)
+		b := bucketTokens.In(tx)
 		c := b.Cursor()
 		for k, v := c.First(); k != nil; k, v = c.Next() {
 			var t Token
@@ -292,41 +212,19 @@ func (s *BoltStore) DeleteToken(_ context.Context, id uuid.UUID) error {
 }
 
 func (s *BoltStore) ListTokens(_ context.Context, orgID uuid.UUID) ([]Token, error) {
-	var out []Token
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketTokens)
-		return b.ForEach(func(_, v []byte) error {
-			var t Token
-			if err := json.Unmarshal(v, &t); err != nil {
-				return err
-			}
-			if t.OrgID == orgID {
-				out = append(out, t)
-			}
-			return nil
-		})
-	})
-	return out, err
+	all, err := bucketTokens.List(s.db, nil)
+	return slices.DeleteFunc(all, func(t Token) bool { return t.OrgID != orgID }), err
 }
 
 func (s *BoltStore) TouchToken(_ context.Context, hash []byte, at time.Time) error {
-	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketTokens)
-		v := b.Get(hash)
-		if v == nil {
-			return nil
-		}
-		var t Token
-		if err := json.Unmarshal(v, &t); err != nil {
-			return err
-		}
+	_, err := bucketTokens.Edit(s.db, hash, func(t *Token) error {
 		t.LastUsedAt = &at
-		data, err := json.Marshal(t)
-		if err != nil {
-			return err
-		}
-		return b.Put(hash, data)
+		return nil
 	})
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // boltUser keeps the password hash, which the JSON of User leaves out.
@@ -342,74 +240,34 @@ func (s *BoltStore) PutUser(_ context.Context, u User) error {
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = time.Now().UTC()
 	}
-	data, err := json.Marshal(boltUser{User: u, PasswordHash: u.PasswordHash})
-	if err != nil {
-		return err
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketUsers).Put([]byte(u.Email), data)
-	})
+	return bucketUsers.Save(s.db, []byte(u.Email), boltUser{User: u, PasswordHash: u.PasswordHash})
 }
 
 func (s *BoltStore) GetUserByEmail(_ context.Context, email string) (User, error) {
-	var u boltUser
-	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketUsers).Get([]byte(email))
-		if v == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(v, &u)
-	})
+	u, err := bucketUsers.Load(s.db, []byte(email))
 	u.User.PasswordHash = u.PasswordHash
 	return u.User, err
 }
 
 // channels bucket layout: key = orgID | channelID, value = JSON.
 func (s *BoltStore) ListChannels(_ context.Context, orgID uuid.UUID) ([]Channel, error) {
-	var out []Channel
-	err := s.db.View(func(tx *bolt.Tx) error {
-		c := tx.Bucket(bucketChannels).Cursor()
-		prefix := orgPrefix(orgID)
-		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-			var ch Channel
-			if err := json.Unmarshal(v, &ch); err != nil {
-				return err
-			}
-			out = append(out, ch)
-		}
-		return nil
-	})
-	return out, err
+	return bucketChannels.List(s.db, orgID[:])
 }
 
 func (s *BoltStore) GetChannel(_ context.Context, orgID, id uuid.UUID) (Channel, error) {
-	var ch Channel
-	err := s.db.View(func(tx *bolt.Tx) error {
-		v := tx.Bucket(bucketChannels).Get(nodeKey(orgID, id))
-		if v == nil {
-			return ErrNotFound
-		}
-		return json.Unmarshal(v, &ch)
-	})
-	return ch, err
+	return bucketChannels.Load(s.db, nodeKey(orgID, id))
 }
 
 func (s *BoltStore) PutChannel(_ context.Context, ch Channel) error {
 	if ch.ID == uuid.Nil {
 		return errors.New("store: channel id required")
 	}
-	data, err := json.Marshal(ch)
-	if err != nil {
-		return err
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketChannels).Put(nodeKey(ch.OrgID, ch.ID), data)
-	})
+	return bucketChannels.Save(s.db, nodeKey(ch.OrgID, ch.ID), ch)
 }
 
 func (s *BoltStore) DeleteChannel(_ context.Context, orgID, id uuid.UUID) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketChannels)
+		b := bucketChannels.In(tx)
 		k := nodeKey(orgID, id)
 		if b.Get(k) == nil {
 			return ErrNotFound
@@ -437,19 +295,13 @@ func (s *BoltStore) EnqueueControl(_ context.Context, msg ControlMessage) error 
 	if msg.CreatedAt.IsZero() {
 		msg.CreatedAt = time.Now().UTC()
 	}
-	data, err := json.Marshal(msg)
-	if err != nil {
-		return err
-	}
-	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(bucketControl).Put(controlKey(msg), data)
-	})
+	return bucketControl.Save(s.db, controlKey(msg), msg)
 }
 
 func (s *BoltStore) ClaimControl(_ context.Context, nodeID uuid.UUID) (ControlMessage, error) {
 	var out ControlMessage
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketControl)
+		b := bucketControl.In(tx)
 		c := b.Cursor()
 		prefix := nodeID[:]
 		k, v := c.Seek(prefix)

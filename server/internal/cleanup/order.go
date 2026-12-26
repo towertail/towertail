@@ -307,7 +307,7 @@ func (o *Orders) Create(ctx context.Context, orgID, by, planID uuid.UUID, itemID
 		State: OrderAwaiting, CreatedBy: by, Required: max(1, pol.Report.MinApprovers), Approvals: []StoredApproval{},
 		CreatedTS: now, ExpiresTS: time.Unix(w.ExpiresTS, 0).UTC(), UpdatedTS: now, TotalBytes: total,
 	}
-	if err := o.store.db.Update(func(tx *bolt.Tx) error { return putJSON(tx.Bucket(bucketOrders), ord.ID, ord) }); err != nil {
+	if err := bucketOrders.Save(o.store.db, ord.ID[:], ord); err != nil {
 		return Order{}, opts, err
 	}
 	o.publish(ord)
@@ -319,8 +319,7 @@ func (o *Orders) Get(ctx context.Context, orgID, id uuid.UUID) (Order, error) {
 	if o.gate != nil && !o.gate.DiskCareAllowed(ctx, orgID) {
 		return Order{}, ErrPlan
 	}
-	var ord Order
-	err := o.store.db.View(func(tx *bolt.Tx) error { return getJSON(tx.Bucket(bucketOrders), id, &ord) })
+	ord, err := bucketOrders.Load(o.store.db, id[:])
 	if err == nil && ord.OrgID != orgID {
 		return Order{}, store.ErrNotFound
 	}
@@ -365,8 +364,8 @@ func (o *Orders) Approve(ctx context.Context, orgID, userID, orderID uuid.UUID, 
 	var plan Plan
 	queue := false
 	err = o.store.db.Update(func(tx *bolt.Tx) error {
-		ob, pb := tx.Bucket(bucketOrders), tx.Bucket(bucketPlans)
-		if err := getJSON(ob, orderID, &ord); err != nil {
+		var err error
+		if ord, err = bucketOrders.Get(tx, orderID[:]); err != nil {
 			return err
 		}
 		switch {
@@ -378,20 +377,19 @@ func (o *Orders) Approve(ctx context.Context, orgID, userID, orderID uuid.UUID, 
 		ord.Approvals = append(ord.Approvals, StoredApproval{ApproverID: ap.ID, UserID: userID, Name: ap.Name, Fingerprint: ap.Fingerprint, TS: now, Assertion: a})
 		ord.UpdatedTS = now
 		if len(ord.Approvals) >= ord.Required {
-			var err error
-			if plan, err = getPlan(pb, orgID, ord.PlanID); err != nil {
+			if plan, err = planOf(tx, orgID, ord.PlanID); err != nil {
 				return err
 			}
 			if plan.State != StatePending {
 				return ErrFinal
 			}
 			plan.State, plan.OrderID, plan.UpdatedTS = StateOrdered, &ord.ID, now
-			if err := putPlan(pb, plan); err != nil {
+			if err := bucketPlans.Put(tx, plan.ID[:], plan); err != nil {
 				return err
 			}
 			ord.State, queue = OrderApproved, true
 		}
-		return putJSON(ob, ord.ID, ord)
+		return bucketOrders.Put(tx, ord.ID[:], ord)
 	})
 	if err != nil {
 		return Order{}, err
@@ -442,23 +440,23 @@ func (o *Orders) close(ord Order, st OrderState, reason string, planState *State
 	var plan Plan
 	planChanged := false
 	err := o.store.db.Update(func(tx *bolt.Tx) error {
-		ob, pb := tx.Bucket(bucketOrders), tx.Bucket(bucketPlans)
-		if err := getJSON(ob, ord.ID, &ord); err != nil {
+		var err error
+		if ord, err = bucketOrders.Get(tx, ord.ID[:]); err != nil {
 			return err
 		}
 		ord.State, ord.Reason, ord.UpdatedTS = st, reason, now
-		p, err := getPlan(pb, ord.OrgID, ord.PlanID)
+		p, err := planOf(tx, ord.OrgID, ord.PlanID)
 		if err == nil && p.State == StateOrdered && p.OrderID != nil && *p.OrderID == ord.ID {
 			p.State, p.UpdatedTS = StatePending, now
 			if planState != nil {
 				p.State = *planState
 			}
-			if err := putPlan(pb, p); err != nil {
+			if err := bucketPlans.Put(tx, p.ID[:], p); err != nil {
 				return err
 			}
 			plan, planChanged = p, true
 		}
-		return putJSON(ob, ord.ID, ord)
+		return bucketOrders.Put(tx, ord.ID[:], ord)
 	})
 	if err != nil {
 		return ord, err
@@ -475,8 +473,7 @@ func (o *Orders) close(ord Order, st OrderState, reason string, planState *State
 // refusals set it done. Errors: store.ErrNotFound (also an order of
 // another node), ErrOrderFinal, ErrBadInput.
 func (o *Orders) Report(ctx context.Context, orgID, nodeID, orderID uuid.UUID, r schema.CleanupReport) (Order, error) {
-	var ord Order
-	err := o.store.db.View(func(tx *bolt.Tx) error { return getJSON(tx.Bucket(bucketOrders), orderID, &ord) })
+	ord, err := bucketOrders.Load(o.store.db, orderID[:])
 	if err != nil {
 		return Order{}, err
 	}
@@ -501,8 +498,8 @@ func (o *Orders) Report(ctx context.Context, orgID, nodeID, orderID uuid.UUID, r
 	var plan Plan
 	planChanged := false
 	err = o.store.db.Update(func(tx *bolt.Tx) error {
-		ob, pb := tx.Bucket(bucketOrders), tx.Bucket(bucketPlans)
-		if err := getJSON(ob, orderID, &ord); err != nil {
+		var err error
+		if ord, err = bucketOrders.Get(tx, orderID[:]); err != nil {
 			return err
 		}
 		ord.Report, ord.UpdatedTS, ord.Reason = &r, now, ""
@@ -514,15 +511,15 @@ func (o *Orders) Report(ctx context.Context, orgID, nodeID, orderID uuid.UUID, r
 				next = StatePending
 			}
 		}
-		p, err := getPlan(pb, orgID, ord.PlanID)
+		p, err := planOf(tx, orgID, ord.PlanID)
 		if err == nil && (p.State == StateOrdered && p.OrderID != nil && *p.OrderID == ord.ID || late && p.State == StatePending) {
 			p.State, p.UpdatedTS, p.OrderID = next, now, &ord.ID
-			if err := putPlan(pb, p); err != nil {
+			if err := bucketPlans.Put(tx, p.ID[:], p); err != nil {
 				return err
 			}
 			plan, planChanged = p, true
 		}
-		return putJSON(ob, ord.ID, ord)
+		return bucketOrders.Put(tx, ord.ID[:], ord)
 	})
 	if err != nil {
 		return Order{}, err
@@ -540,12 +537,8 @@ func (o *Orders) Report(ctx context.Context, orgID, nodeID, orderID uuid.UUID, r
 // stops, with StopReportWait.
 func (o *Orders) Sweep(ctx context.Context) error {
 	now := o.now()
-	var list []Order
-	if err := o.store.db.View(func(tx *bolt.Tx) error {
-		var err error
-		list, err = all[Order](tx.Bucket(bucketOrders))
-		return err
-	}); err != nil {
+	list, err := bucketOrders.List(o.store.db, nil)
+	if err != nil {
 		return err
 	}
 	errs := []error{o.sweepStops()}
@@ -557,7 +550,7 @@ func (o *Orders) Sweep(ctx context.Context) error {
 		case ord.State == OrderApproved && !now.Before(ord.ExpiresTS.Add(ReportWait)):
 			_, err = o.close(ord, OrderExpired, "the host did not answer", nil)
 		case ord.State.Final() && now.Sub(ord.UpdatedTS) > FinalTTL:
-			err = o.store.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bucketOrders).Delete(ord.ID[:]) })
+			err = o.store.db.Update(func(tx *bolt.Tx) error { return bucketOrders.In(tx).Delete(ord.ID[:]) })
 		}
 		errs = append(errs, err)
 	}

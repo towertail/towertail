@@ -2,14 +2,15 @@ package cleanup
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/towertail/sampler/pkg/schema"
-	bolt "go.etcd.io/bbolt"
+
+	"github.com/towertail/towertail/server/store"
 )
 
 // Reasons of a blocked item.
@@ -38,23 +39,17 @@ type PolicyReader interface {
 
 // PutPolicy keeps the policy report of the node.
 func (s *Store) PutPolicy(_ context.Context, p StoredPolicy) error {
-	return s.db.Update(func(tx *bolt.Tx) error { return putJSON(tx.Bucket(bucketPolicies), p.NodeID, p) })
+	return bucketPolicies.Save(s.db, p.NodeID[:], p)
 }
 
 // Policy gives the policy report of the node, and false when the sampler
 // sent none.
 func (s *Store) Policy(_ context.Context, nodeID uuid.UUID) (StoredPolicy, bool, error) {
-	var p StoredPolicy
-	var ok bool
-	err := s.db.View(func(tx *bolt.Tx) error {
-		data := tx.Bucket(bucketPolicies).Get(nodeID[:])
-		if data == nil {
-			return nil
-		}
-		ok = true
-		return json.Unmarshal(data, &p)
-	})
-	return p, ok, err
+	p, err := bucketPolicies.Load(s.db, nodeID[:])
+	if errors.Is(err, store.ErrNotFound) {
+		return p, false, nil
+	}
+	return p, true, err
 }
 
 // validPolicy checks the size of a policy report.
