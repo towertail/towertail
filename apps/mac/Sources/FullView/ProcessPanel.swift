@@ -217,7 +217,6 @@ struct ProcessPanel: View {
     ) -> some View {
         MetricChart(
             series: [ChartSeries(name: name, color: color, points: Self.decimated(points.filter { window.contains($0.t) }))], xDomain: window,
-            warn: nil, critical: nil,
             hoverAt: cursorState == .hover ? cursor : nil, pinnedAt: cursorState == .pinned ? cursor : nil,
             yDomain: nil, yAxisLabel: axis, valueFormat: value, showsTooltip: false
         )

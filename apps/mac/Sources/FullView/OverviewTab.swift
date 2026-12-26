@@ -38,7 +38,7 @@ struct OverviewTab: View {
         HStack(alignment: .top, spacing: 12) {
             MetricRail(
                 vm: vm, frame: frame, score: score, window: frame.window,
-                cursor: model.hoverAt ?? pinned, selection: $model.rail
+                cursor: model.hoverAt ?? model.pinned, selection: $model.rail
             )
             GeometryReader { geo in
                 VStack(spacing: 12) {
@@ -70,11 +70,6 @@ struct OverviewTab: View {
             }
             snapshot = LocalSnapshot(series: vm.procs, at: key.at, sort: key.sort, sessions: vm.agents.labels(at: key.at))
         }
-    }
-
-    private var pinned: Date? {
-        if case .pinned(let t) = model.mode { return t }
-        return nil
     }
 
     private var rows: [ProcessSnapshotRow] {
@@ -110,15 +105,9 @@ struct OverviewTab: View {
             MetricChart(
                 series: series, xDomain: frame.window,
                 warn: lim.warn, critical: lim.critical,
-                hoverAt: model.hoverAt, pinnedAt: pinned,
-                yDomain: m.yDomain, yAxisLabel: m.axisLabel, valueFormat: m.format,
-                selectionRange: model.pendingSelection,
-                onHover: { model.hoverAt = $0 },
-                onPinTap: { model.pin(at: $0) },
-                onDragBegin: { model.beginSelection(at: $0) },
-                onDragUpdate: { model.updateSelection(to: $0) },
-                onDragEnd: { model.endSelection() }
+                yDomain: m.yDomain, yAxisLabel: m.axisLabel, valueFormat: m.format
             )
+            .linked(to: model)
             .frame(maxHeight: .infinity)
             HStack {
                 Text("hover to inspect · click to pin · drag to zoom")
@@ -141,7 +130,7 @@ struct OverviewTab: View {
         }
         if let w = lim.warn { stats.append("warn " + m.format(w)) }
         if let c = lim.critical { stats.append("critical " + m.format(c)) }
-        let cursor = model.hoverAt ?? pinned
+        let cursor = model.hoverAt ?? model.pinned
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             KLabel(m.displayName)
             Text(stats.joined(separator: " · "))
@@ -151,7 +140,7 @@ struct OverviewTab: View {
             Spacer(minLength: 8)
             bigValue(m, at: cursor)
             Text(model.hoverAt != nil ? "at " + model.hoverAt!.formatted(date: .omitted, time: .standard)
-                 : pinned != nil ? "pinned" : "now")
+                 : model.pinned != nil ? "pinned" : "now")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(WB.faint)
         }

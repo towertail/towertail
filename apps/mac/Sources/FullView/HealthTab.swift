@@ -106,12 +106,7 @@ struct HealthTab: View {
         return NFSPanicLink.local(span: nfsSpan?(at, vm.thresholds.health.nfsMounts.warn), panic: at)
     }
 
-    private var pinned: Date? {
-        if case .pinned(let t) = model.mode { return t }
-        return nil
-    }
-
-    private var cursor: Date? { model.hoverAt ?? pinned }
+    private var cursor: Date? { model.hoverAt ?? model.pinned }
 
     // MARK: Ring
 
@@ -191,15 +186,9 @@ struct HealthTab: View {
             MetricChart(
                 series: series, xDomain: frame.window,
                 warn: lim.warn, critical: lim.critical,
-                hoverAt: model.hoverAt, pinnedAt: pinned,
-                yDomain: 0...100, yAxisLabel: RailMetric.health.axisLabel, valueFormat: RailMetric.health.format,
-                selectionRange: model.pendingSelection,
-                onHover: { model.hoverAt = $0 },
-                onPinTap: { model.pin(at: $0) },
-                onDragBegin: { model.beginSelection(at: $0) },
-                onDragUpdate: { model.updateSelection(to: $0) },
-                onDragEnd: { model.endSelection() }
+                yDomain: 0...100, yAxisLabel: RailMetric.health.axisLabel, valueFormat: RailMetric.health.format
             )
+            .linked(to: model)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .wbCard()

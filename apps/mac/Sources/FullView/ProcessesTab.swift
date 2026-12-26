@@ -83,11 +83,6 @@ struct ProcessesTab: View {
         offenders = result
     }
 
-    private var pinned: Date? {
-        if case .pinned(let t) = model.mode { return t }
-        return nil
-    }
-
     // MARK: Chart
 
     private var selected: Offender? {
@@ -116,16 +111,9 @@ struct ProcessesTab: View {
             }
             MetricChart(
                 series: series, xDomain: frame.window,
-                warn: nil, critical: nil,
-                hoverAt: model.hoverAt, pinnedAt: pinned,
-                yDomain: 0...1,
-                selectionRange: model.pendingSelection,
-                onHover: { model.hoverAt = $0 },
-                onPinTap: { model.pin(at: $0) },
-                onDragBegin: { model.beginSelection(at: $0) },
-                onDragUpdate: { model.updateSelection(to: $0) },
-                onDragEnd: { model.endSelection() }
+                yDomain: 0...1
             )
+            .linked(to: model)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .wbCard()

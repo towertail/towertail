@@ -13,10 +13,10 @@ struct MetricChart: View {
     let series: [ChartSeries]
     /// The whole window of the x axis, also where the data is shorter.
     let xDomain: ClosedRange<Date>
-    let warn: Double?
-    let critical: Double?
-    let hoverAt: Date?
-    let pinnedAt: Date?
+    var warn: Double?
+    var critical: Double?
+    var hoverAt: Date?
+    var pinnedAt: Date?
     /// When nil the Y axis auto-scales to the data's peak (+15%) so
     /// low-magnitude metrics like NET remain legible.
     var yDomain: ClosedRange<Double>? = 0...1
@@ -45,6 +45,20 @@ struct MetricChart: View {
     /// Pixels the mouse must travel before we treat a click as a drag.
     /// Below this, the gesture is interpreted as a tap (pin) on release.
     private static let dragActivationThreshold: CGFloat = 3
+
+    /// Shares the cursor, the pin and the drag selection of the window.
+    func linked(to model: FullViewModel) -> Self {
+        var chart = self
+        chart.hoverAt = model.hoverAt
+        chart.pinnedAt = model.pinned
+        chart.selectionRange = model.pendingSelection
+        chart.onHover = { model.hoverAt = $0 }
+        chart.onPinTap = { model.pin(at: $0) }
+        chart.onDragBegin = { model.beginSelection(at: $0) }
+        chart.onDragUpdate = { model.updateSelection(to: $0) }
+        chart.onDragEnd = { model.endSelection() }
+        return chart
+    }
 
     var body: some View {
         Chart {

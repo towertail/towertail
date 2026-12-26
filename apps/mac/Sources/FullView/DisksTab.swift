@@ -91,11 +91,6 @@ struct DisksTab: View {
         nodeStore.update(n)
     }
 
-    private var pinned: Date? {
-        if case .pinned(let t) = model.mode { return t }
-        return nil
-    }
-
     /// The points of one mount: the REST points of a Cloud host, else the live series.
     private func mountPoints(_ mount: String) -> [MetricPoint] {
         if let cloud { return cloud.mountPoints(mount) }
@@ -223,15 +218,10 @@ struct DisksTab: View {
             MetricChart(
                 series: [ChartSeries(name: "Disk", color: WB.disk, points: points)],
                 xDomain: frame.window, warn: lim.warn, critical: lim.critical,
-                hoverAt: model.hoverAt, pinnedAt: pinned, yDomain: 0...1,
-                yAxisLabel: RailMetric.disk.axisLabel, valueFormat: RailMetric.disk.format,
-                selectionRange: model.pendingSelection,
-                onHover: { model.hoverAt = $0 },
-                onPinTap: { model.pin(at: $0) },
-                onDragBegin: { model.beginSelection(at: $0) },
-                onDragUpdate: { model.updateSelection(to: $0) },
-                onDragEnd: { model.endSelection() }
+                yDomain: 0...1,
+                yAxisLabel: RailMetric.disk.axisLabel, valueFormat: RailMetric.disk.format
             )
+            .linked(to: model)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .wbCard()
@@ -269,23 +259,18 @@ struct DisksTab: View {
                     ChartSeries(name: "Read", color: WB.read, points: read),
                     ChartSeries(name: "Write", color: WB.write, points: write),
                 ],
-                xDomain: frame.window, warn: nil, critical: nil,
-                hoverAt: model.hoverAt, pinnedAt: pinned, yDomain: nil,
-                yAxisLabel: m.axisLabel, valueFormat: m.format,
-                selectionRange: model.pendingSelection,
-                onHover: { model.hoverAt = $0 },
-                onPinTap: { model.pin(at: $0) },
-                onDragBegin: { model.beginSelection(at: $0) },
-                onDragUpdate: { model.updateSelection(to: $0) },
-                onDragEnd: { model.endSelection() }
+                xDomain: frame.window,
+                yDomain: nil,
+                yAxisLabel: m.axisLabel, valueFormat: m.format
             )
+            .linked(to: model)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .wbCard()
     }
 
     private func cursorValue(_ pts: [MetricPoint]) -> Double? {
-        guard let t = model.hoverAt ?? pinned else { return pts.last?.v }
+        guard let t = model.hoverAt ?? model.pinned else { return pts.last?.v }
         return MetricChart.nearest(in: pts, to: t)?.v
     }
 

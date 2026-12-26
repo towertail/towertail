@@ -149,6 +149,10 @@ final class FullViewModel {
     var processesView: ProcessesView = .offenders
     var mode: FullViewMode = .live
     var hoverAt: Date?
+    var pinned: Date? {
+        if case .pinned(let t) = mode { return t }
+        return nil
+    }
     /// Rows selected in the process table.
     var selectedPids: Set<Int32> = []
     /// The process of the open panel.

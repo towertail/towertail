@@ -12,10 +12,7 @@ struct AgentsTab: View {
 
     private var agents: AgentsModel { model.agents }
 
-    private var at: Date? {
-        if case .pinned(let t) = model.mode { return t }
-        return nil
-    }
+    private var at: Date? { model.pinned }
 
     var body: some View {
         let tree = agents.tree(vm: vm, at: at)
@@ -168,7 +165,7 @@ struct AgentsTab: View {
             KLabel("AI CPU · last 10 min")
             MetricChart(
                 series: [ChartSeries(name: "AI CPU", color: WB.cpu, points: pts)], xDomain: window,
-                warn: nil, critical: nil, hoverAt: nil, pinnedAt: nil, yDomain: 0...top,
+                yDomain: 0...top,
                 yAxisLabel: { "\(Int($0.rounded()))%" }, valueFormat: { AgentText.cpu($0) }, showsTooltip: false
             )
             .frame(height: 64)
