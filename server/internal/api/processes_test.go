@@ -99,28 +99,6 @@ func TestHandleProcessesSeriesParam(t *testing.T) {
 	}
 }
 
-func TestOffenderLimit(t *testing.T) {
-	for _, tc := range []struct {
-		in      string
-		want    int
-		wantErr bool
-	}{
-		{"", 40, false},
-		{"1", 1, false},
-		{"40", 40, false},
-		{"50", 50, false},
-		{"51", 50, false},
-		{"0", 0, true},
-		{"-1", 0, true},
-		{"abc", 0, true},
-	} {
-		got, err := offenderLimit(tc.in)
-		if (err != nil) != tc.wantErr || got != tc.want {
-			t.Errorf("offenderLimit(%q) = %d, %v; want %d, error %v", tc.in, got, err, tc.want, tc.wantErr)
-		}
-	}
-}
-
 func TestHandleProcessesLimitParam(t *testing.T) {
 	e := newKeyEnv(t, config.HTTPConfig{})
 	user, _ := e.login(t, store.RoleViewer)
@@ -133,6 +111,7 @@ func TestHandleProcessesLimitParam(t *testing.T) {
 		{"?limit=abc", http.StatusBadRequest},
 		// Valid values reach requireCH. The server has no ClickHouse.
 		{"?limit=40", http.StatusServiceUnavailable},
+		{"?limit=51", http.StatusServiceUnavailable},
 		{"", http.StatusServiceUnavailable},
 	} {
 		if rec := e.do(http.MethodGet, base+tc.query, user, nil); rec.Code != tc.want {

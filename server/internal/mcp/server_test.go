@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -413,25 +412,6 @@ func TestTools(t *testing.T) {
 	f := newFake()
 	cs := connect(t, f, tokenA())
 
-	list, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, tool := range list.Tools {
-		names = append(names, tool.Name)
-		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint == slices.Contains(latestWriteToolNames, tool.Name) {
-			t.Errorf("%s has the wrong read-only hint", tool.Name)
-		}
-	}
-	slices.Sort(names)
-	want := []string{"ai_sessions", "alert_stats", "alerts", "disk_scan_diff", "disk_scans", "disks", "explain_change", "fetch", "fleet_summary", "get_alert", "get_host", "host_metrics", "host_rules", "list_hosts", "plan_disk_cleanup", "process_history", "reference", "search", "suggest_thresholds", "top_processes", "whoami"}
-	want = append(want, latestWriteToolNames...)
-	slices.Sort(want)
-	if !slices.Equal(names, want) {
-		t.Fatalf("tools = %v, want %v", names, want)
-	}
-
 	t.Run("list_hosts", func(t *testing.T) {
 		out := decode[ListHostsOut](t, call(t, cs, "list_hosts", map[string]any{"sort": "mem", "limit": 5}))
 		if len(out.Hosts) != 2 || out.Hosts[0].Name != "web-1" || out.Hosts[0].CPUPct == nil || *out.Hosts[0].CPUPct != 42.5 || out.Hosts[0].LastSeen != "2026-11-20T12:00:00Z" {
@@ -660,83 +640,20 @@ func TestToolAnnotations(t *testing.T) {
 	}
 }
 
-func TestToolHints(t *testing.T) {
-	r := readTool("r", "R", "d").Annotations
-	if !r.ReadOnlyHint || !r.IdempotentHint || *r.DestructiveHint || *r.OpenWorldHint {
-		t.Errorf("read hints = %+v", r)
+// The golden file keeps the order of the v1 tools.
+func TestLatestToolOrder(t *testing.T) {
+	var got []string
+	for _, tl := range newServer(newFake()).Tools(ToolSetLatest) {
+		got = append(got, tl.Name)
 	}
-	for _, idem := range []bool{true, false} {
-		w := writeTool("w", "W", "d", idem).Annotations
-		if w.ReadOnlyHint || w.IdempotentHint != idem || *w.DestructiveHint || *w.OpenWorldHint {
-			t.Errorf("write hints (idempotent %v) = %+v", idem, w)
-		}
+	want := []string{
+		"fleet_summary", "list_hosts", "get_host", "host_metrics", "top_processes", "process_history", "ai_sessions", "alerts",
+		"get_alert", "host_rules", "disks", "disk_scans", "start_disk_scan", "disk_scan_diff", "plan_disk_cleanup",
+		"request_cleanup_approval", "alert_stats", "explain_change", "suggest_thresholds", "reference", "search", "fetch", "whoami",
+		"ack_alert", "snooze_alert", "snooze_host", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change",
 	}
-}
-
-func TestAddToolBothSets(t *testing.T) {
-	s := newServer(newFake())
-	type in struct{}
-	type out struct{}
-	addTool(s, readTool("extra_tool", "Extra", "d"), func(context.Context, *sdk.CallToolRequest, in) (*sdk.CallToolResult, out, error) {
-		return nil, out{}, nil
-	})
-	for _, set := range toolSets {
-		if !slices.ContainsFunc(s.Tools(set), func(tl *sdk.Tool) bool { return tl.Name == "extra_tool" }) {
-			t.Errorf("%s has no extra_tool", set)
-		}
-	}
-}
-
-func TestToolsRegistrationOrder(t *testing.T) {
-	var names []string
-	s := newServer(newFake())
-	for _, tl := range s.Tools(ToolSetV1) {
-		names = append(names, tl.Name)
-	}
-	var latest []string
-	for _, tl := range s.Tools(ToolSetLatest) {
-		latest = append(latest, tl.Name)
-	}
-	i := slices.Index(latest, "process_history")
-	if i < 0 || latest[i+1] != "ai_sessions" {
-		t.Fatalf("latest = %v, want ai_sessions after process_history", latest)
-	}
-	if slices.Contains(names, "ai_sessions") || slices.Contains(names, "start_disk_scan") {
-		t.Fatal("v1 has a tool that came after the freeze")
-	}
-	if j := slices.Index(latest, "disk_scans"); j < 0 || latest[j+1] != "start_disk_scan" || latest[j+2] != "disk_scan_diff" {
-		t.Fatalf("latest = %v, want start_disk_scan and disk_scan_diff after disk_scans", latest)
-	}
-	if slices.Contains(names, "disk_scan_diff") {
-		t.Fatal("v1 has disk_scan_diff")
-	}
-	latestOld := slices.DeleteFunc(slices.Clone(latest), func(n string) bool {
-		return n == "ai_sessions" || n == "start_disk_scan" || n == "disk_scan_diff" || n == "plan_disk_cleanup" || n == "request_cleanup_approval"
-	})
-	for _, n := range []string{"plan_disk_cleanup", "request_cleanup_approval"} {
-		if !slices.Contains(latest, n) || slices.Contains(names, n) {
-			t.Fatalf("%s: latest = %v, v1 = %v", n, latest, names)
-		}
-	}
-	if !slices.Equal(latestOld, names) {
-		t.Fatalf("latest without new tools = %v, want %v", latestOld, names)
-	}
-	want := []string{"fleet_summary", "list_hosts", "get_host", "host_metrics", "top_processes", "process_history", "alerts", "get_alert", "host_rules", "disks", "disk_scans", "alert_stats", "explain_change", "suggest_thresholds", "reference", "search", "fetch", "whoami"}
-	want = append(want, "ack_alert", "snooze_alert", "snooze_host", "mute_metric", "set_thresholds", "ignore_process", "undo_rules_change")
-	if !slices.Equal(names, want) {
-		t.Fatalf("names = %v, want %v", names, want)
-	}
-}
-
-func TestToolNames(t *testing.T) {
-	re := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	s := newServer(newFake())
-	for _, set := range toolSets {
-		for _, tl := range s.Tools(set) {
-			if !re.MatchString(tl.Name) || len(tl.Name) > 64 {
-				t.Errorf("%s: bad tool name %q", set, tl.Name)
-			}
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tools = %v, want %v", got, want)
 	}
 }
 

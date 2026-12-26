@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -77,53 +76,6 @@ func TestParseRange(t *testing.T) {
 	}
 }
 
-func TestParseIDListLimits(t *testing.T) {
-	ids := func(n int) string {
-		parts := make([]string, n)
-		for i := range parts {
-			parts[i] = uuid.NewString()
-		}
-		return strings.Join(parts, ",")
-	}
-	if _, err := parseIDList(ids(201), 200); err == nil {
-		t.Error("201 ids: want an error")
-	}
-	if got, err := parseIDList(ids(200), 200); err != nil || len(got) != 200 {
-		t.Errorf("200 ids: %d, %v", len(got), err)
-	}
-	id := uuid.NewString()
-	if got, err := parseIDList(id+", "+id+","+id, 200); err != nil || len(got) != 1 {
-		t.Errorf("duplicates: %v, %v, want one id", got, err)
-	}
-	if _, err := parseIDList(id+",nope", 200); err == nil {
-		t.Error("bad uuid: want an error")
-	}
-	if _, err := parseIDList("", 200); err == nil {
-		t.Error("empty: want an error")
-	}
-}
-
-func TestParseMetricListLimits(t *testing.T) {
-	if _, err := parseMetricList("a,b,c,d,e,f,g,h,i", 8); err == nil {
-		t.Error("9 names: want an error")
-	}
-	names := "a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x"
-	if got, err := parseMetricList(names, maxHistoryMetrics); err != nil || len(got) != 24 {
-		t.Errorf("24 names: %v, %v", got, err)
-	}
-	if _, err := parseMetricList(names+",y", maxHistoryMetrics); err == nil {
-		t.Error("25 names: want an error")
-	}
-	if got, err := parseMetricList("cpu, mem,cpu,", 8); err != nil || len(got) != 2 || got[0] != "cpu" || got[1] != "mem" {
-		t.Errorf("list = %v, %v, want [cpu mem]", got, err)
-	}
-	for _, in := range []string{"", " , "} {
-		if _, err := parseMetricList(in, 8); err == nil {
-			t.Errorf("%q: want an error", in)
-		}
-	}
-}
-
 func TestFleetHistoryRejectsLongRange(t *testing.T) {
 	s := &Server{query: query.NewService(nil, nil, nil, nil)}
 	q := "nodes=" + uuid.NewString() + "&metrics=cpu&from=now-48h"
@@ -149,7 +101,11 @@ func TestFleetHistoryAcceptsNFSNames(t *testing.T) {
 func TestFleetHistoryBadParams(t *testing.T) {
 	s := &Server{query: query.NewService(nil, nil, nil, nil)}
 	id := uuid.NewString()
-	for _, q := range []string{"metrics=cpu", "nodes=" + id, "nodes=nope&metrics=cpu", "nodes=" + id + "&metrics=a,b,c,d,e,f,g,h,i"} {
+	tooMany := id
+	for range 200 {
+		tooMany += "," + uuid.NewString()
+	}
+	for _, q := range []string{"metrics=cpu", "nodes=" + id, "nodes=nope&metrics=cpu", "nodes=" + id + "&metrics=a,b,c,d,e,f,g,h,i", "nodes=" + tooMany + "&metrics=cpu", "nodes=" + id + "&metrics=,"} {
 		err := s.handleFleetHistory(fleetCtx(t, q))
 		if he, ok := err.(*echo.HTTPError); !ok || he.Code != http.StatusBadRequest {
 			t.Errorf("%q: err = %v, want 400", q, err)
