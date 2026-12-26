@@ -24,7 +24,7 @@
     <Compile Include="..\Towertail.WinUI\Collectors\**\*.cs" LinkBase="Collectors" />
     <Compile Include="..\Towertail.WinUI\Cloud\**\*.cs" LinkBase="Cloud" />
     <!-- Portable subset of the System/ folder. WinUI-bound files (AppNotifier,
-         NotificationTapRouter, SystemReachabilityMonitor) stay in the WinUI project. -->
+         NotificationTapRouter) stay in the WinUI project. -->
     <Compile Include="..\Towertail.WinUI\System\SettingsPersistence.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\SettingsTransfer.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\TailscaleLocalApi.cs" LinkBase="System" />

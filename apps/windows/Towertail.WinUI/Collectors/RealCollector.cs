@@ -5,8 +5,8 @@ namespace Towertail.WinUI.Collectors;
 
 /// <summary>
 /// Per-node pacer. Runs one Task per enabled node that invokes the appropriate
-/// <see cref="ISamplerInvoker"/> on the configured cadence (2s local / 10s SSH by default),
-/// respects <see cref="SystemReachabilityMonitor.ShouldPoll"/>, and backs off on failure.
+/// <see cref="ISamplerInvoker"/> on the configured cadence (2s local / 10s SSH by default)
+/// and backs off on failure.
 /// </summary>
 public sealed class RealCollector : IAsyncDisposable
 {
@@ -53,13 +53,6 @@ public sealed class RealCollector : IAsyncDisposable
             _started = true;
             foreach (var n in _nodes.Nodes) EnsureWorker(n.Id);
         }
-    }
-
-    public Task RefreshAsync(Guid nodeId)
-    {
-        lock (_lock)
-            if (_workers.TryGetValue(nodeId, out var w)) w.TriggerNow();
-        return Task.CompletedTask;
     }
 
     public Task StopAsync()
@@ -122,8 +115,6 @@ public sealed class RealCollector : IAsyncDisposable
         private readonly Func<Action, Task>? _marshal;
         private readonly SamplerUpdateCoordinator? _updater;
         private readonly CancellationTokenSource _cts = new();
-        private readonly ManualResetEventSlim _trigger = new(false);
-        private Task? _loop;
         private int _failureStreak;
 
         public Worker(Guid id, Node n, ISamplerInvoker invoker,
@@ -135,9 +126,8 @@ public sealed class RealCollector : IAsyncDisposable
             _marshal = marshal; _updater = updater;
         }
 
-        public void Start() { _loop = Task.Run(LoopAsync); }
-        public void TriggerNow() => _trigger.Set();
-        public void Stop() { _cts.Cancel(); _trigger.Set(); }
+        public void Start() => _ = Task.Run(LoopAsync);
+        public void Stop() => _cts.Cancel();
 
         private async Task LoopAsync()
         {
@@ -172,15 +162,7 @@ public sealed class RealCollector : IAsyncDisposable
                 var backoff = _failureStreak == 0
                     ? baseInterval
                     : TimeSpan.FromSeconds(Math.Min(60, (int)baseInterval.TotalSeconds * (1 << Math.Min(5, _failureStreak))));
-                _trigger.Reset();
-                try
-                {
-                    using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    var delay = Task.Delay(backoff, delayCts.Token);
-                    var wake = Task.Run(() => { _trigger.Wait(ct); }, ct);
-                    var winner = await Task.WhenAny(delay, wake).ConfigureAwait(false);
-                    if (winner == wake) delayCts.Cancel();
-                }
+                try { await Task.Delay(backoff, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
             }
         }

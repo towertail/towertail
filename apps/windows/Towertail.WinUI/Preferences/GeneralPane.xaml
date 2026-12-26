@@ -72,20 +72,6 @@
                 </Grid>
             </Border>
 
-            <Border Style="{StaticResource SettingsRowBorder}">
-                <Grid Style="{StaticResource SettingsRowGrid}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                    <FontIcon Grid.Column="0" Glyph="&#xE708;" FontSize="18" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Post-wake grace" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Text="Seconds to ignore after resuming from sleep before alerting."
-                                   Style="{ThemeResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
-                    <NumberBox Grid.Column="2" x:Name="GraceBox" Minimum="0" Maximum="300"
-                               SpinButtonPlacementMode="Inline" ValueChanged="OnGraceChanged" Width="140" />
-                </Grid>
-            </Border>
-
         </StackPanel>
     </ScrollViewer>
 </UserControl>

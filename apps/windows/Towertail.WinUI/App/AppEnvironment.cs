@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.Win32;
 using Microsoft.Windows.AppNotifications;
 using Towertail.WinUI.Backend;
 using Towertail.WinUI.Cloud;
@@ -49,9 +50,6 @@ public sealed class AppEnvironment
 
     /// <summary>The history source of a cloud host: the cloud session, else the debug server. Null for other hosts.</summary>
     public CloudHistoryCache? HistoryFor(Node node) => node.IsCloud ? Cloud.History ?? DebugHistory : null;
-
-    /// <summary>Watches sleep and wake for the cloud lease. Held here so that it lives as long as the app.</summary>
-    public SystemReachabilityMonitor? Reachability { get; init; }
 
     /// <summary>Optional TOFU prompter shared by collector + bulk-import Test path.</summary>
     public HostKeyPrompt? HostKeyPrompt { get; init; }
@@ -178,8 +176,10 @@ public sealed class AppEnvironment
         cloud.StateChanged += () => _ = keeper.HandleAsync(cloud.Feed?.Alerted ?? new HashSet<Guid>());
 
         // The lease stops at sleep and comes back at wake.
-        var reachability = new SystemReachabilityMonitor();
-        reachability.AwakeChanged += cloud.Lease.SetSystemAwake;
+        SystemEvents.PowerModeChanged += (_, e) =>
+        {
+            if (e.Mode is PowerModes.Suspend or PowerModes.Resume) cloud.Lease.SetSystemAwake(e.Mode == PowerModes.Resume);
+        };
 
         var startLocal = true;
 #if DEBUG
@@ -223,7 +223,6 @@ public sealed class AppEnvironment
             Keeper = keeper,
             Connect = connect,
             SamplerBinary = samplerBinary,
-            Reachability = reachability,
             DebugHistory = debugHistory,
             HostKeyPrompt = hostKeyPrompt,
             OnHostKeyTrust = onTrust,
