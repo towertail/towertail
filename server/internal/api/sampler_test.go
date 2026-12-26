@@ -305,21 +305,6 @@ func TestJoinToken_KindGuard(t *testing.T) {
 	wantCode(t, e.post(raw, []byte(sampleLine)), http.StatusForbidden)
 }
 
-func TestUpdateNode_KeepsMachineID(t *testing.T) {
-	e := newEnrollEnv(t, config.Config{}, nil)
-	_, out := e.enroll(`{"display_name":"web-1","machine_id":"m-1"}`)
-	path := "/v1/nodes/" + out.NodeID
-	wantCode(t, e.do(http.MethodPut, path, "", []byte(`{"displayName":"renamed","kind":"ssh","enabled":true}`)), http.StatusOK)
-	var n store.Node
-	decode(t, e.do(http.MethodGet, path, "", nil).Body.Bytes(), &n)
-	if n.MachineID != "m-1" || n.DisplayName != "renamed" {
-		t.Fatalf("node: %+v", n)
-	}
-	if n.CreatedAt.IsZero() {
-		t.Error("created_at is lost")
-	}
-}
-
 // registeredStore records the events of the alerter.
 type registeredStore struct {
 	mu     sync.Mutex

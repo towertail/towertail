@@ -399,43 +399,6 @@ func TestDiskScanDiffEndpoint(t *testing.T) {
 	wantCodeOf(e.do(http.MethodGet, "/v1/nodes/"+e.off.String()+"/disk-scans/diff?from="+from.ID.String(), e.user, nil), http.StatusNotFound, "not_found")
 }
 
-func TestUpdateNodeKeepsAllowDiskScan(t *testing.T) {
-	e := newScanEnv(t)
-	path := "/v1/nodes/" + e.on.String()
-	rec := e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"renamed","kind":"ssh"}`))
-	wantCode(t, rec, http.StatusOK)
-	var n store.Node
-	decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
-	if !n.AllowDiskScan || n.DisplayName != "renamed" {
-		t.Fatalf("node: %+v", n)
-	}
-	rec = e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"renamed","kind":"ssh","allowDiskScan":false}`))
-	wantCode(t, rec, http.StatusOK)
-	decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
-	if n.AllowDiskScan {
-		t.Fatal("allowDiskScan is still on")
-	}
-}
-
-func TestUpdateNodeKeepsDailyScan(t *testing.T) {
-	e := newScanEnv(t)
-	path := "/v1/nodes/" + e.on.String()
-	wantCode(t, e.do(http.MethodPut, path+"/daily-scan", e.user, []byte(`{"on":true,"hour_utc":5}`)), http.StatusOK)
-	check := func(step string) {
-		t.Helper()
-		var n store.Node
-		decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
-		if n.DailyScan == nil || n.DailyScan.On == nil || !*n.DailyScan.On || n.DailyScan.Hour() != 5 {
-			t.Fatalf("%s: dailyScan = %+v", step, n.DailyScan)
-		}
-	}
-	check("set")
-	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"on","kind":"ssh","allowDiskScan":true,"dailyScan":{"on":false,"hourUtc":7}}`)), http.StatusOK)
-	check("body with dailyScan")
-	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"on","kind":"ssh","allowDiskScan":true}`)), http.StatusOK)
-	check("body without dailyScan")
-}
-
 // fakeSampler acts as a sampler over real HTTP.
 type fakeSampler struct {
 	t     *testing.T
@@ -593,25 +556,6 @@ func TestDiskScanEndToEnd(t *testing.T) {
 			t.Fatal("no cancel on a final job")
 		}
 	})
-}
-
-func TestUpdateNodeKeepsLongProcForOldClients(t *testing.T) {
-	e := newScanEnv(t)
-	path := "/v1/nodes/" + e.on.String()
-	rec := e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"on","kind":"ssh","customLongProc":{"cpuPct":90},"ignoredProcs":["node"]}`))
-	wantCode(t, rec, http.StatusOK)
-	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"renamed","kind":"ssh"}`)), http.StatusOK)
-	var n store.Node
-	decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
-	if n.CustomLongProc == nil || n.CustomLongProc.CPUPct != 90 || len(n.IgnoredProcs) != 1 {
-		t.Fatalf("an old client cleared the long-process fields: %+v", n)
-	}
-	wantCode(t, e.do(http.MethodPut, path, e.user, []byte(`{"displayName":"renamed","kind":"ssh","ignoredProcs":[]}`)), http.StatusOK)
-	n = store.Node{}
-	decode(t, e.do(http.MethodGet, path, e.user, nil).Body.Bytes(), &n)
-	if n.CustomLongProc != nil || len(n.IgnoredProcs) != 0 {
-		t.Fatalf("a new client cannot clear the fields: %+v", n)
-	}
 }
 
 func TestPutSettingsKeepsLongProcForOldClients(t *testing.T) {

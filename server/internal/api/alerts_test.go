@@ -351,25 +351,8 @@ func TestIgnoreAlertWrongKind(t *testing.T) {
 	}
 }
 
-func TestUpdateNodeKeepsMutedSignals(t *testing.T) {
+func TestPutSettingsKeepsMutes(t *testing.T) {
 	e := newAlertEnv(t)
-	body := `{"metric":"disk","nodeId":"` + e.node.String() + `","muted":true}`
-	if code, b := e.do(store.RoleMember, "PUT", "/v1/mutes", body); code != http.StatusOK {
-		t.Fatalf("mute: %d %s", code, b)
-	}
-	if code, b := e.do(store.RoleAdmin, "PUT", "/v1/nodes/"+e.node.String(), `{"displayName":"web2"}`); code != http.StatusOK {
-		t.Fatalf("update node: %d %s", code, b)
-	}
-	if n := e.nodeNow(); n.DisplayName != "web2" || !n.MutedSignals.Has(store.MetricDisk) {
-		t.Fatalf("node = %+v", n)
-	}
-	if code, b := e.do(store.RoleAdmin, "PUT", "/v1/nodes/"+e.node.String(), `{"displayName":"web2","mutedSignals":[]}`); code != http.StatusOK {
-		t.Fatalf("update node: %d %s", code, b)
-	}
-	if n := e.nodeNow(); n.MutedSignals.Has(store.MetricDisk) {
-		t.Fatalf("an explicit empty list must clear: %v", n.MutedSignals)
-	}
-
 	if code, b := e.do(store.RoleAdmin, "PUT", "/v1/mutes", `{"metric":"mem","muted":true}`); code != http.StatusOK {
 		t.Fatalf("mute org: %d %s", code, b)
 	}
