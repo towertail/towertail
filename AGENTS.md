@@ -23,8 +23,7 @@ server/              Go server, module github.com/towertail/towertail/server, ta
 scripts/             build, fetch, test and winvm scripts (see Build & test)
 samplers.lock        the towertail/sampler release that the apps bundle
 docs/                PLAN.md, server-plan.md, server-runbook.md, wire.md, design.pen, screenshots/
-docs/archive/        historical docs (research, Windows port plan, backend split); not kept up to date
-.github/workflows/   mac.yml, windows.yml, server.yml (CI), release.yml (Mac release)
+.github/workflows/   mac.yml (CI and Mac release), windows.yml, server.yml (CI)
 dist/                build output: samplers/<triple>/, server/<triple>/ (git-ignored)
 ```
 
@@ -56,7 +55,7 @@ Key contracts:
 
 - **`Sources/State/Sample.swift`** mirrors the sampler [wire format](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) §4 byte-for-byte. Keys are snake_case via `CodingKeys`. If you change the schema, bump `v` and update both sides — it's a wire contract.
 - `Collectors/RealCollector.swift` wraps `SSHSamplerInvoker` + `SamplerUpdateCoordinator`. After each good sample, the coordinator compares `host.sampler` with `<version>+<sha>` from the bundled manifest. If they differ, it uploads the bundled binary to `~/.towertail/` (cooldown 15 s after success, 300 s after failure). Windows uses the same rule. A host gets a new sampler only through an app update.
-- Samples are decimated into rolling series (`MetricSeries`, `DiskSeries`, `ProcSeries`) and persisted via `HistoryStore` (7-day retention).
+- Samples are decimated into rolling series (`MetricSeries`, `DiskSeries`, `ProcSeries`) and persisted via `HistoryStore` (30-day retention, the longest range of the charts).
 - Sampler binaries are bundled as app resources under `Contents/Resources/samplers/<triple>/` — a `preBuildScript` in `project.yml` rsyncs `dist/samplers/` into the bundle at build time.
 
 Tests live in `apps/mac/Tests/` (XCTest). Focus is on state/decoding/invoker logic, not UI.
@@ -161,10 +160,10 @@ Config comes from defaults, a YAML file (`TT_CONFIG_FILE`) and `TT_` env vars. A
 
 ## Release and CI
 
-- **Mac app:** `release.yml` runs on each push to `main` that changes the Mac app inputs (`apps/mac/**`, `samplers.lock`, `scripts/build.sh`, `scripts/build.app.sh`, `scripts/fetch-samplers.sh`; not `**.md` or `apps/mac/Tests/**`). It builds, signs, notarizes, and publishes `Towertail.zip` as release `vX.Y.Z` with `--latest`. The version is the last `v*` tag plus one patch. A higher `MARKETING_VERSION` in `apps/mac/project.yml` wins. Each release updates every install, so do not push app changes to `main` by accident. To test a change to `release.yml`, use `workflow_dispatch`.
+- **Mac app:** the job `mac / release` in `mac.yml` runs after `mac / test` on each push to `main` that changes the Mac app inputs (`apps/mac/**`, `samplers.lock`, `scripts/build.sh`, `scripts/build.app.sh`, `scripts/fetch-samplers.sh`; not `**.md` or `apps/mac/Tests/**`). It builds, signs, notarizes, and publishes `Towertail.zip` as release `vX.Y.Z` with `--latest`. The version is the last `v*` tag plus one patch. A higher `MARKETING_VERSION` in `apps/mac/project.yml` wins. Each release updates every install, so do not push app changes to `main` by accident. To release by hand, dispatch `mac.yml` with `release` on.
 - **Updater rule:** `System/Updater.swift` reads `/releases?per_page=20` and takes the first release with a `vX.Y.Z` tag that is not a draft or pre-release and has `Towertail.zip`. It checks the code signature (team `Q56WK6TB88`) before it swaps the bundle. Dev builds only report new releases.
 - **Server:** a `server/vX.Y.Z` tag runs the `server / release` job in `server.yml`. It publishes `towertail-server-linux-{amd64,arm64}`, `checksums.txt`, and the multi-arch image `ghcr.io/towertail/server` (`X.Y.Z`, `X.Y`, `latest`; a `-rc.N` tag gets only `X.Y.Z-rc.N` and a pre-release). The GitHub release uses `--latest=false`, so `/releases/latest` stays the Mac app.
-- **Release gate:** the job `release / gate` in `release.yml` waits for `mac / test` on the same commit. The release job has no test step. A new push to `main` cancels `mac / test` of the older commit, so only the newer release runs.
+- **Release gate:** `mac / release` needs `mac / test` of the same run. It has no test step. A new push to `main` cancels a `mac / test` that runs, but not a release that runs.
 - **Mac runner:** pushes to `main` and releases run the Mac jobs on the self-hosted runner `towertail-mac` on `mini` (`/Volumes/Runners/towertail-towertail-mini`). Pull requests use `macos-15`. The repo requires approval for workflows of all outside contributors. Keep that setting.
 - **Windows app:** no release yet. It comes later.
 - **CI:** `mac.yml`, `windows.yml` and `server.yml` run on pull requests and pushes to `main`. A `changes` job skips the heavy jobs when their paths did not change. The `main` ruleset requires `server / test`, `server / integration`, `mac / test` and `windows / unit`. `mac / test` compiles the app one time for both Swift suites. A push to `main` saves DerivedData in the cache. `Package.resolved` is tracked, so CI builds use the pinned versions.

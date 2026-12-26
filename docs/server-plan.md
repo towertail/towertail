@@ -1,11 +1,10 @@
 # Towertail Server — Implementation Plan
 
-> **Elevator pitch.** A self-hosted Go control-plane that ingests metrics pushed by `towertail-sampler` instances running as background services on remote hosts, stores time-series in ClickHouse, evaluates alert rules centrally, and serves a REST+WebSocket API that the Mac/Windows clients (via `RemoteBackend`) consume as thin read/write consoles. A stubbed Postgres sidecar is provisioned for the future managed-cloud tier (users/orgs/billing), but all Phase-3 behaviour lives against a single-tenant self-hosted deployment.
+> **Elevator pitch.** A self-hosted Go control-plane that ingests metrics pushed by `towertail-sampler` instances running as background services on remote hosts, stores time-series in ClickHouse, evaluates alert rules centrally, and serves a REST+WebSocket API that the web dashboard and the Mac and Windows apps use. A stubbed Postgres sidecar is provisioned for the future managed-cloud tier (users/orgs/billing), but all Phase-3 behaviour lives against a single-tenant self-hosted deployment.
 
 Source of truth companion docs:
 
 - [`PLAN.md`](PLAN.md) — overall phase roadmap; this plan is Phase 3.
-- [`backend-split.md`](archive/backend-split.md) (historical) — Swift-side `Backend` seam already landed. `RemoteBackend` is the client this server must satisfy.
 - [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) — existing sampler JSON schema. This plan extends the sampler with **push mode** and a `service` subcommand without breaking the schema.
 
 **Non-goals for this plan.** Full multi-tenant SaaS, billing, SSO, managed cloud operations, Windows client — out of scope; the Postgres "cloud-managed" schema is stubbed so the seam is in place.
@@ -13,24 +12,15 @@ Source of truth companion docs:
 <a id="status"></a>
 ## Status
 
-Status on 2026-10-15. The phases are in [§10](#10-phased-delivery). Phases B, E and F are in [towertail/sampler](https://github.com/towertail/sampler).
+Status on 2026-12-25. The server is complete for self-hosted use and for the cloud: ingest, history, alerts, the WebSocket stream, tokens, the Bolt and Postgres stores, and the alert channels. The sampler push mode and its `service` subcommand are in [towertail/sampler](https://github.com/towertail/sampler).
 
-| Phase | Status | Notes |
+These parts are open:
+
+| Part | Status | Notes |
 |---|---|---|
-| A — Scaffolding and contracts | Done | `server/go.mod`, [`wire.md`](wire.md). |
-| B — Sampler CLI migration | Done | `urfave/cli/v3` with `once`, `stream`, `push`, `service` and the old flags. |
-| C — Server skeleton | Done | Config, runtime, `/healthz`, `/readyz`, `/metrics`, Docker image. |
-| D — ClickHouse ingest | Done | `POST /v1/ingest/samples`, batcher, embedded migrations, rollups. |
-| E — Sampler push mode | Done | `internal/push` in the sampler. |
-| F — Sampler `service` subcommand | Done | `internal/svc` (systemd, launchd) in the sampler. |
-| G — Auth and node CRUD | Done | Tokens, BoltStore, `/v1/auth/*`, `/v1/nodes*`, `/v1/settings`, `/v1/sampler/enroll`, `token issue`. |
-| H — Alerter, events, WS stream | Done | `internal/alerter`, `internal/hub`, `/v1/stream`, `/v1/alerts*`. |
-| I — `RemoteBackend` in Swift | Partial | `RemoteBackend` works. The app selects it only with `TOWERTAIL_REMOTE_URL` and `TOWERTAIL_REMOTE_TOKEN`. There is no mode setting in Preferences and no Keychain storage. |
-| J — History and kill process | Done | `/v1/nodes/{id}/history`, `/v1/control/next`, `/v1/nodes/{id}/kill-process`. |
-| K — Postgres store | Done | `PostgresStore` implements `ConfigStore` for many orgs. `cloud.managed=true` selects it and runs the migrations at boot. Bolt and Postgres pass the same contract tests. `towertail-server user create` makes a user for login. |
-| L — Hardening | Partial | Rate limits, CORS, audit log, load generator, [runbook](server-runbook.md). No nightly load test in CI. |
+| Self-hosted mode of the desktop apps | Not started | The apps read a server only through the Towertail Cloud sign-in. |
+| Nightly load test | Not started | The load generator is in `server/testdata/load/`. |
 | Relay (`cmd/towertail-relay`) | Not started | SSH pull in the tailnet, push to a server. |
-| Alert delivery (`internal/channels`) | Done | Slack, Discord, PagerDuty, webhooks and SMTP. Each org manages its channels with `/v1/channels` (routes by tint, metric and node tag, and a test send). Retries with backoff. See [wire.md](wire.md) §3.2. |
 
 ---
 
@@ -75,7 +65,7 @@ Status on 2026-10-15. The phases are in [§10](#10-phased-delivery). Phases B, E
                                                                 │    /v1/nodes   /v1/settings  /v1/events     │
 ┌──────────── Mac / Windows client ──┐     HTTPS + WSS          │    /v1/alerts  /v1/history   /v1/auth       │
 │                                    │◀─────────────────────────│                                              │
-│  RemoteBackend (Swift)             │                           │  WS hub (/v1/stream)                         │
+│  CloudFeed (Swift, C#)             │                           │  WS hub (/v1/stream)                         │
 │   - REST for CRUD                  │                           │                                              │
 │   - WS for samples + events        │                           │  BoltDB (self-hosted config)                 │
 │                                    │                           │  Postgres (stub, cloud-managed)              │
@@ -88,7 +78,7 @@ Status on 2026-10-15. The phases are in [§10](#10-phased-delivery). Phases B, E
 2. **Config store (BoltDB)** — node registry, per-node settings, global `ServerSettings`. Lives at `/var/lib/towertail/config.db`. `ConfigStore` interface; `BoltStore` implementation today, `PostgresStore` later for cloud-managed.
 3. **Time-series store (ClickHouse)** — partitioned tables for `samples_raw`, `samples_1m`, `samples_5m`, `disks`, `disk_io_devices`, `net`, `procs_topn`, `events`. Materialised views roll up.
 4. **Alerter** — goroutine consuming a bounded channel from ingest, maintains per-node thresholds state (warn / critical / ok with edge detection + debounce + snooze), emits `BackendEvent` payloads to the WS hub and writes to `events` table.
-5. **REST API** — satisfies `RemoteBackend` contract in one pass (nodes CRUD, settings, thresholds, snooze/favourite, history range queries, alert ack/snooze, kill-process fan-out).
+5. **REST API** — (nodes CRUD, settings, thresholds, snooze/favourite, history range queries, alert ack/snooze, kill-process fan-out).
 6. **WS hub** — `wss://…/v1/stream` multiplexed channel; on connect, server replays last known sample per node then streams new samples + events.
 7. **Auth** — bearer tokens for user sessions; sampler tokens for ingest. Simple table in BoltDB (or Postgres later).
 8. **Admin CLI** (`towertail-server` subcommands) — `migrate`, `token issue`, `user create` (stub), `config dump`, `serve`.
@@ -379,11 +369,11 @@ The zero-UUID org is the org of the bootstrap token and of the self-hosted users
 
 ---
 
-## 4. REST API (satisfies `RemoteBackend`)
+## 4. REST API
 
 Base path: `/v1`. All requests authenticated via `Authorization: Bearer <token>` except `/healthz`, `/v1/auth/login`. Routes registered on an Echo `*echo.Echo` instance; global middleware chain is `RequestID → Recover → Logger(slog) → Gzip → CORS → RateLimit`. `/v1/*` group adds the bearer-auth middleware; `/v1/ingest/*` uses a separate sampler-token middleware.
 
-| Method | Path | Purpose | Maps to `RemoteBackend` |
+| Method | Path | Purpose | Use |
 |---|---|---|---|
 | GET  | `/healthz` | Liveness (no deps) | — |
 | GET  | `/readyz` | Readiness (CH ping + config store) | — |
@@ -835,7 +825,7 @@ Testing follows a **pyramid**: lots of fast unit tests (`go test ./...` in < 10s
 
 - **Real deps over mocks for integration paths.** ClickHouse and Postgres behaviour (TTL drops, MV rollups, partition pruning, JSON binding) doesn't survive mocking. Use `testcontainers-go` to boot real images. Shared container fixtures across a package keep wall-clock cost low.
 - **Mocks at boundaries only** — HTTP transport, time, filesystem, `os/exec`. Use small hand-written fakes, not a mocking framework.
-- **Golden files** for JSON wire contracts (ingest payloads, REST responses, WS frames). Regenerated via `go test -update`; diffs reviewed in PRs. Guards against accidental schema drift between server and `RemoteBackend`.
+- **Golden files** for JSON wire contracts (ingest payloads, REST responses, WS frames). Regenerated via `go test -update`; diffs reviewed in PRs. Guards against accidental schema drift between the server and its clients.
 - **Table-driven tests** for anything branchy (threshold state machine, flag parsing, retention config).
 - **Deterministic clocks.** Alerter, rate-limiter, and retention logic take a `clock.Clock` (our own interface, advanced in tests) — never `time.Now()` directly.
 - **Fast by default.** Integration tests live behind `//go:build integration` and a `TT_INTEGRATION=1` env check; CI runs both tiers, `go test ./...` without the tag stays unit-only.
@@ -858,7 +848,7 @@ Testing follows a **pyramid**: lots of fast unit tests (`go test ./...` in < 10s
 | `internal/runtime` | Unit | `Require(name)` returns 503 until `Ready()` flips; Start/Stop ordering | fake components |
 | `cmd/towertail-server` | Smoke | `serve`, `migrate`, `token issue`, `config dump` don't panic; help output stable (golden) | `os/exec` |
 
-**Load test** (Phase L gate): 500 concurrent simulated samplers @ 30s cadence for 30 minutes via `k6` (or a small bespoke Go driver). Pass criteria: CH write latency p95 < 100ms, server RSS < 256 MiB, zero dropped samples under nominal network. Script lives in `server/testdata/load/`.
+**Load test**: 500 concurrent simulated samplers @ 30s cadence for 30 minutes via `k6` (or a small bespoke Go driver). Pass criteria: CH write latency p95 < 100ms, server RSS < 256 MiB, zero dropped samples under nominal network. Script lives in `server/testdata/load/`.
 
 ### 9.3 Sampler (towertail/sampler) test matrix
 
@@ -868,7 +858,7 @@ Testing follows a **pyramid**: lots of fast unit tests (`go test ./...` in < 10s
 | `internal/collect/*` | Unit | Existing gopsutil-wrapping tests stay; add a `disk/net` interface-filter test | existing fakes |
 | `internal/collect` | Integration (Linux) | Debian + Alpine Dockerfiles run `sampler once`, assert schema and plausible ranges; catches musl/cgo regressions | `test/*.dockerfile` in towertail/sampler (already planned in §10 of the sampler [wire format](https://github.com/towertail/sampler/blob/main/docs/wire-format.md)) |
 | `internal/collect` (Darwin) | Integration | `go test -tags=integration` gated on `runtime.GOOS == "darwin"`, runs on dev machine / CI mac runner | build tag |
-| `internal/push` (new in Phase E) | Unit | Ring buffer overflow drops oldest, gzip NDJSON body shape, 5xx triggers exponential backoff, 401 surfaces distinctly | `httptest` |
+| `internal/push` | Unit | Ring buffer overflow drops oldest, gzip NDJSON body shape, 5xx triggers exponential backoff, 401 surfaces distinctly | `httptest` |
 | `internal/push` | Integration | Real server container receives pushes; reconnects after a restart | `testcontainers-go` |
 | `internal/svc` (launchd) | Manual playbook | Documented in `README.md` in towertail/sampler: fresh macOS VM → `service install/start/status/log/stop/uninstall`; reboot retains active service | manual checklist, captured screenshots |
 | `internal/svc` (systemd) | Manual playbook | Same for a Debian + a RHEL-family VM | manual checklist |
@@ -908,7 +898,7 @@ Planned at `server/testdata/e2e/smoke.sh`. Not built yet: today `scripts/tests.s
 
 ### 9.6 Swift side (`apps/mac/Tests/`)
 
-New XCTest target `RemoteBackendTests`:
+The tests of `RemoteClient` and `CloudFeed`:
 
 - **Unit**: REST client encodes/decodes every wire fixture from §9.4 into the right Swift types. Stubbed `URLSession` via `URLProtocol`.
 - **Unit**: WS handler routes `sample`, `event`, `node_updated`, `settings_updated` messages to the right observable store mutations. `URLSessionWebSocketTask` stubbed.
@@ -921,7 +911,7 @@ New XCTest target `RemoteBackendTests`:
 - **`integration`** — `go test -tags=integration ./... -race` with testcontainers. Runs on every PR (cached images). Skipped on docs-only diffs.
 - **`e2e`** — the compose smoke from §9.5. Runs on every PR but allowed to be manually re-triggered if flaky (hard-fails after 3 consecutive flakes on `main`).
 - **`lint`** — `golangci-lint`, `go vet`, `swiftlint` where configured.
-- **`load`** (Phase L only) — nightly on `main`, results posted to a dashboard; regression > 20% on any tracked metric opens an issue automatically.
+- **`load`** (not started) — nightly on `main`, results posted to a dashboard; regression > 20% on any tracked metric opens an issue automatically.
 
 ### 9.8 Test data & secrets
 
@@ -930,142 +920,10 @@ New XCTest target `RemoteBackendTests`:
 
 ---
 
-## 10. Phased delivery
-
-Each phase is an independently reviewable, shippable increment. Later phases do not block on later-phase scope leaking back.
-
-### Phase A — Scaffolding & contracts (≈ 1 day)
-
-- Flesh out `server/README.md`, scaffold directory tree above. Empty-but-compilable packages.
-- Add `server/go.mod` with pinned deps.
-- Write `docs/wire.md` (new) documenting the REST + WS message shapes (authoritative contract, replaces any ad-hoc growth).
-- No functional code.
-
-**DoD:** `cd server && go build ./...` succeeds; CI pipeline lints and tests pass on empty suites.
-
-### Phase B — Sampler CLI migration (≈ 1 day)
-
-- Introduce `urfave/cli/v3`. Preserve all existing flags as root-command shims so Mac-side bootstrap over SSH (`--version`, `--once`, `--self-check`) still works.
-- Add subcommands: `once`, `stream`, `push`, `version`, `self-check`. `push` is a stub that prints "not yet wired" in this phase.
-- Update `cmd/sampler/main_test.go` in towertail/sampler to exercise the new tree. Add golden help output tests.
-- Update `apps/mac/Sources/Collectors/SamplerInvoker.swift` and `SamplerUpdateCoordinator.swift` if they rely on exact `--` flag form — they should still work; add assertions in a bootstrap test.
-
-**DoD:** existing Mac-app bootstrap works unchanged; `towertail-sampler --help` shows new subcommands; `go test ./...` green.
-
-### Phase C — Server skeleton: config, HTTP, health (≈ 1 day)
-
-- `cmd/towertail-server/main.go` with `serve` subcommand.
-- `internal/config` loads `TT_*` env + YAML.
-- `internal/runtime` with `Component` + `Require` guard.
-- `/healthz`, `/readyz`, `/metrics` handlers.
-- `docker/Dockerfile` builds a working server image.
-
-**DoD:** `docker compose up server` serves `/healthz` returning `ok`; `/readyz` reports CH not-yet-configured.
-
-### Phase D — ClickHouse integration & ingest (≈ 2 days)
-
-- `internal/clickhouse/client.go` with lazy dial + pool.
-- Embed `internal/clickhouse/migrations/*.sql`; on first successful dial, create schema if tables absent.
-- `POST /v1/ingest/samples` — NDJSON → batcher → CH `samples_raw` / `disks` / `disk_io_devices` / `procs_topn`.
-- Batch flush at 5k/1s/1MiB configurable.
-- Integration tests via `testcontainers-go` booting a throwaway ClickHouse.
-- Self-metrics: `towertail_ingest_samples_total`, `towertail_ingest_batch_flush_seconds`.
-
-**DoD:** pushing 10k synthetic samples with `hey` lands them in `samples_raw`; rollup MVs populate; TTL drops old partition in a test.
-
-### Phase E — Sampler push mode (≈ 1.5 days)
-
-- Flesh out `push` subcommand: ring buffer, flusher, gzip NDJSON, backoff, heartbeat.
-- Add `--endpoint`, `--token`, `--interval`, `--flush`, `--batch`, `--buffer`, `--allow-control`.
-- `docker/` in towertail/sampler with Dockerfile + compose + README.
-- Integration: `docker compose up` (server + clickhouse + one sampler) produces live rows.
-
-**DoD:** a real sampler container pushes to a real server container, samples observable in ClickHouse via HTTP query.
-
-### Phase F — Sampler `service` subcommand (≈ 1.5 days)
-
-- `internal/svc` with launchd (darwin) + systemd (linux) impls.
-- Subcommands `install`, `uninstall`, `start`, `stop`, `status`, `log` (+ `--follow`).
-- Token storage layout per §5.3.
-- Manual-test playbook in `README.md` in towertail/sampler.
-
-**DoD:** fresh macOS + Debian VMs: `sampler service install --endpoint=… --token=…` followed by `status` shows active; `log --follow` tails; reboot keeps service running.
-
-### Phase G — Auth + node CRUD (≈ 2 days)
-
-- `internal/auth`: token issue, verify, revoke; argon2id for passwords.
-- `BoltStore` for nodes + `ServerSettings` + tokens.
-- `/v1/auth/login`, `/v1/nodes*`, `/v1/settings*`, `/v1/sampler/enroll`.
-- Admin CLI: `towertail-server token issue --kind=user|sampler --label=…`.
-
-**DoD:** fresh deployment → `token issue` → Mac client (RemoteBackend wired) adds and lists nodes.
-
-### Phase H — Alerter + events + WS stream (≈ 2 days)
-
-- `internal/alerter` with per-node ring and threshold state machine (mirrors `ThresholdNotifier` semantics: edge-triggered, debounce, snooze, ack).
-- `internal/hub` WS hub; `/v1/stream` handler; connect → replay last sample + active events → stream.
-- Alert persistence in `towertail.events`; `/v1/alerts*` endpoints.
-- Settings-driven thresholds applied live on change.
-
-**DoD:** synthetic sample crossing a threshold fans out as `BackendEvent` to a connected WS client and to Mac notification when the Swift side renders it.
-
-### Phase I — Wire `RemoteBackend` in Swift (≈ 2 days)
-
-- Flesh out `apps/mac/Sources/Backend/RemoteBackend.swift`:
-  - `URLSession` REST client, `URLSessionWebSocketTask` for stream.
-  - Token + endpoint persisted in Keychain / `ClientSettings`.
-  - Populate `servers` / `nodes` / `serverSettings` from server responses.
-  - CRUD methods hit REST, optimistic-update observable stores.
-  - `start()` opens WS, dispatches messages to stores.
-- Add a `BackendMode` toggle in preferences (behind an advanced flag for now).
-- Integration smoke: run the docker-compose stack locally, point the Mac app at `https://localhost`, see live cards.
-
-**DoD:** `RemoteBackend` fully conforms to `Backend` with no `BackendError.notImplemented`; docker-compose + Mac app is a working end-to-end demo.
-
-### Phase J — History & kill-process control channel (≈ 1.5 days)
-
-- `GET /v1/nodes/{id}/history` over rollup MVs, step-sensitive resolution picker.
-- Control queue via BoltDB; sampler long-poll at `/v1/control/next`; kill-process wired end-to-end behind `--allow-control`.
-- Swift `RemoteBackend.killProcess` → REST.
-
-**DoD:** full-view charts render history from server; kill-process on a remote sampler terminates the target pid.
-
-### Phase K — Postgres stub (cloud-managed seam) (≈ 0.5 day)
-
-- `postgres_store.go` compiles; goose migrations for Postgres schema in §3.
-- `TT_CLOUD__MANAGED=true` boots Postgres component; `token issue` etc. mirror to Postgres (but tests can be skipped behind an integration tag).
-- `docker-compose --profile cloud up` brings Postgres online.
-
-**DoD:** schema applies cleanly; self-hosted path unchanged and unaware of Postgres.
-
-### Phase L — Hardening (≈ 2 days, recurring)
-
-- Rate-limit middleware on ingest + login.
-- CORS config for future browser UI.
-- Structured audit logs on node/settings changes.
-- Load test: 500 simulated samplers @ 30s → verify CH write latency < 100ms p95, server memory < 256MiB.
-- Docs pass: `server/README.md` quickstart; `docs/server-runbook.md` for ops.
-
-**DoD:** load test green, runbook checked in, Caddy + TLS example deployable.
-
-**Total estimate**: ~16 eng-days for Phase A–K; Phase L ongoing. Reasonable for a single engineer over three weeks with the sampler push work front-loaded.
-
----
-
-## 11. Open questions / follow-ups
+## 10. Open questions / follow-ups
 
 - **Tailscale identity.** Sampler enrollment could leverage the host's Tailscale identity instead of a pre-shared token — nice for fleets already on Tailnet. Deferred; token path ships first.
 - **mTLS instead of bearer.** Nicer for closed networks. Add once `enroll` lands — cert material reuses the enroll path.
 - **Retention UX.** Today retention is a config knob. A future settings pane may expose it per-org once Postgres is active.
 - **Proto definitions.** The ingest/stream wire stays JSON/NDJSON for simplicity. If we adopt gRPC for ingest later, the `.proto` files get a new home then.
 - **Sampler → WebSocket back-channel.** Eliminates control long-poll latency (currently up to 15s for a kill). Deferred until we see real demand.
-
----
-
-## 12. Acceptance checklist for Phase 3 "done"
-
-- [ ] `RemoteBackend` satisfies the full `Backend` protocol with zero `notImplemented`.
-- [ ] `docker compose up` starts server + ClickHouse and is reachable over Caddy TLS.
-- [ ] `sampler service install` works on macOS and Linux end-to-end.
-- [ ] Mac app, pointed at the self-hosted server, shows live cards, receives threshold alerts, and can add/remove nodes.
-- [ ] `docs/server-plan.md` (this file) kept in sync with reality — out-of-sync is a review blocker.

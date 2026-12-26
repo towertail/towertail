@@ -1,12 +1,9 @@
 # Towertail — Implementation Plan
 
-> **Elevator pitch.** A beautiful, Stats-style macOS menu bar app — but instead of watching your own Mac's CPU/GPU/SSD, it watches a set of **remote servers** over your Tailscale network via SSH. One icon, one compact panel, a stack of server cards showing CPU / Memory / Disk / Network with live sparklines, threshold-tinted numbers, color-adaptive menu bar glyph, and 7 days of history retained per host. Native SwiftUI, Developer-ID signed, launch-at-login, notifications on threshold breach.
+> **Elevator pitch.** A beautiful, Stats-style macOS menu bar app — but instead of watching your own Mac's CPU/GPU/SSD, it watches a set of **remote servers** over your Tailscale network via SSH. One icon, one compact panel, a stack of server cards showing CPU / Memory / Disk / Network with live sparklines, threshold-tinted numbers, color-adaptive menu bar glyph, and 30 days of history retained per host. Native SwiftUI, Developer-ID signed, launch-at-login, notifications on threshold breach.
 
-This document is the single source of truth for building v1. It consolidates the research reports in `docs/archive/` (historical, not kept up to date):
+This document is the single source of truth for building v1. Related document:
 
-- [`research-stats.md`](archive/research-stats.md) — visual language analysis of exelban/Stats and mac-stats.com, palette derivation.
-- [`research-backend.md`](archive/research-backend.md) — SSH transport, Tailscale, SQLite schema, cadence, notifications. *(The host-side probe design in that doc is superseded by [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) — see §4 below.)*
-- [`research-frontend.md`](archive/research-frontend.md) — MenuBarExtra scaffolding, SwiftUI Charts sparklines, `@Observable` state, preferences.
 - [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) — Go sampler binary spec: JSON schema, build matrix, bootstrap handshake, permissions.
 
 The product direction (open source, cloud, pricing, repositories) is in the [Towertail Vision](https://claude.ai/code/artifact/df9188d0-6e5b-4abf-8962-791c9df5086a) doc (private).
@@ -26,7 +23,7 @@ towertail/
 ├── samplers.lock  # pins the towertail/sampler release (7 target triples) that the apps bundle
 ├── server/        # Phases 3 and 4 — Go server (ingest, store, alert), Docker image on GHCR, self-hostable
 ├── scripts/       # build, fetch-samplers, test and winvm scripts
-└── docs/          # this doc, server-plan.md, wire.md, design.pen, screenshots/, archive/
+└── docs/          # this doc, server-plan.md, wire.md, design.pen, screenshots/
 ```
 
 Each folder has its own toolchain and CI pipeline; they never share a build graph. The sampler (the Go collector) is in its own repo, [towertail/sampler](https://github.com/towertail/sampler). The apps get its binaries from the release that `samplers.lock` pins. See [Roadmap: phases](#roadmap-phases) for when each turns on.
@@ -41,8 +38,8 @@ The lines between these phases are deliberately sharp — each is a separately s
 | Phase | Scope | Components |
 |---|---|---|
 | **Phase 1 — Local Mac client** *(released)* | A single user watches their own fleet from a menu bar, all state local. No server, no account, no cloud. | `apps/mac`, [towertail/sampler](https://github.com/towertail/sampler) |
-| **Phase 2 — Windows client** *(feature-complete; build from source, release later)* | Same product on Windows. Shared wire format with the sampler and the self-hosted server; UI is a WinUI 3 / .NET 9 / C# 13 build. See [`windows-app.md`](archive/windows-app.md) (historical). | + `apps/windows` (WinUI app, xUnit Tier 1 + Tier 2 integration tests against the real Go server with `TT_CLICKHOUSE__DISABLED=true` for the no-Docker dev loop) |
-| **Phase 3 — Self-hosted server** *(in progress; see [status](server-plan.md#status))* | A company runs a Go service in their own network. Samplers ship samples to the server (not to a desktop). Desktop clients become read-only consoles talking to the server. Alert rules live on the server. | + `server/` |
+| **Phase 2 — Windows client** *(feature-complete; build from source, release later)* | Same product on Windows. Shared wire format with the sampler and the self-hosted server; UI is a WinUI 3 / .NET 9 / C# 13 build. | + `apps/windows` (WinUI app, xUnit Tier 1 + Tier 2 integration tests against the real Go server with `TT_CLICKHOUSE__DISABLED=true` for the no-Docker dev loop) |
+| **Phase 3 — Self-hosted server** *(complete; see [status](server-plan.md#status))* | A company runs a Go service in their own network. Samplers ship samples to the server (not to a desktop). The web dashboard and the desktop apps read from the server. Alert rules live on the server. | + `server/` |
 | **Phase 4 — Managed cloud** | We run the server. Multi-tenant, auth, billing. Same desktop client, a URL+key away from either a customer's self-hosted server or ours. | same `server/` + private add-ons in `towertail/cloud`, no new top-level folder |
 
 Phases 3 and 4 share one code base. The cloud runs the same Go server with private add-ons (push, SMS, billing, status pages). Thus we finish the server once, then host it. This order comes from the Vision doc.
@@ -50,7 +47,6 @@ Phases 3 and 4 share one code base. The cloud runs the same Go server with priva
 **Guardrails.**
 
 - Don't leak later-phase concerns into earlier code. Phase 1 has no "account" concept, no "server URL" field, no "org." When Phase 3 lands, those get added in one well-scoped migration, not drip-fed through v1.
-- The desktop app's data source is an abstraction behind one protocol (local-samplers vs remote-server). Introducing the server in Phase 3 replaces the implementation, not the call sites.
 - The JSON in [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) §4 *is* the contract. There is no separate `proto/` folder.
 
 ---
@@ -67,7 +63,7 @@ Phases 3 and 4 share one code base. The cloud runs the same Go server with priva
 | Metrics source on host   | **`towertail-sampler`** — static Go binary pushed to `~/.towertail/towertail-sampler` on first connect, `gopsutil` under the hood | Uniform JSON schema across Linux/macOS/BSD, single exec per poll, runs fine as non-root. See [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md). |
 | Storage                  | **SQLite via GRDB**                                                                          | ~50 MB for 20 hosts × 7 d × 30 s; WAL; idiomatic Swift                                |
 | Sampling cadence         | **30 s default** (15/30/60 s preference) with ±0–5 s per-host jitter                         | Balance between signal freshness and laptop battery                                   |
-| History retention        | **7 days** rolling (hourly delete job)                                                       | User spec; plenty for "how was last week"                                             |
+| History retention        | **30 days** rolling (deleted by age)                                                         | The longest range of the charts                                                       |
 | Notifications            | **`UNUserNotificationCenter`**, persisted `alert_state`, edge-triggered + long re-notify     | No double-notify across restart, snoozable                                            |
 | Popover size             | **Width 300pt**, height min 180 / max 640 (inner scroll)                                     | Wide enough for 4 metrics + sparkline; narrower than Stats 264 is too cramped         |
 | Thresholds (default)     | CPU / Mem: warn **0.75**, critical **0.90**. Disk: warn **0.85**, critical **0.95**          | Remote-server ops conventions; per-server override                                    |
@@ -142,7 +138,7 @@ Implemented as the same `ServerCardView` with a `@Environment(\.cardDensity)` sw
 
 ### 2.4 Color palette (semantic, auto light/dark)
 
-Mapped to `NSColor.system*` for free HIG conformance (see archive/research-stats.md §5 for provenance).
+Mapped to `NSColor.system*` for free HIG conformance.
 
 | Token             | Light     | Dark       | Used for                                     |
 | ----------------- | --------- | ---------- | -------------------------------------------- |
@@ -542,7 +538,7 @@ Storage: scalars → `@AppStorage`. Structured data (`servers.json`, `thresholds
   - `AlertEvaluator`: state machine transitions using an injected clock.
   - **Go side** (`internal/collect/*_test.go` in towertail/sampler): deterministic fakes for procfs/sysctl, emit fixture JSON that the Swift tests consume.
 - **Integration tests**
-  - `SQLiteStore` with in-memory DB: write/read/delete round-trip, 7-day rollover.
+  - `SQLiteStore` with in-memory DB: write/read/delete round-trip, 30-day rollover.
   - `SamplerBootstrap` against a local Docker container running `sshd`: uploads the binary, runs `--self-check`, verifies sha256 — exercised in CI for `linux-amd64` and `linux-arm64` (via emulation).
   - `SSHCollector` end-to-end: ssh into the same container, run `sampler --once`, decode the sample.
 - **Snapshot tests**
@@ -559,7 +555,7 @@ Storage: scalars → `@AppStorage`. Structured data (`servers.json`, `thresholds
 ## 8. Packaging & distribution
 
 - **Signing**: Developer ID Application cert, hardened runtime, no sandbox. Entitlements: `com.apple.security.network.client`. Local builds use the Developer ID cert when it is in the keychain, else ad-hoc signing.
-- **Notarization**: `xcrun notarytool submit` → `xcrun stapler staple`. CI does this in `.github/workflows/release.yml`.
+- **Notarization**: `xcrun notarytool submit` → `xcrun stapler staple`. CI does this in the `mac / release` job of `.github/workflows/mac.yml`.
 - **Download**: the release asset is `Towertail.zip` on GitHub Releases. There is no DMG. The Homebrew cask `towertail/tap/towertail` ([towertail/homebrew-tap](https://github.com/towertail/homebrew-tap)) installs the same zip. The release workflow updates the cask.
 - **Release**: each push to `main` that changes the Mac app makes a release. The tag is the last `v*` tag with the patch number plus one. A higher `MARKETING_VERSION` in `project.yml` wins, for minor or major bumps. Local builds are `-dev`. Hand-written notes in `apps/mac/release-notes/v<version>.md` replace the generated notes.
 - **Auto-update**: no dependency. `System/Updater.swift` reads the recent GitHub releases and picks the newest `vX.Y.Z` release that is not a draft or pre-release and has `Towertail.zip`. Server releases (`server/v*`) do not match. It downloads `Towertail.zip`, and checks the code signature against our team ID (`Q56WK6TB88`) and notarization. It swaps the bundle when the app is not in use, and restores the old bundle if the new one does not start. Dev builds only report new releases.
@@ -597,7 +593,7 @@ A rough, ~6–8 week arc for a single engineer working part time. Each milestone
 **Exit criteria:** Add a server via Settings, first connect uploads the sampler within 5 s, subsequent polls show real CPU/mem/disk/net on the card. Pull ethernet, watch it go stale then offline. Reconnect, recover.
 
 ### M3 — Storage + sparklines over time (week 3)
-**Goal:** 7-day history, real sparklines from SQLite.
+**Goal:** 30-day history, real sparklines from SQLite.
 
 - GRDB dependency, schema + migrations.
 - `SQLiteStore.ingest(_:)` and `.samples(for:range:)`.

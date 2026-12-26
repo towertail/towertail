@@ -18,7 +18,7 @@ The optional self-hosted server (`server/`) receives samples from the hosts, kee
 |---|---|---|
 | Mac app | [`apps/mac`](apps/mac/) | Released. Signed, notarized, and updates automatically. |
 | Windows app | [`apps/windows`](apps/windows/) | Build from source. No release yet. |
-| Server | [`server`](server/) | Self-host with Docker. Work in progress (refer to the [status](docs/server-plan.md#status)). |
+| Server | [`server`](server/) | Self-host with Docker (refer to the [status](docs/server-plan.md#status)). |
 | Sampler | [towertail/sampler](https://github.com/towertail/sampler) | Released. The apps bundle the release that [`samplers.lock`](samplers.lock) pins. |
 
 ## Install
@@ -58,7 +58,7 @@ towertail/
 ├── server/       # Phases 3 and 4 — Go server, Docker deployment
 ├── scripts/      # build, fetch-samplers, test, and winvm scripts
 ├── samplers.lock # the towertail/sampler release that the apps bundle
-└── docs/         # PLAN.md, server-plan.md, wire.md, screenshots/, archive/
+└── docs/         # PLAN.md, server-plan.md, wire.md, screenshots/
 ```
 
 See [PLAN.md § Roadmap: phases](docs/PLAN.md#roadmap-phases) for the phases.
@@ -116,7 +116,6 @@ The sampler (the Go collector on each host) is in its own repository: [towertail
 - [`docs/PLAN.md`](docs/PLAN.md) — product decisions, visual design, architecture, milestones.
 - [`docs/server-plan.md`](docs/server-plan.md) — server design and status. [`docs/wire.md`](docs/wire.md) — server API contract. [`docs/server-runbook.md`](docs/server-runbook.md) — server operation.
 - [`wire-format.md`](https://github.com/towertail/sampler/blob/main/docs/wire-format.md) (towertail/sampler) — sampler spec: JSON schema, build matrix, bootstrap handshake.
-- [`docs/archive/`](docs/archive/) — historical research and plans. Not kept up to date.
 - [`docs/screenshots/`](docs/screenshots/) — Pencil design exports.
 
 ## Contributing
