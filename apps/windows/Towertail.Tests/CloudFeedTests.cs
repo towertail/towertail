@@ -454,9 +454,8 @@ public sealed class CloudFeedTests : IAsyncLifetime
         var scans = new List<Guid>();
         _feed.SettingsUpdated += () => settings++;
         _feed.DiskScanUpdated += (id, _) => scans.Add(id);
-        var thresholds = new RemoteThresholds(0.7, 0.9, 0.7, 0.9, 0.8, 0.95);
 
-        _feed.Handle(new SettingsUpdatedFrame(new RemoteServerSettings(thresholds, 2, 10, true, true, true, 60, false, 15)));
+        _feed.Handle(new SettingsUpdatedFrame());
         var node = Guid.NewGuid();
         _feed.Handle(new DiskScanUpdatedFrame(node, new DiskScanJob(Guid.NewGuid(), node, "running")));
 

@@ -59,7 +59,7 @@ public sealed class SettingsTab : UserControl
         panel.Children.Add(_editor);
 
         var save = new Button { Content = "Save", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        save.Click += async (_, _) => await SaveAsync();
+        save.Click += (_, _) => Save();
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         bottom.Children.Add(save);
         bottom.Children.Add(_status);
@@ -78,7 +78,7 @@ public sealed class SettingsTab : UserControl
         panel.Children.Add(row);
     }
 
-    private async Task SaveAsync()
+    private void Save()
     {
         if (_vm is null) return;
         var env = Towertail.WinUI.App.Current.Environment;
@@ -86,7 +86,7 @@ public sealed class SettingsTab : UserControl
         var node = env.Nodes.ById(_vm.Node.Id) ?? _vm.Node;
         try
         {
-            await env.Backend.UpdateNodeAsync(node with
+            env.Nodes.Update(node with
             {
                 ThresholdOverrides = overrides.IsEmpty ? null : overrides,
                 CustomAlerts = _custom.IsChecked == true ? _editor.Rules : null,

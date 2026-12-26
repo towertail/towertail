@@ -47,7 +47,7 @@
                 <CheckBox x:Name="NotifyWarnCheck" Content="Notify at warn threshold" />
                 <CheckBox x:Name="NotifyCriticalCheck" Content="Notify at critical threshold" />
                 <StackPanel x:Name="LocalRules" Spacing="10">
-                    <TextBlock x:Name="MuteHeader" Text="Mute notifications for" FontSize="12" Opacity="0.7" Margin="0,4,0,0" />
+                    <TextBlock Text="Mute notifications for" FontSize="12" Opacity="0.7" Margin="0,4,0,0" />
                     <VariableSizedWrapGrid x:Name="MuteGrid" Orientation="Horizontal" ItemWidth="160" ItemHeight="32" />
 
                     <TextBlock Text="Thresholds" FontWeight="SemiBold" Margin="0,4,0,0" />

@@ -18,13 +18,7 @@ public sealed class RemoteStreamTests : IAsyncLifetime
 
     public ValueTask DisposeAsync() => _server.DisposeAsync();
 
-    private RemoteStream Open(bool lease, Func<TimeSpan, CancellationToken, Task>? delay = null)
-    {
-        if (delay is not null) return new RemoteStream(StreamUri(lease), _server.ExpectedToken, delay);
-        return new RemoteClient(new Uri(_server.BaseUrl), _server.ExpectedToken).OpenStream(lease);
-    }
-
-    private Uri StreamUri(bool lease) => new($"ws://127.0.0.1:{_server.Port}/v1/stream" + (lease ? "?lease=1" : ""));
+    private RemoteStream Open() => new RemoteClient(new Uri(_server.BaseUrl), _server.ExpectedToken).OpenStream();
 
     private static async Task WaitUntil(Func<bool> condition)
     {
@@ -39,7 +33,7 @@ public sealed class RemoteStreamTests : IAsyncLifetime
     [Fact]
     public async Task OpensLeaseStreamWithBearer()
     {
-        await using var stream = Open(lease: true);
+        await using var stream = Open();
         var connected = 0;
         stream.Connected += () => Interlocked.Increment(ref connected);
         stream.Start();
@@ -53,21 +47,11 @@ public sealed class RemoteStreamTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LegacyStreamHasNoQuery()
-    {
-        await using var stream = Open(lease: false);
-        var connected = 0;
-        stream.Connected += () => Interlocked.Increment(ref connected);
-        stream.Start();
-        await WaitUntil(() => connected == 1);
-        _server.Requests.Should().ContainSingle().Which.Query.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task ReconnectsAfterClose()
     {
         // The delay returns at once, so the test does not wait for the jitter.
-        await using var stream = Open(lease: true, delay: (_, ct) => Task.Delay(1, ct));
+        await using var stream = new RemoteStream(
+            new Uri($"ws://127.0.0.1:{_server.Port}/v1/stream?lease=1"), _server.ExpectedToken, (_, ct) => Task.Delay(1, ct));
         var connected = 0;
         stream.Connected += () => Interlocked.Increment(ref connected);
         stream.Start();
@@ -81,7 +65,7 @@ public sealed class RemoteStreamTests : IAsyncLifetime
     [Fact]
     public async Task SendWritesViewFrame()
     {
-        await using var stream = Open(lease: true);
+        await using var stream = Open();
         var connected = 0;
         stream.Connected += () => Interlocked.Increment(ref connected);
         stream.Start();
@@ -98,7 +82,7 @@ public sealed class RemoteStreamTests : IAsyncLifetime
     [Fact]
     public async Task SendWithoutConnectionDoesNothing()
     {
-        await using var stream = Open(lease: true);
+        await using var stream = Open();
         await stream.SendAsync(LiveView.Empty);
         _server.ClientFrames.Should().BeEmpty();
     }
@@ -106,7 +90,7 @@ public sealed class RemoteStreamTests : IAsyncLifetime
     [Fact]
     public async Task DeliversDecodedFrames()
     {
-        await using var stream = Open(lease: true);
+        await using var stream = Open();
         var got = new List<StreamMessage>();
         var connected = 0;
         stream.Connected += () => Interlocked.Increment(ref connected);

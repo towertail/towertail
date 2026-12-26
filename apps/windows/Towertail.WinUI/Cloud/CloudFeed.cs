@@ -47,7 +47,7 @@ public sealed class CloudFeed(
         {
             if (_started) return;
             _started = true;
-            stream = _stream = client.OpenStream(lease: true, log);
+            stream = _stream = client.OpenStream(log);
         }
         stream.Connected += () => _ = OnConnectedAsync();
         stream.Disconnected += _ => OnUi(() => SetConnected(false));

@@ -81,7 +81,7 @@ public sealed partial class FullViewWindow : Window
     {
         _vm = vm;
         var env = App.Current.Environment;
-        _cache = env.HistoryFor(vm.Node);
+        _cache = vm.Node.IsCloud ? env.Cloud.History : null;
         _series = _cache is null ? null : new WorkbenchSeries(_cache);
         _snapshots = _cache is null ? null : new ProcessSnapshotLoader(vm.Node.Id, _cache, hostLabel: vm.Node.DisplayName);
         _data = new WorkbenchData(vm, env.History, _cursor, _series);

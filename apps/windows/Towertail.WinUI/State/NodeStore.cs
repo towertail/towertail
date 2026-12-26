@@ -39,14 +39,6 @@ public sealed partial class NodeStore : ObservableObject
         NodeAdded?.Invoke(this, node.Id);
     }
 
-    public void AddMany(IEnumerable<Node> nodes)
-    {
-        var added = new List<Guid>();
-        foreach (var n in nodes) { Nodes.Add(n); added.Add(n.Id); }
-        PersistAll();
-        foreach (var id in added) NodeAdded?.Invoke(this, id);
-    }
-
     public void Update(Node updated)
     {
         for (int i = 0; i < Nodes.Count; i++)
@@ -61,25 +53,11 @@ public sealed partial class NodeStore : ObservableObject
         }
     }
 
-    public void SetEnabled(Guid id, bool enabled)
-    {
-        var n = ById(id);
-        if (n == null) return;
-        Update(n with { Enabled = enabled });
-    }
-
     public void SetFavorite(Guid id, bool favorite)
     {
         var n = ById(id);
         if (n == null) return;
         Update(n with { Favorite = favorite });
-    }
-
-    public void SetSnooze(Guid id, DateTime? until)
-    {
-        var n = ById(id);
-        if (n == null) return;
-        Update(n with { SnoozedUntil = until });
     }
 
     public void Remove(Guid id)

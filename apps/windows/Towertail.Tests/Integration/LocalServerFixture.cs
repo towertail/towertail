@@ -189,10 +189,3 @@ public sealed class LocalServerFixture : IAsyncLifetime
         catch { }
     }
 }
-
-/// <summary>
-/// xUnit collection fixture so the server boots once for all
-/// integration tests that opt into it, rather than per-test.
-/// </summary>
-[CollectionDefinition("LocalServer")]
-public sealed class LocalServerCollection : ICollectionFixture<LocalServerFixture> { }

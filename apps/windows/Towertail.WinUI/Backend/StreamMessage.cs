@@ -24,7 +24,7 @@ public abstract record StreamMessage
 {
     public sealed record SampleFrame(Guid NodeId, Sample Sample) : StreamMessage;
     public sealed record NodeUpdatedFrame(RemoteNode Node) : StreamMessage;
-    public sealed record SettingsUpdatedFrame(RemoteServerSettings Settings) : StreamMessage;
+    public sealed record SettingsUpdatedFrame : StreamMessage;
     public sealed record DiskScanUpdatedFrame(Guid NodeId, DiskScanJob Job) : StreamMessage;
     public sealed record EventFrame(StreamEvent Event) : StreamMessage;
     public sealed record AlertUpdatedFrame(RemoteAlert Alert) : StreamMessage;
@@ -63,7 +63,7 @@ public abstract record StreamMessage
             case "node_updated":
                 return root.GetProperty("node").Deserialize<RemoteNode>(o) is { } node ? new NodeUpdatedFrame(node) : null;
             case "settings_updated":
-                return root.GetProperty("settings").Deserialize<RemoteServerSettings>(o) is { } s ? new SettingsUpdatedFrame(s) : null;
+                return new SettingsUpdatedFrame();
             case "disk_scan_updated":
                 return root.GetProperty("job").Deserialize<DiskScanJob>(o) is { } job
                     ? new DiskScanUpdatedFrame(ReadNodeId(root) ?? job.NodeId, job) : null;

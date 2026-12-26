@@ -48,10 +48,7 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
     public async Task<IReadOnlyList<RemoteNode>> ListNodesAsync(CancellationToken ct = default)
         => await GetJsonAsync<List<RemoteNode>>("/v1/nodes", ct).ConfigureAwait(false) ?? new();
 
-    public Task<RemoteNode> CreateNodeAsync(RemoteNode node, CancellationToken ct = default)
-        => SendJsonAsync<RemoteNode, RemoteNode>(HttpMethod.Post, "/v1/nodes", node, ct);
-
-    public Task<RemoteNode> UpdateNodeAsync(RemoteNode node, CancellationToken ct = default)
+    private Task<RemoteNode> UpdateNodeAsync(RemoteNode node, CancellationToken ct = default)
         => SendJsonAsync<RemoteNode, RemoteNode>(HttpMethod.Put, $"/v1/nodes/{node.Id}", node, ct);
 
     /// <summary>Sets the server switch for disk scans. It reads the node first, because PUT replaces the other fields.</summary>
@@ -64,12 +61,6 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
 
     public Task DeleteNodeAsync(Guid id, CancellationToken ct = default)
         => SendAsync(HttpMethod.Delete, $"/v1/nodes/{id}", null, ct);
-
-    public Task<RemoteServerSettings> GetSettingsAsync(CancellationToken ct = default)
-        => GetJsonAsync<RemoteServerSettings>("/v1/settings", ct)!;
-
-    public Task<RemoteServerSettings> PutSettingsAsync(RemoteServerSettings s, CancellationToken ct = default)
-        => SendJsonAsync<RemoteServerSettings, RemoteServerSettings>(HttpMethod.Put, "/v1/settings", s, ct);
 
     /// <summary>The org rules and the rules of each host.</summary>
     public Task<RemoteRulesView> GetRulesAsync(CancellationToken ct = default)
@@ -172,16 +163,16 @@ public sealed class RemoteClient : IEnroller, IHistorySource, IAsyncDisposable
     }
 
     /// <summary>
-    /// Makes a stream for <c>/v1/stream</c> (<c>?lease=1</c> in lease mode, docs/wire.md §4).
+    /// Makes a stream for <c>/v1/stream</c> in lease mode (docs/wire.md §4).
     /// Attach the handlers, then call <see cref="RemoteStream.Start"/>.
     /// </summary>
-    public RemoteStream OpenStream(bool lease, Logger? log = null)
+    public RemoteStream OpenStream(Logger? log = null)
     {
         var wsUri = new UriBuilder(_baseUri)
         {
             Scheme = _baseUri.Scheme == "https" ? "wss" : "ws",
             Path = "/v1/stream",
-            Query = lease ? "lease=1" : "",
+            Query = "lease=1",
         }.Uri;
         return new RemoteStream(wsUri, _token, log: log);
     }

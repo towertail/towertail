@@ -40,42 +40,6 @@ public sealed record RemoteNode(
     [property: JsonPropertyName("samplerAllows"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<string>? SamplerAllows = null);
 
-public sealed record RemoteServerSettings(
-    [property: JsonPropertyName("thresholds")] RemoteThresholds Thresholds,
-    [property: JsonPropertyName("localPollingIntervalSeconds")] int LocalPollingIntervalSeconds,
-    [property: JsonPropertyName("sshPollingIntervalSeconds")] int SshPollingIntervalSeconds,
-    [property: JsonPropertyName("notificationsEnabled")] bool NotificationsEnabled,
-    [property: JsonPropertyName("notifyWarn")] bool NotifyWarn,
-    [property: JsonPropertyName("notifyCritical")] bool NotifyCritical,
-    [property: JsonPropertyName("notifyDebounceSeconds")] int NotifyDebounceSeconds,
-    [property: JsonPropertyName("autoUpdateSamplersEnabled")] bool AutoUpdateSamplersEnabled,
-    [property: JsonPropertyName("postWakeGraceSeconds")] int PostWakeGraceSeconds,
-    // Null when the server is older than long-running process alerts.
-    [property: JsonPropertyName("longProc"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Towertail.WinUI.State.LongProcRule? LongProc = null,
-    // The org rules. Null is not sent, so the server keeps its stored values.
-    [property: JsonPropertyName("alerts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Towertail.WinUI.State.AlertRules? Alerts = null,
-    [property: JsonPropertyName("muted"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Towertail.WinUI.State.MutedSignals? Muted = null);
-
-public sealed record RemoteThresholds(
-    [property: JsonPropertyName("cpuWarn")] double CpuWarn,
-    [property: JsonPropertyName("cpuCritical")] double CpuCritical,
-    [property: JsonPropertyName("memWarn")] double MemWarn,
-    [property: JsonPropertyName("memCritical")] double MemCritical,
-    [property: JsonPropertyName("diskWarn")] double DiskWarn,
-    [property: JsonPropertyName("diskCritical")] double DiskCritical,
-    // Health keys. Null is not sent, so the server keeps its stored values.
-    [property: JsonPropertyName("procsWarn"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ProcsWarn = null,
-    [property: JsonPropertyName("procsCritical"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ProcsCritical = null,
-    [property: JsonPropertyName("zombiesWarn"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ZombiesWarn = null,
-    [property: JsonPropertyName("zombiesCritical"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ZombiesCritical = null,
-    [property: JsonPropertyName("health"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Towertail.WinUI.State.HealthLimits? Health = null);
-
-public sealed record RemoteClientSettings(
-    [property: JsonPropertyName("cardDensity")] string CardDensity);
-
 /// <summary>An alert of the server: one item of <c>GET /v1/alerts</c> and the body of <c>alert_updated</c>.</summary>
 public sealed record RemoteAlert(
     [property: JsonPropertyName("id")] Guid Id,

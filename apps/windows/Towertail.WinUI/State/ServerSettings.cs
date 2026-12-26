@@ -4,9 +4,8 @@ using Towertail.WinUI.SystemServices;
 namespace Towertail.WinUI.State;
 
 /// <summary>
-/// Settings owned by the Towertail server in Remote mode (thresholds, polling intervals,
-/// notification policy, sampler auto-update, post-wake grace). In Local mode they live
-/// on disk alongside ClientSettings and are mutated by the Preferences panes.
+/// The rules and polling settings of this PC (thresholds, polling intervals, notification
+/// policy, sampler auto-update). They live in settings.json with ClientSettings, and the Preferences panes edit them.
 /// </summary>
 public sealed partial class ServerSettings : ObservableObject
 {
@@ -19,6 +18,7 @@ public sealed partial class ServerSettings : ObservableObject
     [ObservableProperty] private bool _notifyCritical = true;
     [ObservableProperty] private int _notifyDebounceSeconds = 60;
     [ObservableProperty] private bool _autoUpdateSamplersEnabled;
+    /// <summary>Only the Mac app uses it. Kept so that a shared settings file keeps the value.</summary>
     [ObservableProperty] private int _postWakeGraceSeconds = 15;
     [ObservableProperty] private LongProcRule _longProc = LongProcRule.Defaults;
     /// <summary>The rule for AI sessions on the local PC and all SSH hosts.</summary>

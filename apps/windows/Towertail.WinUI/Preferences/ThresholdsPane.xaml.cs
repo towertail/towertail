@@ -56,14 +56,11 @@ public sealed partial class ThresholdsPane : UserControl
         AddScoreRow(ThresholdMetric.NfsResets, "\uE968", l => l.NfsResets, (l, p) => l with { NfsResets = p });
         AddScoreRow(ThresholdMetric.KernelPanics, "\uE7BA", l => l.KernelPanics, (l, p) => l with { KernelPanics = p });
         BuildAiRows();
-        var remote = env.Backend is RemoteBackend;
         foreach (var (box, signal) in _mutes)
         {
             box.IsChecked = env.ServerSettings.MutedSignals.Contains(signal);
-            box.IsEnabled = !remote;
             if (box is not CheckBox) UpdateBell(box);
         }
-        if (remote) MuteNote.Text = "Mute: Not supported by this server.";
         Show(env.ServerSettings.Thresholds, env.ServerSettings.Alerts);
         ShowAi(env.ServerSettings.AiSessions);
         BuildOrgSummary();

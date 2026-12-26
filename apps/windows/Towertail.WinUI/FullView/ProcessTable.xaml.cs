@@ -205,8 +205,8 @@ public sealed partial class ProcessTable : UserControl
             item.Click += (_, _) => act();
             menu.Items.Add(item);
         }
-        Add("Ignore on this host", () => _ = IgnoreAsync(row.Name, _vm.Node.Id));
-        Add("Ignore on all hosts", () => _ = IgnoreAsync(row.Name, null));
+        Add("Ignore on this host", () => Ignore(row.Name, _vm.Node.Id));
+        Add("Ignore on all hosts", () => Ignore(row.Name, null));
         menu.Items.Add(new MenuFlyoutSeparator());
         if (row.HasPid) Add("Copy PID", () => Copy(row.Pid.ToString()));
         Add("Copy command", () => Copy(string.IsNullOrEmpty(row.Cmd) ? row.Name : row.Cmd));
@@ -222,10 +222,10 @@ public sealed partial class ProcessTable : UserControl
         Clipboard.SetContent(pkg);
     }
 
-    private static Task IgnoreAsync(string name, Guid? hostId)
+    private static void Ignore(string name, Guid? hostId)
     {
         var env = Towertail.WinUI.App.Current.Environment;
-        return new LongProcIgnore(env.ServerSettings, env.Nodes, env.Servers, env.Backend).IgnoreAsync(name, hostId);
+        new LongProcIgnore(env.ServerSettings, env.Nodes, env.Servers).Ignore(name, hostId);
     }
 
     private Task KillAsync(int pid, DateTime? start, string name)

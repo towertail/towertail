@@ -10,12 +10,11 @@ using Towertail.WinUI.SystemServices;
 namespace Towertail.WinUI.Bootstrap;
 
 /// <summary>
-/// Composition root. Wires the concrete stores, backend, collectors, and notifiers.
+/// Composition root. Wires the concrete stores, collectors, and notifiers.
 /// Mirrors AppEnvironment.swift on the Mac side.
 /// </summary>
 public sealed class AppEnvironment
 {
-    public required IBackend Backend { get; init; }
     public required ClientSettings ClientSettings { get; init; }
     public required ServerSettings ServerSettings { get; init; }
     public required NodeStore Nodes { get; init; }
@@ -45,12 +44,6 @@ public sealed class AppEnvironment
         await new SamplerLifecycle(session).UpdateAsync(SamplerBinary);
     }
 
-    /// <summary>The history of the debug server override. Null in a release build and without the override.</summary>
-    public CloudHistoryCache? DebugHistory { get; init; }
-
-    /// <summary>The history source of a cloud host: the cloud session, else the debug server. Null for other hosts.</summary>
-    public CloudHistoryCache? HistoryFor(Node node) => node.IsCloud ? Cloud.History ?? DebugHistory : null;
-
     /// <summary>Optional TOFU prompter shared by collector + bulk-import Test path.</summary>
     public HostKeyPrompt? HostKeyPrompt { get; init; }
     public Action<Guid, string>? OnHostKeyTrust { get; init; }
@@ -72,21 +65,6 @@ public sealed class AppEnvironment
         var nodes = new NodeStore(settingsPath);
         var servers = new ServerStore(nodes, serverSettings, history);
 
-        IBackend backend = new LocalBackend(nodes, servers, clientSettings, serverSettings);
-        CloudHistoryCache? debugHistory = null;
-#if DEBUG
-        // Developer override: use a server as the backend, with no cloud account.
-        var remoteMode = false;
-        if (System.Environment.GetEnvironmentVariable("TOWERTAIL_REMOTE_URL") is { Length: > 0 } remoteUrl
-            && System.Environment.GetEnvironmentVariable("TOWERTAIL_REMOTE_TOKEN") is { Length: > 0 } remoteToken
-            && Uri.TryCreate(remoteUrl, UriKind.Absolute, out var remoteUri))
-        {
-            var debugClient = new RemoteClient(remoteUri, remoteToken);
-            backend = new RemoteBackend(debugClient, nodes, servers, clientSettings, serverSettings);
-            debugHistory = new CloudHistoryCache(debugClient);
-            remoteMode = true;
-        }
-#endif
         var notifier = new ThresholdNotifier(serverSettings, nodes);
         servers.AttachNotifier(notifier);
         servers.AttachLogger(logger);
@@ -181,30 +159,20 @@ public sealed class AppEnvironment
             if (e.Mode is PowerModes.Suspend or PowerModes.Resume) cloud.Lease.SetSystemAwake(e.Mode == PowerModes.Resume);
         };
 
-        var startLocal = true;
-#if DEBUG
-        startLocal = !remoteMode;
-        if (remoteMode) _ = ((RemoteBackend)backend).StartAsync();
-#endif
-        if (startLocal)
-        {
-            collector.Start();
-            _ = cloud.StartAsync();
-        }
+        collector.Start();
+        _ = cloud.StartAsync();
         servers.StartStaleWatchdog(collector.UiMarshaller);
         _ = servers.HydrateAllProcsAsync(collector.UiMarshaller);
 
-        // Disk scans of cloud hosts go through the cloud. The debug server override scans through the server.
-        var remote = backend as RemoteBackend;
+        // Disk scans of cloud hosts go through the cloud.
         var diskScanners = new DiskScannerFactory(
             hostKeyPrompt: hostKeyPrompt, onTrust: onTrust, updater: updater,
-            remoteFor: n => n.IsCloud ? cloud.Client : remote?.Client,
-            updates: (IDiskScanUpdates?)remote ?? cloud);
+            remoteFor: n => n.IsCloud ? cloud.Client : null,
+            updates: cloud);
         var diskScans = new DiskScanStore(TowertailApp.AppDataPath(DiskScanStore.FileName));
 
         return new AppEnvironment
         {
-            Backend = backend,
             ClientSettings = clientSettings,
             ServerSettings = serverSettings,
             Nodes = nodes,
@@ -223,7 +191,6 @@ public sealed class AppEnvironment
             Keeper = keeper,
             Connect = connect,
             SamplerBinary = samplerBinary,
-            DebugHistory = debugHistory,
             HostKeyPrompt = hostKeyPrompt,
             OnHostKeyTrust = onTrust,
         };

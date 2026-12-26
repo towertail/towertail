@@ -469,13 +469,5 @@ public sealed class LongProcSettingsTests
         var back = JsonSerializer.Deserialize<RemoteNode>(JsonSerializer.Serialize(full))!;
         back.CustomLongProc!.CpuPct.Should().Be(70);
         back.IgnoredProcs.Should().Equal("x");
-
-        var rs = JsonSerializer.Deserialize<RemoteServerSettings>("""
-            {"thresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,"diskWarn":0.85,"diskCritical":0.95},
-             "localPollingIntervalSeconds":2,"sshPollingIntervalSeconds":10,"notificationsEnabled":true,"notifyWarn":true,
-             "notifyCritical":true,"notifyDebounceSeconds":60,"autoUpdateSamplersEnabled":false,"postWakeGraceSeconds":15,
-             "longProc":{"enabled":true,"cpuPct":50,"sustainSeconds":1800,"notify":"all","ignore":["mds"]}}
-            """)!;
-        rs.LongProc!.Ignore.Should().Equal("mds");
     }
 }

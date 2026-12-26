@@ -183,8 +183,7 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="MuteNote"
-                       Text="A muted signal sends no notification and does not tint the tray icon. The card still shows its value. The bell mutes a signal on all servers."
+            <TextBlock Text="A muted signal sends no notification and does not tint the tray icon. The card still shows its value. The bell mutes a signal on all servers."
                        Style="{ThemeResource CaptionTextBlockStyle}"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap" Margin="1,8,0,0" />

@@ -729,10 +729,10 @@ public sealed class HealthTab : UserControl
             var text = WB.Text($"{lp.ShortName}  pid {lp.Pid}  ·  {lp.CpuPct:0}% CPU  ·  high for {ShortDuration.Text(lp.HighFor(now))}", 12, true);
             var ignore = new Button { Content = "Ignore on this host", Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
             var name = lp.Name;
-            ignore.Click += async (_, _) =>
+            ignore.Click += (_, _) =>
             {
                 var env = Towertail.WinUI.App.Current.Environment;
-                await new LongProcIgnore(env.ServerSettings, env.Nodes, env.Servers, env.Backend).IgnoreAsync(name, _vm.Node.Id);
+                new LongProcIgnore(env.ServerSettings, env.Nodes, env.Servers).Ignore(name, _vm.Node.Id);
             };
             Grid.SetColumn(ignore, 1);
             row.Children.Add(text);

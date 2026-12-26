@@ -36,8 +36,7 @@ public sealed class StreamMessageTests
     [Fact]
     public void SettingsUpdatedFrame()
     {
-        var m = Decode("""{"type":"settings_updated","settings":{"thresholds":{"cpuWarn":0.7,"cpuCritical":0.9,"memWarn":0.7,"memCritical":0.9,"diskWarn":0.8,"diskCritical":0.95},"localPollingIntervalSeconds":2,"sshPollingIntervalSeconds":10,"notificationsEnabled":true,"notifyWarn":true,"notifyCritical":true,"notifyDebounceSeconds":60,"autoUpdateSamplersEnabled":false,"postWakeGraceSeconds":15}}""");
-        m.Should().BeOfType<SettingsUpdatedFrame>().Which.Settings.Thresholds.CpuWarn.Should().Be(0.7);
+        Decode("""{"type":"settings_updated","settings":{}}""").Should().BeOfType<SettingsUpdatedFrame>();
     }
 
     [Fact]

@@ -66,12 +66,12 @@ public sealed class ServerStoreTests : IAsyncLifetime
     public void AggregateLevelSkipsSnoozedHosts()
     {
         var n = _nodes.Nodes[0];
-        _nodes.SetSnooze(n.Id, DateTime.UtcNow.AddHours(1));
+        _nodes.Update(n with { SnoozedUntil = DateTime.UtcNow.AddHours(1) });
 
         _servers.Ingest(n.Id, SampleFixture.Make(diskPct: 97));
         _servers.AggregateLevel.Should().Be(HealthLevel.Nominal);
 
-        _nodes.SetSnooze(n.Id, null);
+        _nodes.Update(n);
         _servers.AggregateLevel.Should().Be(HealthLevel.Critical);
     }
 

@@ -54,7 +54,6 @@ public sealed partial class ServerEditWindow : Window
     private void BindMutes(MutedSignals node)
     {
         var global = _env.ServerSettings.MutedSignals;
-        var remote = _env.Backend is RemoteBackend;
         MuteGrid.Children.Clear();
         _mutes.Clear();
         foreach (var (signal, title) in MuteTitles)
@@ -64,13 +63,12 @@ public sealed partial class ServerEditWindow : Window
             {
                 Content = title,
                 IsChecked = inherited || node.Contains(signal),
-                IsEnabled = !inherited && !remote,
+                IsEnabled = !inherited,
             };
             if (inherited) ToolTipService.SetToolTip(box, "Muted on all servers");
             MuteGrid.Children.Add(box);
             _mutes.Add((box, signal));
         }
-        if (remote) MuteHeader.Text = "Mute notifications: Not supported by this server";
     }
 
     /// <summary>A disabled box keeps the host's own value.</summary>
