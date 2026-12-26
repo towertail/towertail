@@ -283,17 +283,6 @@ struct MetricThresholds: Sendable, Equatable, Codable {
         self.health = health
     }
 
-    init(_ p: PersistedThresholds) {
-        self.init(
-            cpuWarn: p.cpuWarn, cpuCritical: p.cpuCritical,
-            memWarn: p.memWarn, memCritical: p.memCritical,
-            diskWarn: p.diskWarn, diskCritical: p.diskCritical,
-            procsWarn: p.procsWarn, procsCritical: p.procsCritical,
-            zombiesWarn: p.zombiesWarn, zombiesCritical: p.zombiesCritical,
-            health: p.health
-        )
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let cpuW = try c.decode(Double.self, forKey: .cpuWarn)
@@ -407,49 +396,30 @@ struct ThresholdOverrides: Codable, Sendable, Equatable {
     var overridden: [ThresholdMetric] { ThresholdMetric.allCases.filter { self[$0] != nil } }
 
     subscript(metric: ThresholdMetric) -> ThresholdPair? {
-        get {
-            switch metric {
-            case .cpu: return cpu
-            case .mem: return mem
-            case .disk: return disk
-            case .procs: return procs
-            case .zombies: return zombies
-            case .pids: return pids
-            case .files: return files
-            case .inodes: return inodes
-            case .memPressure: return memPressure
-            case .ioPressure: return ioPressure
-            case .dockerVolumes: return dockerVolumes
-            case .dockerSpace: return dockerSpace
-            case .networkMounts: return networkMounts
-            case .collectorTimeouts: return collectorTimeouts
-            case .sampleTime: return sampleTime
-            case .nfsMounts: return nfsMounts
-            case .nfsResets: return nfsResets
-            case .kernelPanics: return kernelPanics
-            }
-        }
-        set {
-            switch metric {
-            case .cpu: cpu = newValue
-            case .mem: mem = newValue
-            case .disk: disk = newValue
-            case .procs: procs = newValue
-            case .zombies: zombies = newValue
-            case .pids: pids = newValue
-            case .files: files = newValue
-            case .inodes: inodes = newValue
-            case .memPressure: memPressure = newValue
-            case .ioPressure: ioPressure = newValue
-            case .dockerVolumes: dockerVolumes = newValue
-            case .dockerSpace: dockerSpace = newValue
-            case .networkMounts: networkMounts = newValue
-            case .collectorTimeouts: collectorTimeouts = newValue
-            case .sampleTime: sampleTime = newValue
-            case .nfsMounts: nfsMounts = newValue
-            case .nfsResets: nfsResets = newValue
-            case .kernelPanics: kernelPanics = newValue
-            }
+        get { self[keyPath: Self.path(metric)] }
+        set { self[keyPath: Self.path(metric)] = newValue }
+    }
+
+    private static func path(_ metric: ThresholdMetric) -> WritableKeyPath<Self, ThresholdPair?> {
+        switch metric {
+        case .cpu: return \.cpu
+        case .mem: return \.mem
+        case .disk: return \.disk
+        case .procs: return \.procs
+        case .zombies: return \.zombies
+        case .pids: return \.pids
+        case .files: return \.files
+        case .inodes: return \.inodes
+        case .memPressure: return \.memPressure
+        case .ioPressure: return \.ioPressure
+        case .dockerVolumes: return \.dockerVolumes
+        case .dockerSpace: return \.dockerSpace
+        case .networkMounts: return \.networkMounts
+        case .collectorTimeouts: return \.collectorTimeouts
+        case .sampleTime: return \.sampleTime
+        case .nfsMounts: return \.nfsMounts
+        case .nfsResets: return \.nfsResets
+        case .kernelPanics: return \.kernelPanics
         }
     }
 

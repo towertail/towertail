@@ -250,111 +250,32 @@ indirect enum JSONValue: Codable, Equatable {
     }
 }
 
+/// The global limits, the alert rules and the mutes. They share one JSON object.
 struct PersistedThresholds: Codable, Equatable {
-    var cpuWarn: Double
-    var cpuCritical: Double
-    var memWarn: Double
-    var memCritical: Double
-    var diskWarn: Double
-    var diskCritical: Double
-    /// See MetricThresholds.procsWarn. Missing keys load as defaults.
-    var procsWarn: Int
-    var procsCritical: Int
-    var zombiesWarn: Int
-    var zombiesCritical: Int
-    var health: HealthLimits
-    var alerts: AlertRules
+    var limits: MetricThresholds
+    var alerts: AlertRules = .defaults
     /// Global mutes. Nil when the file has no `muted` key.
     var muted: MutedSignals?
 
-    static let defaults = PersistedThresholds(
-        cpuWarn: 0.75, cpuCritical: 0.90,
-        memWarn: 0.75, memCritical: 0.90,
-        diskWarn: 0.85, diskCritical: 0.95
-    )
+    static let defaults = PersistedThresholds(limits: .defaults)
 
-    enum CodingKeys: String, CodingKey {
-        case cpuWarn, cpuCritical, memWarn, memCritical, diskWarn, diskCritical
-        case procsWarn, procsCritical, zombiesWarn, zombiesCritical
-        case health
-        case alerts, muted
-    }
-
-    init(
-        cpuWarn: Double, cpuCritical: Double,
-        memWarn: Double, memCritical: Double,
-        diskWarn: Double, diskCritical: Double,
-        procsWarn: Int = MetricThresholds.defaultProcsWarn,
-        procsCritical: Int = MetricThresholds.defaultProcsCritical,
-        zombiesWarn: Int = MetricThresholds.defaultZombiesWarn,
-        zombiesCritical: Int = MetricThresholds.defaultZombiesCritical,
-        health: HealthLimits = .defaults,
-        alerts: AlertRules = .defaults,
-        muted: MutedSignals? = nil
-    ) {
-        self.cpuWarn = cpuWarn
-        self.cpuCritical = cpuCritical
-        self.memWarn = memWarn
-        self.memCritical = memCritical
-        self.diskWarn = diskWarn
-        self.diskCritical = diskCritical
-        self.procsWarn = max(1, procsWarn)
-        self.procsCritical = max(self.procsWarn, procsCritical)
-        self.zombiesWarn = max(1, zombiesWarn)
-        self.zombiesCritical = max(self.zombiesWarn, zombiesCritical)
-        self.health = health
-        self.alerts = alerts
-        self.muted = muted
-    }
-
-    init(_ t: MetricThresholds, alerts: AlertRules, muted: MutedSignals = .empty) {
-        self.init(
-            cpuWarn: t.cpuWarn, cpuCritical: t.cpuCritical,
-            memWarn: t.memWarn, memCritical: t.memCritical,
-            diskWarn: t.diskWarn, diskCritical: t.diskCritical,
-            procsWarn: t.procsWarn, procsCritical: t.procsCritical,
-            zombiesWarn: t.zombiesWarn, zombiesCritical: t.zombiesCritical,
-            health: t.health,
-            alerts: alerts,
-            muted: muted
-        )
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(
-            cpuWarn: try c.decode(Double.self, forKey: .cpuWarn),
-            cpuCritical: try c.decode(Double.self, forKey: .cpuCritical),
-            memWarn: try c.decode(Double.self, forKey: .memWarn),
-            memCritical: try c.decode(Double.self, forKey: .memCritical),
-            diskWarn: try c.decode(Double.self, forKey: .diskWarn),
-            diskCritical: try c.decode(Double.self, forKey: .diskCritical),
-            procsWarn: try c.decodeIfPresent(Int.self, forKey: .procsWarn) ?? MetricThresholds.defaultProcsWarn,
-            procsCritical: try c.decodeIfPresent(Int.self, forKey: .procsCritical) ?? MetricThresholds.defaultProcsCritical,
-            zombiesWarn: try c.decodeIfPresent(Int.self, forKey: .zombiesWarn) ?? MetricThresholds.defaultZombiesWarn,
-            zombiesCritical: try c.decodeIfPresent(Int.self, forKey: .zombiesCritical) ?? MetricThresholds.defaultZombiesCritical,
-            health: try c.decodeIfPresent(HealthLimits.self, forKey: .health) ?? .defaults,
-            alerts: try c.decodeIfPresent(AlertRules.self, forKey: .alerts) ?? .defaults,
-            // A bad value must not drop all settings.
-            muted: try? c.decodeIfPresent(MutedSignals.self, forKey: .muted)
-        )
-    }
+    private enum CodingKeys: String, CodingKey { case alerts, muted }
 
     func encode(to encoder: Encoder) throws {
+        try limits.encode(to: encoder)
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(cpuWarn, forKey: .cpuWarn)
-        try c.encode(cpuCritical, forKey: .cpuCritical)
-        try c.encode(memWarn, forKey: .memWarn)
-        try c.encode(memCritical, forKey: .memCritical)
-        try c.encode(diskWarn, forKey: .diskWarn)
-        try c.encode(diskCritical, forKey: .diskCritical)
-        try c.encode(procsWarn, forKey: .procsWarn)
-        try c.encode(procsCritical, forKey: .procsCritical)
-        try c.encode(zombiesWarn, forKey: .zombiesWarn)
-        try c.encode(zombiesCritical, forKey: .zombiesCritical)
-        try c.encode(health, forKey: .health)
         try c.encode(alerts, forKey: .alerts)
         try c.encodeIfPresent(muted, forKey: .muted)
+    }
+}
+
+extension PersistedThresholds {
+    init(from decoder: Decoder) throws {
+        limits = try MetricThresholds(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        alerts = try c.decodeIfPresent(AlertRules.self, forKey: .alerts) ?? .defaults
+        // A bad value must not drop all settings.
+        muted = try? c.decodeIfPresent(MutedSignals.self, forKey: .muted)
     }
 }
 

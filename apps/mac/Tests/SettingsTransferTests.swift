@@ -5,11 +5,11 @@ final class SettingsTransferTests: XCTestCase {
     private func base(nodes: [Node] = []) -> PersistedSettings {
         PersistedSettings(
             nodes: nodes,
-            thresholds: PersistedThresholds(
+            thresholds: PersistedThresholds(limits: MetricThresholds(
                 cpuWarn: 0.5, cpuCritical: 0.8,
                 memWarn: 0.5, memCritical: 0.8,
                 diskWarn: 0.5, diskCritical: 0.8
-            ),
+            )),
             localPollingIntervalSeconds: 2,
             sshPollingIntervalSeconds: 10,
             cardDensity: "a",
@@ -27,7 +27,7 @@ final class SettingsTransferTests: XCTestCase {
     private func makeExport(nodes: [Node], cpuWarn: Double = 0.9,
                             tweak: (inout PersistedSettings) -> Void = { _ in }) -> SettingsExport {
         var p = base(nodes: nodes)
-        p.thresholds.cpuWarn = cpuWarn
+        p.thresholds.limits.cpuWarn = cpuWarn
         p.localPollingIntervalSeconds = 5
         p.cardDensity = "b"
         p.notificationsEnabled = true
@@ -200,7 +200,7 @@ final class SettingsTransferTests: XCTestCase {
         XCTAssertEqual(merged.cardDensity, "b")
         XCTAssertEqual(merged.defaultTerminalApp, "iTerm")
         XCTAssertEqual(merged.menuBarIconStyle, "full")
-        XCTAssertEqual(merged.thresholds.cpuWarn, 0.5, "global thresholds should not have changed")
+        XCTAssertEqual(merged.thresholds.limits.cpuWarn, 0.5, "global thresholds should not have changed")
         XCTAssertFalse(merged.notificationsEnabled, "notifications section was unticked")
         XCTAssertTrue(report.generalApplied)
         XCTAssertFalse(report.globalThresholdsApplied)
@@ -396,6 +396,6 @@ final class SettingsTransferTests: XCTestCase {
         json["thresholds"] = t
         let p = try JSONDecoder().decode(PersistedSettings.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(p.thresholds.muted)
-        XCTAssertEqual(p.thresholds.cpuWarn, 0.5)
+        XCTAssertEqual(p.thresholds.limits.cpuWarn, 0.5)
     }
 }

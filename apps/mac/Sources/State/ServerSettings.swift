@@ -34,7 +34,7 @@ final class ServerSettings {
     init(url: URL = SettingsPersistence.defaultURL()) {
         self.url = url
         let p = SettingsPersistence.load(from: url)
-        self.thresholds = MetricThresholds(p.thresholds)
+        self.thresholds = p.thresholds.limits
         self.alertRules = p.thresholds.alerts
         self.mutedSignals = p.thresholds.muted ?? .empty
         self.localPollingIntervalSeconds = max(1, min(300, p.localPollingIntervalSeconds))
@@ -52,7 +52,7 @@ final class ServerSettings {
 
     func reloadFromDisk() {
         let p = SettingsPersistence.load(from: url)
-        self.thresholds = MetricThresholds(p.thresholds)
+        self.thresholds = p.thresholds.limits
         self.alertRules = p.thresholds.alerts
         self.mutedSignals = p.thresholds.muted ?? .empty
         self.localPollingIntervalSeconds = max(1, min(300, p.localPollingIntervalSeconds))
@@ -78,7 +78,7 @@ final class ServerSettings {
     func persist() {
         let before = SettingsPersistence.load(from: url)
         var p = before
-        p.thresholds = PersistedThresholds(thresholds, alerts: alertRules, muted: mutedSignals)
+        p.thresholds = PersistedThresholds(limits: thresholds, alerts: alertRules, muted: mutedSignals)
         p.localPollingIntervalSeconds = localPollingIntervalSeconds
         p.sshPollingIntervalSeconds = sshPollingIntervalSeconds
         p.notificationsEnabled = notificationsEnabled
@@ -95,23 +95,23 @@ final class ServerSettings {
     }
 
     private static let diffFields: [SettingsField<PersistedSettings>] = [
-        SettingsField("cpuWarn") { "\($0.thresholds.cpuWarn)" },
-        SettingsField("cpuCritical") { "\($0.thresholds.cpuCritical)" },
-        SettingsField("memWarn") { "\($0.thresholds.memWarn)" },
-        SettingsField("memCritical") { "\($0.thresholds.memCritical)" },
-        SettingsField("diskWarn") { "\($0.thresholds.diskWarn)" },
-        SettingsField("diskCritical") { "\($0.thresholds.diskCritical)" },
+        SettingsField("cpuWarn") { "\($0.thresholds.limits.cpuWarn)" },
+        SettingsField("cpuCritical") { "\($0.thresholds.limits.cpuCritical)" },
+        SettingsField("memWarn") { "\($0.thresholds.limits.memWarn)" },
+        SettingsField("memCritical") { "\($0.thresholds.limits.memCritical)" },
+        SettingsField("diskWarn") { "\($0.thresholds.limits.diskWarn)" },
+        SettingsField("diskCritical") { "\($0.thresholds.limits.diskCritical)" },
         SettingsField("cpuAlert") { $0.thresholds.alerts.cpu.logValue },
         SettingsField("memAlert") { $0.thresholds.alerts.mem.logValue },
         SettingsField("diskAlert") { $0.thresholds.alerts.disk.logValue },
         SettingsField("healthAlert") { $0.thresholds.alerts.health.logValue },
         SettingsField("alertTolerance") { "\($0.thresholds.alerts.tolerance)" },
-        SettingsField("procsWarn") { "\($0.thresholds.procsWarn)" },
-        SettingsField("procsCritical") { "\($0.thresholds.procsCritical)" },
-        SettingsField("zombiesWarn") { "\($0.thresholds.zombiesWarn)" },
-        SettingsField("zombiesCritical") { "\($0.thresholds.zombiesCritical)" },
+        SettingsField("procsWarn") { "\($0.thresholds.limits.procsWarn)" },
+        SettingsField("procsCritical") { "\($0.thresholds.limits.procsCritical)" },
+        SettingsField("zombiesWarn") { "\($0.thresholds.limits.zombiesWarn)" },
+        SettingsField("zombiesCritical") { "\($0.thresholds.limits.zombiesCritical)" },
         SettingsField("macMemPressure") {
-            let p = $0.thresholds.health.macMemPressure
+            let p = $0.thresholds.limits.health.macMemPressure
             return "\(p.warn)/\(p.critical)"
         },
         SettingsField("muted") { ($0.thresholds.muted ?? .empty).metrics.map(\.rawValue).sorted().joined(separator: ",") },

@@ -169,7 +169,7 @@ final class HealthStatusTests: XCTestCase {
                 XCTAssertEqual(m.zombiesWarn, 200, msg)
                 XCTAssertEqual(m.zombiesCritical, 2000, msg)
                 let p = try JSONDecoder().decode(PersistedThresholds.self, from: json)
-                XCTAssertEqual(MetricThresholds(p), m, msg)
+                XCTAssertEqual(p.limits, m, msg)
             }),
             ("health limits", "{ \(base), \"health\": { \"inodes\": { \"warn\": 0.5, \"critical\": 0.7 } } }", { json, msg in
                 let m = try JSONDecoder().decode(MetricThresholds.self, from: json)
