@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 )
 
@@ -150,15 +151,10 @@ func (q AICallQuery) where(withFilters bool) (string, []any) {
 
 const aiCallColumns = "ts, call_id, org_id, user_id, token_id, grant_id, toString(via), client, tool, "
 
-func scanAICall(rows interface{ Scan(...any) error }, full bool) (AICall, error) {
-	var r AICall
-	dest := []any{&r.TS, &r.CallID, &r.OrgID, &r.UserID, &r.TokenID, &r.GrantID, &r.Via, &r.Client, &r.Tool,
+// dest gives the fields of a list row. The full row also has the change.
+func (r *AICall) dest() []any {
+	return []any{&r.TS, &r.CallID, &r.OrgID, &r.UserID, &r.TokenID, &r.GrantID, &r.Via, &r.Client, &r.Tool,
 		&r.Input, &r.Status, &r.Clamped, &r.Error, &r.DurationMs, &r.Rows, &r.Bytes}
-	if full {
-		dest = append(dest, &r.Change)
-	}
-	err := rows.Scan(dest...)
-	return r, err
 }
 
 // AICalls gives the calls newest first. Input is cut to 200 characters
@@ -175,41 +171,24 @@ func (c *Client) AICalls(ctx context.Context, q AICallQuery) ([]AICall, error) {
 		limit = defAICallLimit
 	}
 	limit = min(limit, maxAICallLimit)
-	rows, err := c.conn.Query(ctx,
+	return collect(ctx, c,
 		"SELECT "+aiCallColumns+"substringUTF8(input, 1, "+strconv.Itoa(aiCallListInput)+"), toString(status), clamped, error, duration_ms, rows, bytes FROM "+
-			c.table("ai_calls")+" WHERE "+cond+" ORDER BY ts DESC, call_id DESC LIMIT ?", append(args, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AICall
-	for rows.Next() {
-		r, err := scanAICall(rows, false)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+			c.table("ai_calls")+" WHERE "+cond+" ORDER BY ts DESC, call_id DESC LIMIT ?", append(args, limit), (*AICall).dest)
 }
 
 // AICall gives one call with the full input and the change. It returns
 // ErrNoAICall when the org has no such call.
 func (c *Client) AICall(ctx context.Context, orgID, callID uuid.UUID) (AICall, error) {
-	rows, err := c.conn.Query(ctx,
+	rows, err := collect(ctx, c,
 		"SELECT "+aiCallColumns+"input, toString(status), clamped, error, duration_ms, rows, bytes, change FROM "+
-			c.table("ai_calls")+" WHERE org_id = ? AND call_id = ? LIMIT 1", orgID, callID)
+			c.table("ai_calls")+" WHERE org_id = ? AND call_id = ? LIMIT 1", []any{orgID, callID}, func(r *AICall) []any { return append(r.dest(), &r.Change) })
 	if err != nil {
 		return AICall{}, err
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return AICall{}, err
-		}
+	if len(rows) == 0 {
 		return AICall{}, ErrNoAICall
 	}
-	return scanAICall(rows, true)
+	return rows[0], nil
 }
 
 // AICallStats gives the totals of the query, and the distinct clients and
@@ -234,22 +213,9 @@ func (c *Client) AICallStats(ctx context.Context, q AICallQuery) (AICallStats, e
 	}
 	cond, args = q.where(false)
 	for col, dst := range map[string]*[]string{"client": &out.Clients, "tool": &out.Tools} {
-		rows, err := c.conn.Query(ctx,
+		*dst, err = collect(ctx, c,
 			"SELECT DISTINCT "+col+" FROM "+c.table("ai_calls")+" WHERE "+cond+" ORDER BY "+col+" LIMIT ?",
-			append(append([]any{}, args...), aiCallNames)...)
-		if err != nil {
-			return out, err
-		}
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				_ = rows.Close()
-				return out, err
-			}
-			*dst = append(*dst, name)
-		}
-		err = rows.Err()
-		_ = rows.Close()
+			append(append([]any{}, args...), aiCallNames), func(name *string) []any { return []any{name} })
 		if err != nil {
 			return out, err
 		}
@@ -262,28 +228,24 @@ func (c *Client) AICallStats(ctx context.Context, q AICallQuery) (AICallStats, e
 func (c *Client) AICallUsage(ctx context.Context, orgID uuid.UUID, userID *uuid.UUID, since time.Time) ([]AICallUsage, error) {
 	q := AICallQuery{OrgID: orgID, UserID: userID, From: since}
 	cond, args := q.where(false)
-	rows, err := c.conn.Query(ctx,
-		"SELECT grant_id, if(isNull(grant_id), token_id, toUUID('00000000-0000-0000-0000-000000000000')) AS tok, count(), max(ts) FROM "+
-			c.table("ai_calls")+" WHERE "+cond+" GROUP BY grant_id, tok ORDER BY max(ts) DESC", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []AICallUsage
-	for rows.Next() {
-		var (
-			u     AICallUsage
-			grant *uuid.UUID
-			n     uint64
-		)
-		if err := rows.Scan(&grant, &u.TokenID, &n, &u.LastAt); err != nil {
-			return nil, err
-		}
-		if grant != nil {
-			u.GrantID = *grant
-		}
-		u.Calls = int(n)
-		out = append(out, u)
-	}
-	return out, rows.Err()
+	err := c.eachRow(ctx,
+		"SELECT grant_id, if(isNull(grant_id), token_id, toUUID('00000000-0000-0000-0000-000000000000')) AS tok, count(), max(ts) FROM "+
+			c.table("ai_calls")+" WHERE "+cond+" GROUP BY grant_id, tok ORDER BY max(ts) DESC", args, func(rows driver.Rows) error {
+			var (
+				u     AICallUsage
+				grant *uuid.UUID
+				n     uint64
+			)
+			if err := rows.Scan(&grant, &u.TokenID, &n, &u.LastAt); err != nil {
+				return err
+			}
+			if grant != nil {
+				u.GrantID = *grant
+			}
+			u.Calls = int(n)
+			out = append(out, u)
+			return nil
+		})
+	return out, err
 }

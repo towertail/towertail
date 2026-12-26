@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/wire"
@@ -110,20 +111,9 @@ func (c *Client) TopProcesses(ctx context.Context, q RangeQuery, by ProcOrder, l
 		"WHERE %[10]s AND %[1]s BETWEEN ? AND ? GROUP BY node_id, name, p_hash, repo ORDER BY %[11]s LIMIT ?",
 		ts, cwd, parent, avg, mx, rss, io, c.table(table), final, where, order)
 	args = append(args, q.From, q.To, limit)
-	rows, err := c.conn.Query(ctx, stmt, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []TopProc
-	for rows.Next() {
-		var p TopProc
-		if err := rows.Scan(&p.NodeID, &p.Name, &p.Cmd, &p.Repo, &p.Cwd, &p.Parent, &p.CmdHash, &p.CPUPctAvg, &p.CPUPctMax, &p.RSSMax, &p.IOBpsAvg); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return collect(ctx, c, stmt, args, func(p *TopProc) []any {
+		return []any{&p.NodeID, &p.Name, &p.Cmd, &p.Repo, &p.Cwd, &p.Parent, &p.CmdHash, &p.CPUPctAvg, &p.CPUPctMax, &p.RSSMax, &p.IOBpsAvg}
+	})
 }
 
 // ProcSeriesQuery asks for the points of some processes. Step is a
@@ -217,24 +207,20 @@ func (c *Client) processSeriesIn(ctx context.Context, table, ts string, q ProcSe
 		"WHERE org_id = ? AND node_id = ? AND %s BETWEEN ? AND ? AND (name, cmd_hash) IN (%s) "+
 		"GROUP BY name, p_hash, b ORDER BY b",
 		ts, step, step, cpu, rss, io, c.table(table), final, ts, strings.Join(pairs, ", "))
-	rows, err := c.conn.Query(ctx, stmt, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := c.eachRow(ctx, stmt, args, func(rows driver.Rows) error {
 		var (
 			k wire.ProcessKey
 			b int64
 			p ProcPoint
 		)
 		if err := rows.Scan(&k.Name, &k.CmdHash, &b, &p.CPUPct, &p.RSS, &p.IOBps); err != nil {
-			return nil, err
+			return err
 		}
 		p.TS = time.Unix(b, 0).UTC()
 		out[k] = append(out[k], p)
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
 // ErrNoProcess is returned when no row has the process key in the range.
@@ -363,34 +349,30 @@ func (c *Client) ProcessStarts(ctx context.Context, orgID uuid.UUID, keys []Proc
 	cond, kargs := keyFilter(keys, "cmd_hash")
 	args := append([]any{orgID}, kargs...)
 	args = append(args, at.UnixMilli(), at.Add(-time.Hour).UnixMilli())
-	rows, err := c.conn.Query(ctx, "SELECT node_id, name, cmd_hash, argMax(pid, ts), argMax(start_ts, ts), max(ts) FROM "+c.table("procs_topn")+
-		" WHERE org_id = ? AND "+cond+" AND ts <= "+msArg+" AND ts > "+msArg+" GROUP BY node_id, name, cmd_hash", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	want := make(map[ProcStartKey]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
 	}
-	for rows.Next() {
+	err := c.eachRow(ctx, "SELECT node_id, name, cmd_hash, argMax(pid, ts), argMax(start_ts, ts), max(ts) FROM "+c.table("procs_topn")+
+		" WHERE org_id = ? AND "+cond+" AND ts <= "+msArg+" AND ts > "+msArg+" GROUP BY node_id, name, cmd_hash", args, func(rows driver.Rows) error {
 		var (
 			k     ProcStartKey
 			p     ProcStart
 			start time.Time
 		)
 		if err := rows.Scan(&k.NodeID, &k.Key.Name, &k.Key.CmdHash, &p.PID, &start, &p.SeenAt); err != nil {
-			return nil, err
+			return err
 		}
 		if !want[k] {
-			continue
+			return nil
 		}
 		if start.Unix() > 0 {
 			p.StartTS = &start
 		}
 		out[k] = p
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
 // FirstSeen gives the oldest bucket of each key at or after the time. It
@@ -408,29 +390,25 @@ func (c *Client) FirstSeen(ctx context.Context, orgID uuid.UUID, keys []ProcStar
 	cond, kargs := keyFilter(keys, "cmd_hash")
 	args := append([]any{orgID}, kargs...)
 	args = append(args, since)
-	rows, err := c.conn.Query(ctx, fmt.Sprintf("SELECT node_id, name, cmd_hash, min(%[1]s) FROM %[2]s FINAL WHERE org_id = ? AND %[3]s AND %[1]s >= ? GROUP BY node_id, name, cmd_hash",
-		ts, c.table(table), cond), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	want := make(map[ProcStartKey]bool, len(keys))
 	for _, k := range keys {
 		want[k] = true
 	}
-	for rows.Next() {
+	err := c.eachRow(ctx, fmt.Sprintf("SELECT node_id, name, cmd_hash, min(%[1]s) FROM %[2]s FINAL WHERE org_id = ? AND %[3]s AND %[1]s >= ? GROUP BY node_id, name, cmd_hash",
+		ts, c.table(table), cond), args, func(rows driver.Rows) error {
 		var (
 			k ProcStartKey
 			t time.Time
 		)
 		if err := rows.Scan(&k.NodeID, &k.Key.Name, &k.Key.CmdHash, &t); err != nil {
-			return nil, err
+			return err
 		}
 		if want[k] {
 			out[k] = t
 		}
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
 // SnapshotQuery asks for the top processes of a node at one time.
@@ -517,29 +495,25 @@ func (c *Client) rawSnapshot(ctx context.Context, q SnapshotQuery) (Snapshot, er
 	case ProcByIO:
 		order = "io DESC, cpu_pct DESC"
 	}
-	rows, err := c.conn.Query(ctx, "SELECT cmd_hash, pid, ppid, name, cmd, user_name, parent, cwd, repo, state, "+
+	err = c.eachRow(ctx, "SELECT cmd_hash, pid, ppid, name, cmd, user_name, parent, cwd, repo, state, "+
 		"toFloat64(cpu_pct), rss, toFloat64(coalesce(read_bps, 0) + coalesce(write_bps, 0)) AS io, threads, start_ts, agent_pid FROM "+procs+
 		" WHERE org_id = ? AND node_id = ? AND ts = "+msArg+" ORDER BY "+order+", pid LIMIT ?",
-		q.OrgID, q.NodeID, ts.UnixMilli(), q.Limit)
+		[]any{q.OrgID, q.NodeID, ts.UnixMilli(), q.Limit}, func(rows driver.Rows) error {
+			var (
+				p     SnapshotProc
+				start time.Time
+			)
+			if err := rows.Scan(&p.CmdHash, &p.PID, &p.PPID, &p.Name, &p.Cmd, &p.User, &p.Parent, &p.Cwd, &p.Repo, &p.State,
+				&p.CPUPct, &p.RSS, &p.IOBps, &p.Threads, &start, &p.AgentPID); err != nil {
+				return err
+			}
+			if start.Unix() > 0 {
+				p.StartTS = &start
+			}
+			out.Procs = append(out.Procs, p)
+			return nil
+		})
 	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			p     SnapshotProc
-			start time.Time
-		)
-		if err := rows.Scan(&p.CmdHash, &p.PID, &p.PPID, &p.Name, &p.Cmd, &p.User, &p.Parent, &p.Cwd, &p.Repo, &p.State,
-			&p.CPUPct, &p.RSS, &p.IOBps, &p.Threads, &start, &p.AgentPID); err != nil {
-			return out, err
-		}
-		if start.Unix() > 0 {
-			p.StartTS = &start
-		}
-		out.Procs = append(out.Procs, p)
-	}
-	if err := rows.Err(); err != nil {
 		return out, err
 	}
 
@@ -588,46 +562,34 @@ func (c *Client) rollupSnapshot(ctx context.Context, q SnapshotQuery, tier, tabl
 	case ProcByIO:
 		order = "io_bps_avg DESC, cpu_pct_avg DESC"
 	}
-	rows, err := c.conn.Query(ctx, "SELECT cmd_hash, name, cmd, repo, toFloat64(cpu_pct_avg), toFloat64(cpu_pct_max), rss_max, io_bps_avg FROM "+
+	procs, err := collect(ctx, c, "SELECT cmd_hash, name, cmd, repo, toFloat64(cpu_pct_avg), toFloat64(cpu_pct_max), rss_max, io_bps_avg FROM "+
 		c.table(table)+" FINAL WHERE org_id = ? AND node_id = ? AND "+tsCol+" = ? ORDER BY "+order+" LIMIT ?",
-		q.OrgID, q.NodeID, at, min(q.Limit, maxRows))
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p SnapshotProc
-		if err := rows.Scan(&p.CmdHash, &p.Name, &p.Cmd, &p.Repo, &p.CPUPct, &p.CPUPctMax, &p.RSS, &p.IOBps); err != nil {
-			return out, err
-		}
-		out.Procs = append(out.Procs, p)
-	}
-	return out, rows.Err()
+		[]any{q.OrgID, q.NodeID, at, min(q.Limit, maxRows)}, func(p *SnapshotProc) []any {
+			return []any{&p.CmdHash, &p.Name, &p.Cmd, &p.Repo, &p.CPUPct, &p.CPUPctMax, &p.RSS, &p.IOBps}
+		})
+	out.Procs = append(out.Procs, procs...)
+	return out, err
 }
 
 // LatestDiskRatio gives the highest used/total ratio of the mounts of
 // each node, from the newest row of each mount since the time.
 func (c *Client) LatestDiskRatio(ctx context.Context, orgID uuid.UUID, since time.Time) (map[uuid.UUID]float64, error) {
-	rows, err := c.conn.Query(ctx,
+	out := map[uuid.UUID]float64{}
+	err := c.eachRow(ctx,
 		"SELECT node_id, max(ratio) FROM ("+
 			"SELECT node_id, mount, toFloat64(argMax(used, ts)) / greatest(toFloat64(argMax(total, ts)), 1) AS ratio "+
-			"FROM "+c.table("disks")+" WHERE org_id = ? AND ts >= ? GROUP BY node_id, mount) GROUP BY node_id", orgID, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[uuid.UUID]float64{}
-	for rows.Next() {
-		var (
-			id uuid.UUID
-			r  float64
-		)
-		if err := rows.Scan(&id, &r); err != nil {
-			return nil, err
-		}
-		out[id] = r
-	}
-	return out, rows.Err()
+			"FROM "+c.table("disks")+" WHERE org_id = ? AND ts >= ? GROUP BY node_id, mount) GROUP BY node_id", []any{orgID, since}, func(rows driver.Rows) error {
+			var (
+				id uuid.UUID
+				r  float64
+			)
+			if err := rows.Scan(&id, &r); err != nil {
+				return err
+			}
+			out[id] = r
+			return nil
+		})
+	return out, err
 }
 
 // DiskPoint is the use of one mount at the end of one bucket. The inode
@@ -681,18 +643,8 @@ func (c *Client) DiskHistory(ctx context.Context, q RangeQuery) ([]DiskPoint, ti
 	sql := fmt.Sprintf("SELECT mount, "+cols+" FROM %s "+
 		"WHERE org_id = ? AND node_id = ? AND %s BETWEEN ? AND ? "+
 		"GROUP BY mount, t ORDER BY mount, t", int64(bucket/time.Second), c.table(table), tsCol)
-	rows, err := c.conn.Query(ctx, sql, q.OrgID, q.NodeID, from, q.To)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var out []DiskPoint
-	for rows.Next() {
-		var p DiskPoint
-		if err := rows.Scan(&p.Mount, &p.FS, &p.TS, &p.Used, &p.Total, &p.InodesUsed, &p.InodesTotal); err != nil {
-			return nil, 0, err
-		}
-		out = append(out, p)
-	}
-	return out, bucket, rows.Err()
+	out, err := collect(ctx, c, sql, []any{q.OrgID, q.NodeID, from, q.To}, func(p *DiskPoint) []any {
+		return []any{&p.Mount, &p.FS, &p.TS, &p.Used, &p.Total, &p.InodesUsed, &p.InodesTotal}
+	})
+	return out, bucket, err
 }

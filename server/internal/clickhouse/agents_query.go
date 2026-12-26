@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
 	"github.com/towertail/towertail/server/wire"
@@ -108,21 +109,11 @@ func (c *Client) AgentSessions(ctx context.Context, q AgentSessionQuery) ([]Agen
 		"FROM %[9]s WHERE %[10]s AND %[3]s BETWEEN ? AND ? GROUP BY node_id, pid, start_ts ORDER BY %[11]s LIMIT ?",
 		src.kind, src.parent, src.ts, src.avg, src.mx, src.rss, src.procs, src.top, c.table(src.table), where, order)
 	args = append(args, q.From, q.To, max(q.Limit, 1))
-	rows, err := c.conn.Query(ctx, stmt, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AgentSessionStat
-	for rows.Next() {
-		var s AgentSessionStat
-		if err := rows.Scan(&s.NodeID, &s.PID, &s.StartTS, &s.Kind, &s.ParentPID, &s.FirstSeen, &s.LastSeen,
-			&s.CPUAvg, &s.CPUMax, &s.RSSMax, &s.ProcsMax, &s.TopName); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil || len(out) == 0 {
+	out, err := collect(ctx, c, stmt, args, func(s *AgentSessionStat) []any {
+		return []any{&s.NodeID, &s.PID, &s.StartTS, &s.Kind, &s.ParentPID, &s.FirstSeen, &s.LastSeen,
+			&s.CPUAvg, &s.CPUMax, &s.RSSMax, &s.ProcsMax, &s.TopName}
+	})
+	if err != nil || len(out) == 0 {
 		return out, err
 	}
 	if err := c.fillAgentCtx(ctx, q.OrgID, out); err != nil {
@@ -154,22 +145,12 @@ func (c *Client) AgentMinutes(ctx context.Context, orgID uuid.UUID, nodes []uuid
 	if len(nodes) == 0 {
 		return nil, false, nil
 	}
-	rows, err := c.conn.Query(ctx, "SELECT node_id, pid, start_ts, ts_minute, toFloat64(avgMerge(avg_cpu)), max(max_rss) FROM "+c.table("agent_sessions_1m")+
+	out, err := collect(ctx, c, "SELECT node_id, pid, start_ts, ts_minute, toFloat64(avgMerge(avg_cpu)), max(max_rss) FROM "+c.table("agent_sessions_1m")+
 		" WHERE org_id = ? AND node_id IN ? AND ts_minute BETWEEN ? AND ? GROUP BY node_id, pid, start_ts, ts_minute"+
-		" ORDER BY node_id, pid, start_ts, ts_minute LIMIT ?", orgID, nodes, from, to, limit+1)
+		" ORDER BY node_id, pid, start_ts, ts_minute LIMIT ?", []any{orgID, nodes, from, to, limit + 1}, func(m *AgentMinute) []any {
+		return []any{&m.NodeID, &m.PID, &m.StartTS, &m.TS, &m.CPUPct, &m.RSS}
+	})
 	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var out []AgentMinute
-	for rows.Next() {
-		var m AgentMinute
-		if err := rows.Scan(&m.NodeID, &m.PID, &m.StartTS, &m.TS, &m.CPUPct, &m.RSS); err != nil {
-			return nil, false, err
-		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
 	if len(out) > limit {
@@ -199,15 +180,10 @@ func (s AgentSessionStat) key() agentKey { return agentKey{s.NodeID, s.PID, s.St
 
 func (c *Client) fillAgentCtx(ctx context.Context, org uuid.UUID, stats []AgentSessionStat) error {
 	keys, keyArgs := agentKeys(stats)
-	rows, err := c.conn.Query(ctx, "SELECT node_id, pid, start_ts, kind, headless, parent_pid, session_id, title, status, version, model, "+
-		"drivers, primary_kind, cwd, repo, last_ts FROM "+c.table("agent_session_ctx")+" FINAL "+
-		"WHERE org_id = ? AND (node_id, pid, start_ts) IN ("+keys+")", append([]any{org}, keyArgs...)...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	at := make(map[agentKey]AgentCtxRow, len(stats))
-	for rows.Next() {
+	err := c.eachRow(ctx, "SELECT node_id, pid, start_ts, kind, headless, parent_pid, session_id, title, status, version, model, "+
+		"drivers, primary_kind, cwd, repo, last_ts FROM "+c.table("agent_session_ctx")+" FINAL "+
+		"WHERE org_id = ? AND (node_id, pid, start_ts) IN ("+keys+")", append([]any{org}, keyArgs...), func(rows driver.Rows) error {
 		x := AgentCtxRow{OrgID: org}
 		var headless uint8
 		if err := rows.Scan(&x.NodeID, &x.PID, &x.StartTS, &x.Kind, &headless, &x.ParentPID, &x.SessionID, &x.Title, &x.Status,
@@ -216,8 +192,9 @@ func (c *Client) fillAgentCtx(ctx context.Context, org uuid.UUID, stats []AgentS
 		}
 		x.Headless = headless != 0
 		at[agentKey{x.NodeID, x.PID, x.StartTS.Unix()}] = x
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	for i := range stats {
@@ -234,13 +211,8 @@ func (c *Client) fillAgentSeries(ctx context.Context, src agentSource, q AgentSe
 	stmt := fmt.Sprintf("SELECT node_id, pid, start_ts, toInt64(intDiv(toUnixTimestamp(%[1]s), %[2]d) * %[2]d) AS b, toFloat64(%[3]s), %[4]s "+
 		"FROM %[5]s WHERE org_id = ? AND %[1]s BETWEEN ? AND ? AND (node_id, pid, start_ts) IN (%[6]s) GROUP BY node_id, pid, start_ts, b ORDER BY b",
 		src.ts, secs, src.seriesCPU, src.seriesRSS, c.table(src.table), keys)
-	rows, err := c.conn.Query(ctx, stmt, append([]any{q.OrgID, q.From, q.To}, keyArgs...)...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
 	at := make(map[agentKey][]AgentPoint, len(stats))
-	for rows.Next() {
+	err := c.eachRow(ctx, stmt, append([]any{q.OrgID, q.From, q.To}, keyArgs...), func(rows driver.Rows) error {
 		var (
 			s AgentSessionStat
 			b int64
@@ -251,8 +223,9 @@ func (c *Client) fillAgentSeries(ctx context.Context, src agentSource, q AgentSe
 		}
 		p.TS = time.Unix(b, 0).UTC()
 		at[s.key()] = append(at[s.key()], p)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	for i := range stats {

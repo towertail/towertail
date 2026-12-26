@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 )
 
@@ -490,25 +491,14 @@ type NodeLatest struct {
 // LatestByNode gives the newest sample of each node of the org that has a
 // sample since the time.
 func (c *Client) LatestByNode(ctx context.Context, orgID uuid.UUID, since time.Time) ([]NodeLatest, error) {
-	rows, err := c.conn.Query(ctx,
+	return collect(ctx, c,
 		"SELECT node_id, max(ts), toFloat64(argMax(cpu_pct, ts)), "+
 			"toFloat64(argMax(mem_used, ts)) / greatest(toFloat64(argMax(mem_total, ts)), 1), "+
 			"toFloat64(argMax(cpu_load_1, ts)), argMax(net_rx_bps, ts), argMax(net_tx_bps, ts), "+
 			"toNullable(toFloat64(argMax(agent_cpu_pct, ts))) / greatest(toFloat64(argMax(cpu_cores, ts)), 1) "+
-			"FROM "+c.table("samples_raw")+" WHERE org_id = ? AND ts >= ? GROUP BY node_id ORDER BY node_id", orgID, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []NodeLatest
-	for rows.Next() {
-		var n NodeLatest
-		if err := rows.Scan(&n.NodeID, &n.TS, &n.CPUPct, &n.MemRatio, &n.Load1, &n.NetRxBps, &n.NetTxBps, &n.AgentCPU); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, rows.Err()
+			"FROM "+c.table("samples_raw")+" WHERE org_id = ? AND ts >= ? GROUP BY node_id ORDER BY node_id", []any{orgID, since}, func(n *NodeLatest) []any {
+			return []any{&n.NodeID, &n.TS, &n.CPUPct, &n.MemRatio, &n.Load1, &n.NetRxBps, &n.NetTxBps, &n.AgentCPU}
+		})
 }
 
 // HostFacts are the static facts of a host from its newest sample.
@@ -585,24 +575,20 @@ func (c *Client) WindowStats(ctx context.Context, q StatsQuery) ([]NodeStat, err
 			"(SELECT node_id, %s AS v, %s AS m FROM %s WHERE %s GROUP BY node_id, %s) GROUP BY node_id ORDER BY node_id",
 			v, m, c.table(t.table), where, t.ts)
 	}
-	rows, err := c.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []NodeStat
-	for rows.Next() {
+	err = c.eachRow(ctx, sql, args, func(rows driver.Rows) error {
 		var (
 			s NodeStat
 			n uint64
 		)
 		if err := rows.Scan(&s.NodeID, &s.Avg, &s.Max, &n); err != nil {
-			return nil, err
+			return err
 		}
 		s.Points = int(n)
 		out = append(out, s)
-	}
-	return out, rows.Err()
+		return nil
+	})
+	return out, err
 }
 
 // ErrNoAlert is returned when the org has no alert with the id.
@@ -624,22 +610,11 @@ type TintRow struct {
 // LastTints gives the last tint of each (org, node, metric) with an
 // event since the time.
 func (c *Client) LastTints(ctx context.Context, since time.Time) ([]TintRow, error) {
-	rows, err := c.conn.Query(ctx,
+	return collect(ctx, c,
 		"SELECT org_id, node_id, metric, toString(argMax(tint, ts)), max(ts), argMax(alert_id, ts) FROM "+c.table("events")+" "+
-			"WHERE ts >= ? AND "+alertKinds+" GROUP BY org_id, node_id, metric", since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []TintRow
-	for rows.Next() {
-		var r TintRow
-		if err := rows.Scan(&r.OrgID, &r.NodeID, &r.Metric, &r.Tint, &r.TS, &r.AlertID); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+			"WHERE ts >= ? AND "+alertKinds+" GROUP BY org_id, node_id, metric", []any{since}, func(r *TintRow) []any {
+			return []any{&r.OrgID, &r.NodeID, &r.Metric, &r.Tint, &r.TS, &r.AlertID}
+		})
 }
 
 // NodeSeen is the time of the last sample of a node.
@@ -652,41 +627,19 @@ type NodeSeen struct {
 // LastSeen gives the last sample time of each node with a sample since
 // the time.
 func (c *Client) LastSeen(ctx context.Context, since time.Time) ([]NodeSeen, error) {
-	rows, err := c.conn.Query(ctx,
-		"SELECT org_id, node_id, max(ts) FROM "+c.table("samples_raw")+" WHERE ts >= ? GROUP BY org_id, node_id", since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []NodeSeen
-	for rows.Next() {
-		var r NodeSeen
-		if err := rows.Scan(&r.OrgID, &r.NodeID, &r.TS); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return collect(ctx, c,
+		"SELECT org_id, node_id, max(ts) FROM "+c.table("samples_raw")+" WHERE ts >= ? GROUP BY org_id, node_id", []any{since}, func(r *NodeSeen) []any {
+			return []any{&r.OrgID, &r.NodeID, &r.TS}
+		})
 }
 
 // Registrations gives the last registration time of each node with a
 // registered event since the time.
 func (c *Client) Registrations(ctx context.Context, since time.Time) ([]NodeSeen, error) {
-	rows, err := c.conn.Query(ctx,
-		"SELECT org_id, node_id, max(ts) FROM "+c.table("events")+" WHERE ts >= ? AND kind = 'registered' GROUP BY org_id, node_id", since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []NodeSeen
-	for rows.Next() {
-		var r NodeSeen
-		if err := rows.Scan(&r.OrgID, &r.NodeID, &r.TS); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return collect(ctx, c,
+		"SELECT org_id, node_id, max(ts) FROM "+c.table("events")+" WHERE ts >= ? AND kind = 'registered' GROUP BY org_id, node_id", []any{since}, func(r *NodeSeen) []any {
+			return []any{&r.OrgID, &r.NodeID, &r.TS}
+		})
 }
 
 // AlertRow is an open alert: the last event of a (node, metric) when its
@@ -752,21 +705,10 @@ func (c *Client) Alert(ctx context.Context, orgID, id uuid.UUID) (AlertRow, erro
 }
 
 func (c *Client) queryAlerts(ctx context.Context, sql string, args ...any) ([]AlertRow, error) {
-	rows, err := c.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AlertRow
-	for rows.Next() {
-		var r AlertRow
-		if err := rows.Scan(&r.EventID, &r.AlertID, &r.NodeID, &r.Kind, &r.Metric, &r.Tint, &r.TS, &r.Payload,
-			&r.AckedBy, &r.AckedAt, &r.SnoozedUntil); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return collect(ctx, c, sql, args, func(r *AlertRow) []any {
+		return []any{&r.EventID, &r.AlertID, &r.NodeID, &r.Kind, &r.Metric, &r.Tint, &r.TS, &r.Payload,
+			&r.AckedBy, &r.AckedAt, &r.SnoozedUntil}
+	})
 }
 
 // WriteAlertLines appends lines to the alert log.
@@ -808,12 +750,8 @@ type markState struct {
 // ignores the old column of that pair.
 func (c *Client) marks(ctx context.Context, cond string, args ...any) ([]AlertMark, error) {
 	states := map[markKey]*markState{}
-	rows, err := c.conn.Query(ctx, markSelect+"FROM "+c.table("alert_log")+" WHERE "+cond+
-		" AND kind IN ('acked', 'unacked', 'snoozed', 'unsnoozed') GROUP BY org_id, alert_id", args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
+	err := c.eachRow(ctx, markSelect+"FROM "+c.table("alert_log")+" WHERE "+cond+
+		" AND kind IN ('acked', 'unacked', 'snoozed', 'unsnoozed') GROUP BY org_id, alert_id", args, func(rows driver.Rows) error {
 		var (
 			m                markState
 			nAck, nSnooze    uint64
@@ -823,8 +761,7 @@ func (c *Client) marks(ctx context.Context, cond string, args ...any) ([]AlertMa
 			until            *time.Time
 		)
 		if err := rows.Scan(&m.OrgID, &m.AlertID, &nAck, &ackKind, &ackUser, &ackTS, &nSnooze, &snzKind, &snzUser, &until); err != nil {
-			_ = rows.Close()
-			return nil, err
+			return err
 		}
 		m.ackLine, m.snoozeLine = nAck > 0, nSnooze > 0
 		if m.ackLine && ackKind == "acked" {
@@ -834,27 +771,21 @@ func (c *Client) marks(ctx context.Context, cond string, args ...any) ([]AlertMa
 			m.SnoozedUntil, m.SnoozedBy = until, snzUser
 		}
 		states[markKey{m.OrgID, m.AlertID}] = &m
-	}
-	err = rows.Err()
-	_ = rows.Close()
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	old, err := c.conn.Query(ctx, "SELECT org_id, alert_id, acked_by, acked_at, snoozed_until FROM "+c.table("events")+
-		" WHERE "+cond+" AND (acked_by IS NOT NULL OR snoozed_until IS NOT NULL) ORDER BY ts", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer old.Close()
-	for old.Next() {
+	err = c.eachRow(ctx, "SELECT org_id, alert_id, acked_by, acked_at, snoozed_until FROM "+c.table("events")+
+		" WHERE "+cond+" AND (acked_by IS NOT NULL OR snoozed_until IS NOT NULL) ORDER BY ts", args, func(rows driver.Rows) error {
 		var (
 			org, alert uuid.UUID
 			by         *uuid.UUID
 			at, until  *time.Time
 		)
-		if err := old.Scan(&org, &alert, &by, &at, &until); err != nil {
-			return nil, err
+		if err := rows.Scan(&org, &alert, &by, &at, &until); err != nil {
+			return err
 		}
 		k := markKey{org, alert}
 		m := states[k]
@@ -868,8 +799,9 @@ func (c *Client) marks(ctx context.Context, cond string, args ...any) ([]AlertMa
 		if until != nil && !m.snoozeLine {
 			m.SnoozedUntil = until
 		}
-	}
-	if err := old.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	out := make([]AlertMark, 0, len(states))

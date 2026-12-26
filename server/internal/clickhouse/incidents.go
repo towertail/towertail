@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 )
 
@@ -58,12 +59,7 @@ func (c *Client) Incidents(ctx context.Context, q IncidentQuery) (rows []Inciden
 	sql += " GROUP BY alert_id HAVING start_ts <= ? AND (n_ok = 0 OR end_ts >= ?) ORDER BY start_ts DESC LIMIT ?"
 	args = append(args, q.To, q.From, q.Limit+1)
 
-	res, err := c.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer res.Close()
-	for res.Next() {
+	err = c.eachRow(ctx, sql, args, func(res driver.Rows) error {
 		var (
 			r    IncidentRow
 			end  time.Time
@@ -72,15 +68,16 @@ func (c *Client) Incidents(ctx context.Context, q IncidentQuery) (rows []Inciden
 		)
 		if err := res.Scan(&r.AlertID, &r.NodeID, &r.Kind, &r.Metric, &r.Tint, &r.Severity,
 			&r.Start, &last, &end, &nOK, &r.Value, &r.Peak, &r.Payload); err != nil {
-			return nil, false, err
+			return err
 		}
 		r.LastTS = last
 		if nOK > 0 {
 			r.End = &end
 		}
 		rows = append(rows, r)
-	}
-	if err := res.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, false, err
 	}
 	if len(rows) > q.Limit {
@@ -135,24 +132,13 @@ func (c *Client) AlertsByID(ctx context.Context, orgID uuid.UUID, ids []uuid.UUI
 // when the org has no such alert.
 func (c *Client) AlertEvents(ctx context.Context, orgID, alertID uuid.UUID) ([]EventRow, error) {
 	t := c.table("events")
-	rows, err := c.conn.Query(ctx,
+	out, err := collect(ctx, c,
 		"SELECT ts, org_id, node_id, event_id, alert_id, toString(kind), metric, toString(tint), payload FROM "+t+
 			" WHERE org_id = ? AND "+alertKinds+" AND alert_id IN "+
-			"(SELECT alert_id FROM "+t+" WHERE org_id = ? AND (alert_id = ? OR event_id = ?)) ORDER BY ts",
-		orgID, orgID, alertID, alertID)
+			"(SELECT alert_id FROM "+t+" WHERE org_id = ? AND (alert_id = ? OR event_id = ?)) ORDER BY ts", []any{orgID, orgID, alertID, alertID}, func(e *EventRow) []any {
+			return []any{&e.TS, &e.OrgID, &e.NodeID, &e.EventID, &e.AlertID, &e.Kind, &e.Metric, &e.Tint, &e.Payload}
+		})
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []EventRow
-	for rows.Next() {
-		var e EventRow
-		if err := rows.Scan(&e.TS, &e.OrgID, &e.NodeID, &e.EventID, &e.AlertID, &e.Kind, &e.Metric, &e.Tint, &e.Payload); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if len(out) == 0 {
@@ -164,22 +150,11 @@ func (c *Client) AlertEvents(ctx context.Context, orgID, alertID uuid.UUID) ([]E
 // AlertLines gives all lines of the alert log of the alert, the oldest
 // first.
 func (c *Client) AlertLines(ctx context.Context, orgID, alertID uuid.UUID) ([]AlertLine, error) {
-	rows, err := c.conn.Query(ctx,
+	return collect(ctx, c,
 		"SELECT ts, org_id, node_id, alert_id, toString(kind), user, until, text FROM "+c.table("alert_log")+
-			" WHERE org_id = ? AND alert_id = ? ORDER BY ts", orgID, alertID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AlertLine
-	for rows.Next() {
-		var l AlertLine
-		if err := rows.Scan(&l.TS, &l.OrgID, &l.NodeID, &l.AlertID, &l.Kind, &l.User, &l.Until, &l.Text); err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
+			" WHERE org_id = ? AND alert_id = ? ORDER BY ts", []any{orgID, alertID}, func(l *AlertLine) []any {
+			return []any{&l.TS, &l.OrgID, &l.NodeID, &l.AlertID, &l.Kind, &l.User, &l.Until, &l.Text}
+		})
 }
 
 // NotifiedQuery selects the notifications that went out in [From, To).
@@ -215,19 +190,14 @@ func (c *Client) NotifiedCounts(ctx context.Context, q NotifiedQuery) ([]Notifie
 		sql += " AND node_id IN ?"
 		args = append(args, q.NodeIDs)
 	}
-	res, err := c.conn.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Close()
 	byAlert := map[uuid.UUID]*NotifiedRow{}
-	for res.Next() {
+	err := c.eachRow(ctx, sql, args, func(res driver.Rows) error {
 		var (
 			alert, node uuid.UUID
 			text        string
 		)
 		if err := res.Scan(&alert, &node, &text); err != nil {
-			return nil, err
+			return err
 		}
 		row := byAlert[alert]
 		if row == nil {
@@ -243,8 +213,9 @@ func (c *Client) NotifiedCounts(ctx context.Context, q NotifiedQuery) ([]Notifie
 				row.FailedChannels[name]++
 			}
 		}
-	}
-	if err := res.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	out := make([]NotifiedRow, 0, len(byAlert))

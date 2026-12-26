@@ -45,6 +45,39 @@ func New(cfg config.ClickHouseConfig, log *slog.Logger) *Client {
 // table gives the name of a table in the database of the client.
 func (c *Client) table(name string) string { return c.db + "." + name }
 
+// eachRow runs fn on each row of the query.
+func (c *Client) eachRow(ctx context.Context, sql string, args []any, fn func(driver.Rows) error) error {
+	rows, err := c.conn.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// collect gives one value for each row of the query. dest gives the fields
+// of the value in the order of the columns.
+func collect[T any](ctx context.Context, c *Client, sql string, args []any, dest func(*T) []any) ([]T, error) {
+	var out []T
+	err := c.eachRow(ctx, sql, args, func(rows driver.Rows) error {
+		var v T
+		if err := rows.Scan(dest(&v)...); err != nil {
+			return err
+		}
+		out = append(out, v)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *Client) options() *ch.Options {
 	addrs := c.cfg.Addrs
 	if len(addrs) == 0 {
