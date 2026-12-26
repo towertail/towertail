@@ -9,7 +9,6 @@ protocol CloudRulesSource: AnyObject {
 final class RealCollector: Sendable {
     let nodeStore: NodeStore
     let settings: ServerSettings
-    let history: HistoryStore?
     let invokerFactory: @Sendable (Node) -> SamplerInvoker
     let samplerUpdater: SamplerUpdateCoordinator?
     /// Gates polling on Mac sleep / local network state. Optional so tests
@@ -29,14 +28,12 @@ final class RealCollector: Sendable {
     init(
         nodeStore: NodeStore,
         settings: ServerSettings,
-        history: HistoryStore? = nil,
         samplerUpdater: SamplerUpdateCoordinator? = nil,
         reachability: SystemReachabilityMonitor? = nil,
         invokerFactory: @escaping @Sendable (Node) -> SamplerInvoker = makeInvoker(for:)
     ) {
         self.nodeStore = nodeStore
         self.settings = settings
-        self.history = history
         self.samplerUpdater = samplerUpdater
         self.reachability = reachability
         self.invokerFactory = invokerFactory
@@ -120,7 +117,6 @@ final class RealCollector: Sendable {
             for node in snapshot where node.enabled && !node.isCloud && entries[node.id] == nil {
                 let factory = self.invokerFactory
                 let settings = self.settings
-                let history = self.history
                 let updater = self.samplerUpdater
                 let reachability = self.reachability
                 let nodeStore = self.nodeStore
@@ -130,7 +126,6 @@ final class RealCollector: Sendable {
                         factory: factory,
                         sink: sink,
                         settings: settings,
-                        history: history,
                         samplerUpdater: updater,
                         reachability: reachability,
                         nodeStore: nodeStore
@@ -151,7 +146,6 @@ final class RealCollector: Sendable {
         factory: @Sendable (Node) -> SamplerInvoker,
         sink: ServerStore,
         settings: ServerSettings,
-        history: HistoryStore?,
         samplerUpdater: SamplerUpdateCoordinator?,
         reachability: SystemReachabilityMonitor?,
         nodeStore: NodeStore
@@ -280,7 +274,6 @@ final class RealCollector: Sendable {
             let nanos = UInt64(max(1, intervalSec)) * 1_000_000_000
             try? await Task.sleep(nanoseconds: nanos)
         }
-        _ = history // retained; trimming hook belongs here if we add one later
     }
 
     /// Errors that won't change on retry. Auth failures, host-key

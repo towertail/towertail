@@ -10,7 +10,8 @@ struct TowertailApp: App {
         // Start the collector pacer as soon as the app launches, not when
         // the menu-bar popover is first opened. Otherwise the sampler sits
         // idle and no history accumulates until the user clicks the icon.
-        env.start()
+        // A test host stays idle, because it opens the real files of the user.
+        if ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil { env.start() }
     }
 
     var body: some Scene {

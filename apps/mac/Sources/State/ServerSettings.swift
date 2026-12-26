@@ -50,10 +50,6 @@ final class ServerSettings {
         self.aiSessions = p.aiSessions
     }
 
-    static func loadFromDisk() -> ServerSettings {
-        ServerSettings()
-    }
-
     func reloadFromDisk() {
         let p = SettingsPersistence.load(from: url)
         self.thresholds = MetricThresholds(p.thresholds)

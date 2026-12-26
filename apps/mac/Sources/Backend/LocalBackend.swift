@@ -26,16 +26,16 @@ final class LocalBackend: Backend {
 
     private var task: Task<Void, Never>?
 
-    init() {
-        let clientSettings = ClientSettings.loadFromDisk()
-        let serverSettings = ServerSettings.loadFromDisk()
-        let nodeStore = NodeStore.loadFromDisk()
-        let history = HistoryStore(url: HistoryStore.defaultURL())
+    init(settingsURL: URL = SettingsPersistence.defaultURL(), historyURL: URL = HistoryStore.defaultURL()) {
+        let clientSettings = ClientSettings(url: settingsURL)
+        let serverSettings = ServerSettings(url: settingsURL)
+        let nodeStore = NodeStore.loadFromDisk(url: settingsURL)
+        let history = HistoryStore(url: historyURL)
         self.clientSettings = clientSettings
         self.serverSettings = serverSettings
         self.nodes = nodeStore
         self.history = history
-        self.diskScans = DiskScanStore(url: HistoryStore.defaultURL())
+        self.diskScans = DiskScanStore(url: historyURL)
         HostKeyTrust.bind(store: nodeStore)
 
         let servers = ServerStore(
@@ -54,7 +54,6 @@ final class LocalBackend: Backend {
         self.collector = RealCollector(
             nodeStore: nodeStore,
             settings: serverSettings,
-            history: history,
             samplerUpdater: updater,
             reachability: reachability
         )
@@ -87,6 +86,11 @@ final class LocalBackend: Backend {
         task = Task.detached(priority: .utility) {
             await collector.run(sink: servers)
         }
+        // The first loads of the charts come before the cleanup.
+        Task { [history] in
+            try? await Task.sleep(for: .seconds(60))
+            history.removeOldRows()
+        }
     }
 
     func stop() {
@@ -112,6 +116,8 @@ final class LocalBackend: Backend {
 
     func removeNode(id: UUID) async throws {
         nodes.remove(id: id)
+        history.deleteNode(nodeID: id)
+        diskScans.removeAll(nodeID: id)
     }
 
     /// A Cloud host keeps "Monitor this server" in the cloud.

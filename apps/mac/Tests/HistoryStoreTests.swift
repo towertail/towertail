@@ -65,6 +65,42 @@ final class HistoryStoreTests: XCTestCase {
         XCTAssertEqual(lb.first?.cpu ?? 0, 0.9, accuracy: 0.0001)
     }
 
+    func testOldSamplesArePruned() async throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = HistoryStore(url: url)
+        let live = UUID(), silent = UUID()
+        let now = Date()
+        func add(_ id: UUID, daysAgo: Double) {
+            store.append(nodeID: id, point: HistoryPoint(
+                t: now.addingTimeInterval(-daysAgo * 86_400), cpu: daysAgo, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil))
+        }
+        add(live, daysAgo: 31)
+        add(live, daysAgo: 29)
+        XCTAssertEqual(store.loadRecent(nodeID: live).count, 2, "a write prunes rows 30 days older than itself")
+        add(live, daysAgo: -400)
+        add(live, daysAgo: 0)
+        XCTAssertEqual(store.loadRecent(nodeID: live).compactMap(\.cpu), [29, 0, -400], "a host clock that is ahead deletes no good rows")
+
+        // A host with no more writes, and a file that is mostly old rows.
+        add(silent, daysAgo: 40)
+        add(silent, daysAgo: 20)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        sqlite3_busy_timeout(db, 5000)
+        XCTAssertEqual(store.loadRecent(nodeID: silent).count, 2)
+        let old = "INSERT INTO proc_snapshots VALUES ('\(silent.uuidString)', 1700000000, 0, zeroblob(300 << 20));"
+        XCTAssertEqual(sqlite3_exec(db, old, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        store.removeOldRows()
+        func size() throws -> Int { try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) }
+        for _ in 0..<200 where try size() > 1 << 20 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertLessThan(try size(), 1 << 20, "the file system gets the space back")
+        XCTAssertEqual(store.loadRecent(nodeID: silent).compactMap(\.cpu), [20])
+        XCTAssertEqual(store.loadRecent(nodeID: live).count, 3)
+    }
+
     func testLoadRangeAveragesToMaxPoints() async throws {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }

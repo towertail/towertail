@@ -103,7 +103,11 @@ final class CloudSessionTests: XCTestCase {
     }
 
     func testLocalBackendUsesSessionHistory() {
-        let backend = LocalBackend()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-backend-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = LocalBackend(
+            settingsURL: dir.appendingPathComponent("settings.json"), historyURL: dir.appendingPathComponent("history.sqlite")
+        )
         XCTAssertNil(backend.cloudHistory)
         backend.cloud = session
         XCTAssertTrue(backend.cloudHistory === session.history)

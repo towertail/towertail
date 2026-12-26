@@ -44,10 +44,6 @@ final class ClientSettings {
         self.popoverLayout = PopoverLayout(rawValue: p.popoverLayout) ?? .standard
     }
 
-    static func loadFromDisk() -> ClientSettings {
-        ClientSettings()
-    }
-
     func reloadFromDisk() {
         let p = SettingsPersistence.load(from: url)
         self.cardDensity = CardDensity(rawValue: p.cardDensity) ?? .a

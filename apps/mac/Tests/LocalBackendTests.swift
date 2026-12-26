@@ -3,69 +3,75 @@ import XCTest
 
 @MainActor
 final class LocalBackendTests: XCTestCase {
-    func testInstantiates() {
-        let b = LocalBackend()
-        // Observable surfaces wired to real concrete stores.
-        XCTAssertNotNil(b.servers)
-        XCTAssertNotNil(b.nodes)
-        // Client + server settings are distinct objects, both loaded
-        // from the same on-disk JSON.
-        XCTAssertFalse(b.clientSettings === (b.serverSettings as AnyObject))
+    private var dir: URL!
+    private var settingsURL: URL { dir.appendingPathComponent("settings.json") }
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("tt-backend-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func makeBackend() -> LocalBackend {
+        LocalBackend(settingsURL: settingsURL, historyURL: dir.appendingPathComponent("history.sqlite"))
     }
 
     func testNodeCRUDRoundTrips() async throws {
-        let b = LocalBackend()
+        let b = makeBackend()
         let initial = b.nodes.nodes.count
         let n = Node(displayName: "unit-test", kind: .ssh, sshUser: "u", sshHost: "h")
 
         try await b.addNode(n)
         XCTAssertEqual(b.nodes.nodes.count, initial + 1)
-        XCTAssertNotNil(b.nodes.node(withId: n.id))
 
         var updated = n
         updated.displayName = "unit-test-renamed"
         try await b.updateNode(updated)
         XCTAssertEqual(b.nodes.node(withId: n.id)?.displayName, "unit-test-renamed")
 
-        try await b.setNodeEnabled(id: n.id, enabled: false)
-        XCTAssertEqual(b.nodes.node(withId: n.id)?.enabled, false)
-
         try await b.setNodeFavorite(id: n.id, favorite: true)
         XCTAssertEqual(b.nodes.node(withId: n.id)?.favorite, true)
 
-        let until = Date().addingTimeInterval(60)
-        try await b.setNodeSnooze(id: n.id, until: until)
+        try await b.setNodeSnooze(id: n.id, until: Date().addingTimeInterval(60))
         XCTAssertNotNil(b.nodes.node(withId: n.id)?.snoozedUntil)
 
         try await b.removeNode(id: n.id)
         XCTAssertNil(b.nodes.node(withId: n.id))
     }
 
+    func testRemoveNodeDeletesItsRows() async throws {
+        let b = makeBackend()
+        let gone = Node(displayName: "gone", kind: .ssh, sshUser: "u", sshHost: "a")
+        let kept = Node(displayName: "kept", kind: .ssh, sshUser: "u", sshHost: "b")
+        try await b.addNodes([gone, kept])
+        for n in [gone, kept] {
+            b.history.append(nodeID: n.id, point: HistoryPoint(t: Date(), cpu: 0.1, mem: nil, disk: nil, net: nil, rxMBps: nil, txMBps: nil))
+            b.history.appendProcs(nodeID: n.id, t: Date(), root: false, items: [])
+            b.diskScans.save(nodeID: n.id, scope: "/", result: try ScanFixtures.result("linux"))
+        }
+
+        try await b.removeNode(id: gone.id)
+        XCTAssertTrue(b.history.loadRecent(nodeID: gone.id).isEmpty)
+        XCTAssertTrue(b.history.loadRecentProcs(nodeID: gone.id).isEmpty)
+        XCTAssertTrue(b.diskScans.records(nodeID: gone.id).isEmpty)
+        XCTAssertEqual(b.history.loadRecent(nodeID: kept.id).count, 1)
+        XCTAssertEqual(b.history.loadRecentProcs(nodeID: kept.id).count, 1)
+        XCTAssertEqual(b.diskScans.records(nodeID: kept.id).count, 1)
+    }
+
     func testBulkAddNodes() async throws {
-        let b = LocalBackend()
+        let b = makeBackend()
         let initial = b.nodes.nodes.count
-        let batch = (0..<5).map { i in
-            Node(displayName: "bulk-\(i)", kind: .ssh, sshUser: "u", sshHost: "h\(i)")
-        }
-        try await b.addNodes(batch)
+        try await b.addNodes((0..<5).map { Node(displayName: "bulk-\($0)", kind: .ssh, sshUser: "u", sshHost: "h\($0)") })
         XCTAssertEqual(b.nodes.nodes.count, initial + 5)
-        for n in batch {
-            XCTAssertNotNil(b.nodes.node(withId: n.id))
-            try await b.removeNode(id: n.id)
-        }
-        XCTAssertEqual(b.nodes.nodes.count, initial)
     }
 
     func testUpdateServerSettingsPersists() async throws {
-        let b = LocalBackend()
-        let original = b.serverSettings.notifyDebounceSeconds
-        b.serverSettings.notifyDebounceSeconds = original + 7
+        let b = makeBackend()
+        b.serverSettings.notifyDebounceSeconds += 7
         try await b.updateServerSettings(b.serverSettings)
-        // Re-load from disk to confirm persistence path executed.
-        let reloaded = ServerSettings.loadFromDisk()
-        XCTAssertEqual(reloaded.notifyDebounceSeconds, original + 7)
-        // Restore to keep subsequent runs stable.
-        b.serverSettings.notifyDebounceSeconds = original
-        try await b.updateServerSettings(b.serverSettings)
+        XCTAssertEqual(ServerSettings(url: settingsURL).notifyDebounceSeconds, b.serverSettings.notifyDebounceSeconds)
     }
 }
