@@ -322,39 +322,35 @@ public sealed class LongProcViewModelTests
     [Fact]
     public void NotifierSendsOnePerProcess()
     {
-        var path = Path.GetTempFileName();
-        try
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path) { NotificationsEnabled = true, NotifyWarn = true, NotifyDebounceSeconds = 0 };
+        var notifier = new ThresholdNotifier(settings, nodes);
+        var raised = new List<ThresholdNotifier.NotifyPayload>();
+        notifier.Raised += (_, p) => raised.Add(p);
+
+        var node = Node.LocalWindows("pc");
+        var vm = new ServerViewModel(node);
+        vm.ApplyLongProc(node, LongProcRule.Defaults);
+        for (var m = 0; m <= 40; m++)
         {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path) { NotificationsEnabled = true, NotifyWarn = true, NotifyDebounceSeconds = 0 };
-            var notifier = new ThresholdNotifier(settings, nodes);
-            var raised = new List<ThresholdNotifier.NotifyPayload>();
-            notifier.Raised += (_, p) => raised.Add(p);
-
-            var node = Node.LocalWindows("pc");
-            var vm = new ServerViewModel(node);
-            vm.ApplyLongProc(node, LongProcRule.Defaults);
-            for (var m = 0; m <= 40; m++)
-            {
-                vm.Ingest(SampleFixture.Make(T0.AddMinutes(m), procs: Procs(LongProcTrackerTests.Orb(60))), T0.AddMinutes(m));
-                notifier.EvaluateLongProcs(vm, T0.AddMinutes(m));
-            }
-            raised.Should().ContainSingle();
-            raised[0].Metric.Should().Be(ThresholdNotifier.Metric.LongProc);
-            raised[0].Severity.Should().Be(ThresholdNotifier.Severity.Warn);
-            raised[0].Body.Should().Be("OrbStack Helper (pid 812) at 60% CPU for 30m. Started 11d ago.");
-
-            // Off: no notification for a new process.
-            vm.ApplyLongProc(node, LongProcRule.Defaults with { Notify = AlertNotify.Off });
-            for (var m = 41; m <= 80; m++)
-            {
-                vm.Ingest(SampleFixture.Make(T0.AddMinutes(m), procs: Procs(LongProcTrackerTests.P(90, 9, "node", LongProcTrackerTests.Started))), T0.AddMinutes(m));
-                notifier.EvaluateLongProcs(vm, T0.AddMinutes(m));
-            }
-            vm.LongProcs.Should().ContainSingle();
-            raised.Should().ContainSingle();
+            vm.Ingest(SampleFixture.Make(T0.AddMinutes(m), procs: Procs(LongProcTrackerTests.Orb(60))), T0.AddMinutes(m));
+            notifier.EvaluateLongProcs(vm, T0.AddMinutes(m));
         }
-        finally { File.Delete(path); }
+        raised.Should().ContainSingle();
+        raised[0].Metric.Should().Be(ThresholdNotifier.Metric.LongProc);
+        raised[0].Severity.Should().Be(ThresholdNotifier.Severity.Warn);
+        raised[0].Body.Should().Be("OrbStack Helper (pid 812) at 60% CPU for 30m. Started 11d ago.");
+
+        // Off: no notification for a new process.
+        vm.ApplyLongProc(node, LongProcRule.Defaults with { Notify = AlertNotify.Off });
+        for (var m = 41; m <= 80; m++)
+        {
+            vm.Ingest(SampleFixture.Make(T0.AddMinutes(m), procs: Procs(LongProcTrackerTests.P(90, 9, "node", LongProcTrackerTests.Started))), T0.AddMinutes(m));
+            notifier.EvaluateLongProcs(vm, T0.AddMinutes(m));
+        }
+        vm.LongProcs.Should().ContainSingle();
+        raised.Should().ContainSingle();
     }
 }
 
@@ -398,62 +394,50 @@ public sealed class LongProcSettingsTests
     [Fact]
     public void MacSettingsFileLoadsAndRoundTrips()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, MacSettings);
-            var p = SettingsPersistence.Load(path);
-            p.LongProc.Should().Be(LongProcRule.Defaults with { CpuPct = 80, SustainSeconds = 3600, Notify = AlertNotify.Off, Ignore = new[] { "Xcode" } });
-            p.Nodes[0].CustomLongProc.Should().Be(LongProcRule.Defaults with { CpuPct = 90, SustainSeconds = 7200, Ignore = new[] { "cc1plus" } });
-            p.Nodes[0].IgnoredProcs.Should().Equal("OrbStack Helper");
-            p.Nodes[1].CustomLongProc.Should().BeNull();
-            p.Nodes[1].IgnoredProcs.Should().BeEmpty();
+        using var path = new TempFile();
+        File.WriteAllText(path, MacSettings);
+        var p = SettingsPersistence.Load(path);
+        p.LongProc.Should().Be(LongProcRule.Defaults with { CpuPct = 80, SustainSeconds = 3600, Notify = AlertNotify.Off, Ignore = new[] { "Xcode" } });
+        p.Nodes[0].CustomLongProc.Should().Be(LongProcRule.Defaults with { CpuPct = 90, SustainSeconds = 7200, Ignore = new[] { "cc1plus" } });
+        p.Nodes[0].IgnoredProcs.Should().Equal("OrbStack Helper");
+        p.Nodes[1].CustomLongProc.Should().BeNull();
+        p.Nodes[1].IgnoredProcs.Should().BeEmpty();
 
-            var settings = new ServerSettings(path);
-            settings.LongProc.Notify.Should().Be(AlertNotify.Off);
-            settings.LongProc = settings.LongProc with { Ignore = new[] { "Xcode", "mds" } };
-            settings.Persist();
+        var settings = new ServerSettings(path);
+        settings.LongProc.Notify.Should().Be(AlertNotify.Off);
+        settings.LongProc = settings.LongProc with { Ignore = new[] { "Xcode", "mds" } };
+        settings.Persist();
 
-            var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            root["longProc"]!["ignore"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("Xcode", "mds");
-            root["nodes"]![0]!["customLongProc"]!["cpuPct"]!.GetValue<double>().Should().Be(90);
-            root["nodes"]![0]!["ignoredProcs"]![0]!.GetValue<string>().Should().Be("OrbStack Helper");
-            root["nodes"]![1]!.AsObject().ContainsKey("customLongProc").Should().BeFalse();
-        }
-        finally { File.Delete(path); }
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        root["longProc"]!["ignore"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal("Xcode", "mds");
+        root["nodes"]![0]!["customLongProc"]!["cpuPct"]!.GetValue<double>().Should().Be(90);
+        root["nodes"]![0]!["ignoredProcs"]![0]!.GetValue<string>().Should().Be("OrbStack Helper");
+        root["nodes"]![1]!.AsObject().ContainsKey("customLongProc").Should().BeFalse();
     }
 
     [Fact]
     public void OldFileGetsTheDefaultRule()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.Copy(Path.Combine("TestData", "settings.mac.json"), path, overwrite: true);
-            SettingsPersistence.Load(path).LongProc.Should().Be(LongProcRule.Defaults);
-        }
-        finally { File.Delete(path); }
+        using var path = new TempFile();
+        File.Copy(Path.Combine("TestData", "settings.mac.json"), path, overwrite: true);
+        SettingsPersistence.Load(path).LongProc.Should().Be(LongProcRule.Defaults);
     }
 
     [Fact]
     public void ExportAndImportCarryTheRule()
     {
-        var src = Path.GetTempFileName();
-        var dst = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(src, MacSettings);
-            var export = SettingsTransfer.BuildFromCurrent(src);
-            var json = SettingsTransfer.Encode(export);
-            JsonNode.Parse(json)!["longProc"]!["cpuPct"]!.GetValue<double>().Should().Be(80);
+        using var src = new TempFile();
+        using var dst = new TempFile();
+        File.WriteAllText(src, MacSettings);
+        var export = SettingsTransfer.BuildFromCurrent(src);
+        var json = SettingsTransfer.Encode(export);
+        JsonNode.Parse(json)!["longProc"]!["cpuPct"]!.GetValue<double>().Should().Be(80);
 
-            File.WriteAllText(dst, "{}");
-            SettingsTransfer.Apply(SettingsTransfer.Decode(json), new SettingsImportOptions(false, true, false, true, true), dst);
-            var p = SettingsPersistence.Load(dst);
-            p.LongProc.CpuPct.Should().Be(80);
-            p.Nodes[0].IgnoredProcs.Should().Equal("OrbStack Helper");
-        }
-        finally { File.Delete(src); File.Delete(dst); }
+        File.WriteAllText(dst, "{}");
+        SettingsTransfer.Apply(SettingsTransfer.Decode(json), new SettingsImportOptions(false, true, false, true, true), dst);
+        var p = SettingsPersistence.Load(dst);
+        p.LongProc.CpuPct.Should().Be(80);
+        p.Nodes[0].IgnoredProcs.Should().Equal("OrbStack Helper");
     }
 
     [Fact]

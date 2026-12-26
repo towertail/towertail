@@ -9,7 +9,7 @@ namespace Towertail.WinUI.SystemServices;
 /// </summary>
 public static class TerminalLauncher
 {
-    internal sealed record Terminal(string Exe, string ArgsFormat, bool AlwaysPresent = false, bool UseShellExecute = false)
+    private sealed record Terminal(string Exe, string ArgsFormat, bool AlwaysPresent = false, bool UseShellExecute = false)
     {
         public bool Exists() => AlwaysPresent || ResolveOnPath(Exe) != null;
 
@@ -17,7 +17,7 @@ public static class TerminalLauncher
             => new(Exe, string.Format(ArgsFormat, sshCommand)) { UseShellExecute = UseShellExecute };
     }
 
-    internal static readonly Terminal[] Terminals =
+    private static readonly Terminal[] s_terminals =
     {
         new("wt.exe", "{0}"),
         new("pwsh.exe", "-NoExit -Command {0}"),
@@ -31,7 +31,7 @@ public static class TerminalLauncher
     {
         if (node.Kind != NodeKind.Ssh) return false;
         var command = node.SshCommand;
-        foreach (var terminal in Terminals)
+        foreach (var terminal in s_terminals)
         {
             if (!terminal.Exists()) continue;
             try

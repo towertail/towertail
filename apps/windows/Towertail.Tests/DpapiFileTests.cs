@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.SystemServices;
 using Xunit;
 
@@ -6,12 +7,9 @@ namespace Towertail.Tests;
 
 public sealed class DpapiFileTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-vault-{Guid.NewGuid():N}.json");
+    private readonly TempFile _path = new();
 
-    public void Dispose()
-    {
-        if (File.Exists(_path)) File.Delete(_path);
-    }
+    public void Dispose() => _path.Dispose();
 
     [Fact]
     public void SetGetDeleteRoundTrip()

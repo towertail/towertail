@@ -31,7 +31,6 @@
     <Compile Include="..\Towertail.WinUI\System\ThresholdNotifier.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\Logger.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\LaunchAtLogin.cs" LinkBase="System" />
-    <Compile Include="..\Towertail.WinUI\System\TerminalLauncher.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\CsvParser.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\DpapiStore.cs" LinkBase="System" />
     <Compile Include="..\Towertail.WinUI\System\DpapiFile.cs" LinkBase="System" />

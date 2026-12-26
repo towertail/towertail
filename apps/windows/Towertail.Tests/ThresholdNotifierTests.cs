@@ -11,70 +11,62 @@ public sealed class ThresholdNotifierTests
     [Fact]
     public void FiresOnceOnWarnToCriticalTransition()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path);
-            settings.NotificationsEnabled = true;
-            settings.NotifyWarn = true;
-            settings.NotifyCritical = true;
-            settings.NotifyDebounceSeconds = 0;
-            var notifier = new ThresholdNotifier(settings, nodes);
-            int count = 0;
-            notifier.Raised += (_, _) => Interlocked.Increment(ref count);
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path);
+        settings.NotificationsEnabled = true;
+        settings.NotifyWarn = true;
+        settings.NotifyCritical = true;
+        settings.NotifyDebounceSeconds = 0;
+        var notifier = new ThresholdNotifier(settings, nodes);
+        int count = 0;
+        notifier.Raised += (_, _) => Interlocked.Increment(ref count);
 
-            var node = new Node { DisplayName = "n", Kind = NodeKind.Local };
-            nodes.Add(node);
-            var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
+        var node = new Node { DisplayName = "n", Kind = NodeKind.Local };
+        nodes.Add(node);
+        var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
 
-            // Nominal → no fire.
-            vm.Ingest(SampleFixture.Make(cpu: 10));
-            notifier.Evaluate(vm);
-            count.Should().Be(0);
+        // Nominal → no fire.
+        vm.Ingest(SampleFixture.Make(cpu: 10));
+        notifier.Evaluate(vm);
+        count.Should().Be(0);
 
-            // Warn → fire once.
-            vm.Ingest(SampleFixture.Make(cpu: 80));
-            notifier.Evaluate(vm);
-            count.Should().Be(1);
+        // Warn → fire once.
+        vm.Ingest(SampleFixture.Make(cpu: 80));
+        notifier.Evaluate(vm);
+        count.Should().Be(1);
 
-            // Still Warn, should not fire (same sev).
-            vm.Ingest(SampleFixture.Make(cpu: 82));
-            notifier.Evaluate(vm);
-            count.Should().Be(1);
+        // Still Warn, should not fire (same sev).
+        vm.Ingest(SampleFixture.Make(cpu: 82));
+        notifier.Evaluate(vm);
+        count.Should().Be(1);
 
-            // Critical → fire.
-            vm.Ingest(SampleFixture.Make(cpu: 95));
-            notifier.Evaluate(vm);
-            count.Should().Be(2);
-        }
-        finally { File.Delete(path); }
+        // Critical → fire.
+        vm.Ingest(SampleFixture.Make(cpu: 95));
+        notifier.Evaluate(vm);
+        count.Should().Be(2);
     }
 
     [Fact]
     public void ForwardSendsMacStyleToast()
     {
-        var path = Path.GetTempFileName();
-        try
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path)
         {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path)
-            {
-                NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
-            };
-            var notifier = new ThresholdNotifier(settings, nodes);
-            var sink = new FakeSink();
-            notifier.Forward(sink);
-            var node = new Node { DisplayName = "web1", Kind = NodeKind.Local };
-            nodes.Add(node);
-            var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
+            NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
+        };
+        var notifier = new ThresholdNotifier(settings, nodes);
+        var sink = new FakeSink();
+        notifier.Forward(sink);
+        var node = new Node { DisplayName = "web1", Kind = NodeKind.Local };
+        nodes.Add(node);
+        var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
 
-            vm.Ingest(SampleFixture.Make(cpu: 95));
-            notifier.Evaluate(vm);
+        vm.Ingest(SampleFixture.Make(cpu: 95));
+        notifier.Evaluate(vm);
 
-            sink.Calls.Should().ContainSingle().Which.Should().Be(("web1: CPU Critical", "CPU at 95%", node.Id, "cpu"));
-        }
-        finally { File.Delete(path); }
+        sink.Calls.Should().ContainSingle().Which.Should().Be(("web1: CPU Critical", "CPU at 95%", node.Id, "cpu"));
     }
 
     [Theory]
@@ -97,9 +89,8 @@ public sealed class ThresholdNotifierTests
 
     private static readonly AiSessionRule FastRule = AiSessionRule.Defaults with { SessionCpu = new(true, 40, 60, false) };
 
-    private static (ThresholdNotifier Notifier, FakeSink Sink, ServerViewModel Vm, Node Node, string Path) AgentSetup()
+    private static (ThresholdNotifier Notifier, FakeSink Sink, ServerViewModel Vm, Node Node) AgentSetup(string path)
     {
-        var path = Path.GetTempFileName();
         var nodes = new NodeStore(path);
         var settings = new ServerSettings(path)
         {
@@ -112,51 +103,45 @@ public sealed class ThresholdNotifierTests
         nodes.Add(node);
         var vm = new ServerViewModel(node);
         vm.ApplyAiSessionRule(FastRule);
-        return (notifier, sink, vm, node, path);
+        return (notifier, sink, vm, node);
     }
 
     [Fact]
     public void EvaluateAgentsRaisesOnceWithFocus()
     {
-        var (notifier, sink, vm, node, path) = AgentSetup();
-        try
+        using var path = new TempFile();
+        var (notifier, sink, vm, node) = AgentSetup(path);
+        var agents = AgentFixtures.Sample().Agents!;
+        var t0 = AgentFixtures.T0;
+        for (var s = 0; s <= 90; s += 10)
         {
-            var agents = AgentFixtures.Sample().Agents!;
-            var t0 = AgentFixtures.T0;
-            for (var s = 0; s <= 90; s += 10)
-            {
-                vm.Ingest(SampleFixture.Make(t0.AddSeconds(s), agents: agents));
-                notifier.EvaluateAgents(vm, t0.AddSeconds(s));
-            }
-
-            sink.Calls.Should().ContainSingle();
-            var (title, body, host, metric) = sink.Calls[0];
-            title.Should().Be("web1: AI session over limit");
-            host.Should().Be(node.Id);
-            metric.Should().Be("ai_session");
-            body.Should().Contain("uses 4.8 cores for");
-            sink.Focuses[0]!.Key.Should().Be(agents.Items[0].Key);
+            vm.Ingest(SampleFixture.Make(t0.AddSeconds(s), agents: agents));
+            notifier.EvaluateAgents(vm, t0.AddSeconds(s));
         }
-        finally { File.Delete(path); }
+
+        sink.Calls.Should().ContainSingle();
+        var (title, body, host, metric) = sink.Calls[0];
+        title.Should().Be("web1: AI session over limit");
+        host.Should().Be(node.Id);
+        metric.Should().Be("ai_session");
+        body.Should().Contain("uses 4.8 cores for");
+        sink.Focuses[0]!.Key.Should().Be(agents.Items[0].Key);
     }
 
     [Fact]
     public void EvaluateAgentsHonoursNotifyLevel()
     {
-        var (notifier, sink, vm, _, path) = AgentSetup();
-        try
+        using var path = new TempFile();
+        var (notifier, sink, vm, _) = AgentSetup(path);
+        vm.ApplyAiSessionRule(FastRule with { Notify = AlertNotify.Critical });
+        var agents = AgentFixtures.Sample().Agents!;
+        for (var s = 0; s <= 90; s += 10)
         {
-            vm.ApplyAiSessionRule(FastRule with { Notify = AlertNotify.Critical });
-            var agents = AgentFixtures.Sample().Agents!;
-            for (var s = 0; s <= 90; s += 10)
-            {
-                vm.Ingest(SampleFixture.Make(AgentFixtures.T0.AddSeconds(s), agents: agents));
-                notifier.EvaluateAgents(vm, AgentFixtures.T0.AddSeconds(s));
-            }
-            vm.AgentOffenders.Should().NotBeEmpty();
-            sink.Calls.Should().BeEmpty("a warn limit does not notify at the critical level");
+            vm.Ingest(SampleFixture.Make(AgentFixtures.T0.AddSeconds(s), agents: agents));
+            notifier.EvaluateAgents(vm, AgentFixtures.T0.AddSeconds(s));
         }
-        finally { File.Delete(path); }
+        vm.AgentOffenders.Should().NotBeEmpty();
+        sink.Calls.Should().BeEmpty("a warn limit does not notify at the critical level");
     }
 
     [Fact]

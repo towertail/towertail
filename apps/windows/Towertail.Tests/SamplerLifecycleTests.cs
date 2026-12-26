@@ -12,14 +12,11 @@ public sealed class SamplerLifecycleTests : IDisposable
 {
     private readonly FakeSamplerSession _session = new();
     private readonly Enroller _enroller = new();
-    private readonly string _binary = Path.Combine(Path.GetTempPath(), $"tt-bin-{Guid.NewGuid():N}");
+    private readonly TempFile _binary = new();
 
     public SamplerLifecycleTests() => File.WriteAllBytes(_binary, Encoding.UTF8.GetBytes("binary-bytes"));
 
-    public void Dispose()
-    {
-        if (File.Exists(_binary)) File.Delete(_binary);
-    }
+    public void Dispose() => _binary.Dispose();
 
     private SamplerLifecycle Lifecycle => new(_session, _enroller);
 

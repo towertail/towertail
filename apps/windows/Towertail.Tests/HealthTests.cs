@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.State;
 using Towertail.WinUI.SystemServices;
 using Xunit;
@@ -64,33 +65,25 @@ public sealed class HealthTests
     [Fact]
     public void ThresholdsMissingHealthKeysLoadAsDefaults()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, """{"thresholds":{"cpuWarn":0.5,"cpuCritical":0.6,"memWarn":0.7,"memCritical":0.8,"diskWarn":0.8,"diskCritical":0.9}}""");
-            var t = new ServerSettings(path).Thresholds;
-            t.CpuWarn.Should().Be(0.5);
-            t.ProcsWarn.Should().Be(5000);
-            t.ProcsCritical.Should().Be(20000);
-            t.ZombiesWarn.Should().Be(200);
-            t.ZombiesCritical.Should().Be(2000);
-        }
-        finally { File.Delete(path); }
+        using var path = new TempFile();
+        File.WriteAllText(path, """{"thresholds":{"cpuWarn":0.5,"cpuCritical":0.6,"memWarn":0.7,"memCritical":0.8,"diskWarn":0.8,"diskCritical":0.9}}""");
+        var t = new ServerSettings(path).Thresholds;
+        t.CpuWarn.Should().Be(0.5);
+        t.ProcsWarn.Should().Be(5000);
+        t.ProcsCritical.Should().Be(20000);
+        t.ZombiesWarn.Should().Be(200);
+        t.ZombiesCritical.Should().Be(2000);
     }
 
     [Fact]
     public void ThresholdsHealthRoundTripThroughPersist()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var s = new ServerSettings(path);
-            s.Thresholds = s.Thresholds.WithHealth(100, 200, 3, 4);
-            s.Persist();
-            var t = new ServerSettings(path).Thresholds;
-            (t.ProcsWarn, t.ProcsCritical, t.ZombiesWarn, t.ZombiesCritical).Should().Be((100, 200, 3, 4));
-        }
-        finally { File.Delete(path); }
+        using var path = new TempFile();
+        var s = new ServerSettings(path);
+        s.Thresholds = s.Thresholds.WithHealth(100, 200, 3, 4);
+        s.Persist();
+        var t = new ServerSettings(path).Thresholds;
+        (t.ProcsWarn, t.ProcsCritical, t.ZombiesWarn, t.ZombiesCritical).Should().Be((100, 200, 3, 4));
     }
 
     [Fact]
@@ -312,31 +305,27 @@ public sealed class HealthTests
     [Fact]
     public void NotifierFiresOnHealthEscalationWithBody()
     {
-        var path = Path.GetTempFileName();
-        try
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path)
         {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path)
-            {
-                NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
-            };
-            var notifier = new ThresholdNotifier(settings, nodes);
-            var raised = new List<ThresholdNotifier.NotifyPayload>();
-            notifier.Raised += (_, p) => raised.Add(p);
-            var node = new Node { DisplayName = "n", Kind = NodeKind.Local };
-            nodes.Add(node);
-            var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
+            NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
+        };
+        var notifier = new ThresholdNotifier(settings, nodes);
+        var raised = new List<ThresholdNotifier.NotifyPayload>();
+        notifier.Raised += (_, p) => raised.Add(p);
+        var node = new Node { DisplayName = "n", Kind = NodeKind.Local };
+        nodes.Add(node);
+        var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
 
-            vm.Ingest(SampleCodec.Decode(Head + ""","health":{"procs":6000}}"""));
-            notifier.Evaluate(vm);
-            vm.Ingest(SampleCodec.Decode(Head + ""","health":{"procs":25000,"zombies":300}}"""));
-            notifier.Evaluate(vm);
+        vm.Ingest(SampleCodec.Decode(Head + ""","health":{"procs":6000}}"""));
+        notifier.Evaluate(vm);
+        vm.Ingest(SampleCodec.Decode(Head + ""","health":{"procs":25000,"zombies":300}}"""));
+        notifier.Evaluate(vm);
 
-            var health = raised.Where(p => p.Metric == ThresholdNotifier.Metric.Health).ToList();
-            health.Select(p => p.Severity).Should().Equal(ThresholdNotifier.Severity.Warn, ThresholdNotifier.Severity.Critical);
-            health[1].Body.Should().Be("25,000 processes · 300 zombies");
-        }
-        finally { File.Delete(path); }
+        var health = raised.Where(p => p.Metric == ThresholdNotifier.Metric.Health).ToList();
+        health.Select(p => p.Severity).Should().Equal(ThresholdNotifier.Severity.Warn, ThresholdNotifier.Severity.Critical);
+        health[1].Body.Should().Be("25,000 processes · 300 zombies");
     }
 
     private static NfsInfo Nfs(bool log, params (string Source, int Mounts, int Resets)[] sources)

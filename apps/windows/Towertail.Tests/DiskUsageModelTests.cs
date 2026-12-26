@@ -27,7 +27,7 @@ public sealed class DiskUsageModelTests : IDisposable
         }
     }
 
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-usage-{Guid.NewGuid():N}.sqlite");
+    private readonly TempFile _path = new();
     private readonly DiskScanStore _store;
     private readonly Node _node = Node.LocalWindows("pc");
     private DateTime _now = new(2026, 10, 1, 12, 5, 0, DateTimeKind.Utc);
@@ -37,7 +37,7 @@ public sealed class DiskUsageModelTests : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        foreach (var f in new[] { _path, _path + "-wal", _path + "-shm" }) File.Delete(f);
+        _path.Dispose();
     }
 
     private DiskUsageModel Make(ScriptedScanner scanner, string? scope = null)

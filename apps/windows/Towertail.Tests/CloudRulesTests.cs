@@ -180,36 +180,24 @@ public sealed class CloudRulesTests : IAsyncLifetime
         ServeRules();
         var rules = Make();
         await rules.RefreshAsync();
-        var path = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        var historyPath = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
-        var history = new HistoryStore(historyPath);
-        try
-        {
-            var nodes = new NodeStore(path);
-            var cloudNode = new Node { Id = HostA, DisplayName = "web", Kind = NodeKind.Ssh, SshUser = "u", SshHost = "web", Cloud = new CloudLink(DateTime.UtcNow) };
-            var sshNode = new Node { DisplayName = "db", Kind = NodeKind.Ssh, SshUser = "u", SshHost = "db" };
-            nodes.Add(cloudNode);
-            nodes.Add(sshNode);
-            var servers = new ServerStore(nodes, new ServerSettings(path), history) { CloudRulesSource = rules };
+        await using var stores = new TestStores();
+        var cloudNode = new Node { Id = HostA, DisplayName = "web", Kind = NodeKind.Ssh, SshUser = "u", SshHost = "web", Cloud = new CloudLink(DateTime.UtcNow) };
+        var sshNode = new Node { DisplayName = "db", Kind = NodeKind.Ssh, SshUser = "u", SshHost = "db" };
+        stores.Nodes.Add(cloudNode);
+        stores.Nodes.Add(sshNode);
+        var servers = new ServerStore(stores.Nodes, stores.Settings, stores.History) { CloudRulesSource = rules };
 
-            servers.Ingest(HostA, Sample(cloudNode));
-            servers.Ingest(sshNode.Id, Sample(sshNode));
+        servers.Ingest(HostA, Sample(cloudNode));
+        servers.Ingest(sshNode.Id, Sample(sshNode));
 
-            var cloudVm = servers.Find(HostA)!;
-            cloudVm.Thresholds.MemWarn.Should().Be(0.85, "the host sets memory in the cloud");
-            cloudVm.Thresholds.CpuWarn.Should().Be(0.8, "the org sets CPU in the cloud");
-            cloudVm.AlertRules.Cpu.SustainSeconds.Should().Be(60);
-            cloudVm.Muted.Contains(AlertSignal.Long).Should().BeTrue();
-            cloudVm.IgnoredProcs.Should().BeEquivalentTo(["backup"], "the long rule carries the ignore list");
-            var sshVm = servers.Find(sshNode.Id)!;
-            sshVm.Thresholds.CpuWarn.Should().Be(MetricThresholds.Defaults.CpuWarn, "an SSH host keeps the local rules");
-        }
-        finally
-        {
-            await history.DisposeAsync();
-            if (File.Exists(path)) File.Delete(path);
-            if (File.Exists(historyPath)) File.Delete(historyPath);
-        }
+        var cloudVm = servers.Find(HostA)!;
+        cloudVm.Thresholds.MemWarn.Should().Be(0.85, "the host sets memory in the cloud");
+        cloudVm.Thresholds.CpuWarn.Should().Be(0.8, "the org sets CPU in the cloud");
+        cloudVm.AlertRules.Cpu.SustainSeconds.Should().Be(60);
+        cloudVm.Muted.Contains(AlertSignal.Long).Should().BeTrue();
+        cloudVm.IgnoredProcs.Should().BeEquivalentTo(["backup"], "the long rule carries the ignore list");
+        var sshVm = servers.Find(sshNode.Id)!;
+        sshVm.Thresholds.CpuWarn.Should().Be(MetricThresholds.Defaults.CpuWarn, "an SSH host keeps the local rules");
     }
 
     private static Sample Sample(Node n) => new(

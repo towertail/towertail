@@ -8,19 +8,6 @@ namespace Towertail.Tests;
 
 public sealed class SamplerCommandRunnerTests
 {
-    private sealed class FakeRunner : IProcessRunner
-    {
-        public ProcessRequest? Request { get; private set; }
-
-        public Task<ProcessResult> RunAsync(ProcessRequest r, CancellationToken ct = default)
-        {
-            Request = r;
-            return Task.FromResult(new ProcessResult(1, "out", "err"));
-        }
-
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest r, CancellationToken ct = default) => throw new NotSupportedException();
-    }
-
     private static readonly Node Ssh = new() { DisplayName = "dev", Kind = NodeKind.Ssh, SshUser = "ops", SshHost = "dev-host" };
 
     [Fact]
@@ -34,13 +21,14 @@ public sealed class SamplerCommandRunnerTests
     [Fact]
     public async Task LocalRunnerKeepsNonZeroExit()
     {
-        var fake = new FakeRunner();
+        var fake = new FakeProcessRunner { OnRun = _ => new ProcessResult(1, "out", "err") };
         var runner = new LocalSamplerCommandRunner(fake, @"C:\app\towertail-sampler.exe");
         var o = await runner.RunAsync(["agents", "--pid", "5"], Node.LocalWindows("pc"), TimeSpan.FromSeconds(7), default);
         o.Should().Be(new SamplerCommandOutput("out", "err", 1));
-        fake.Request!.Executable.Should().Be(@"C:\app\towertail-sampler.exe");
-        fake.Request.Arguments.Should().Equal("agents", "--pid", "5");
-        fake.Request.Timeout.Should().Be(TimeSpan.FromSeconds(7));
+        var request = fake.Requests.Single();
+        request.Executable.Should().Be(@"C:\app\towertail-sampler.exe");
+        request.Arguments.Should().Equal("agents", "--pid", "5");
+        request.Timeout.Should().Be(TimeSpan.FromSeconds(7));
     }
 
     [Fact]

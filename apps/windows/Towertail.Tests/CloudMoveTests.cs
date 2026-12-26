@@ -9,8 +9,8 @@ namespace Towertail.Tests;
 
 public sealed class CloudMoveTests : IDisposable
 {
-    private readonly string _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-    private readonly string _prefsPath = Path.Combine(Path.GetTempPath(), $"tt-p-{Guid.NewGuid():N}.json");
+    private readonly TempFile _settingsPath = new();
+    private readonly TempFile _prefsPath = new();
     private readonly NodeStore _nodes;
     private readonly CloudPrefs _prefs;
     private CloudBilling? _billing;
@@ -30,8 +30,8 @@ public sealed class CloudMoveTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var p in new[] { _settingsPath, _prefsPath })
-            if (File.Exists(p)) File.Delete(p);
+        _settingsPath.Dispose();
+        _prefsPath.Dispose();
     }
 
     private Node Ssh(string name, CloudLink? link = null)

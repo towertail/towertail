@@ -5,22 +5,17 @@ using Xunit;
 
 namespace Towertail.Tests;
 
-public sealed class HistoryStoreTests : IAsyncLifetime
+public sealed class HistoryStoreTests : IAsyncDisposable
 {
-    private string _path = "";
-    private HistoryStore _store = null!;
+    private readonly TempFile _path = new();
+    private HistoryStore _store;
 
-    public ValueTask InitializeAsync()
-    {
-        _path = Path.Combine(Path.GetTempPath(), $"tt-test-{Guid.NewGuid():N}.sqlite");
-        _store = new HistoryStore(_path);
-        return ValueTask.CompletedTask;
-    }
+    public HistoryStoreTests() => _store = new HistoryStore(_path);
 
     public async ValueTask DisposeAsync()
     {
         await _store.DisposeAsync();
-        if (File.Exists(_path)) File.Delete(_path);
+        _path.Dispose();
     }
 
     [Fact]

@@ -10,7 +10,7 @@ public sealed class CloudAccountTests : IAsyncLifetime
     private LocalTestHttpServer _server = null!;
     private FakeTokenVault _vault = null!;
     private CloudPrefs _prefs = null!;
-    private string _prefsPath = "";
+    private readonly TempFile _prefsPath = new();
     private DateTime _now = new(2026, 5, 1, 10, 0, 0, DateTimeKind.Utc);
     private ManualDelay _delay = null!;
     private CloudAccount _account = null!;
@@ -22,7 +22,6 @@ public sealed class CloudAccountTests : IAsyncLifetime
         _server.AnonymousPrefixes.Add("/v1/auth/");
         _server.ExpectedToken = "tok-1";
         _vault = new FakeTokenVault();
-        _prefsPath = Path.Combine(Path.GetTempPath(), $"tt-cloud-{Guid.NewGuid():N}.json");
         _prefs = new CloudPrefs(_prefsPath);
         _delay = new ManualDelay();
         var endpoint = new Uri(_server.BaseUrl);
@@ -39,7 +38,7 @@ public sealed class CloudAccountTests : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         await _server.DisposeAsync();
-        if (File.Exists(_prefsPath)) File.Delete(_prefsPath);
+        _prefsPath.Dispose();
     }
 
     private static string Me(string role)

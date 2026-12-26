@@ -9,26 +9,10 @@ namespace Towertail.Tests;
 public sealed class DockerCleanupTests
 {
     private readonly FakeSamplerSession _session = new();
-    private readonly FakeRunner _local = new();
+    private readonly FakeProcessRunner _local = new();
 
     private static readonly DockerBytes Free = new(Volumes: 8, Images: 4, Containers: 2, BuildCache: 1, Total: 15);
     private static readonly Node Mini = new() { DisplayName = "mini", Kind = NodeKind.Ssh, SshUser = "fritz", SshHost = "mini" };
-
-    private sealed class FakeRunner : IProcessRunner
-    {
-        public List<string> Lines { get; } = [];
-        public Func<string, ProcessResult> Handler { get; set; } = _ => new ProcessResult(0, "", "");
-
-        public Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken ct = default)
-        {
-            var line = $"{request.Executable} {string.Join(' ', request.Arguments)}";
-            Lines.Add(line);
-            return Task.FromResult(Handler(line));
-        }
-
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest request, CancellationToken ct = default)
-            => throw new NotSupportedException();
-    }
 
     private Task Run(DockerCleanup cleanup, Node node, string os = "linux")
         => cleanup.RunAsync(node, os, _ => _session, _local);
@@ -63,13 +47,13 @@ public sealed class DockerCleanupTests
         var cleanup = new DockerCleanup(Free);
         cleanup.Groups.Clear();
         cleanup.Groups.Add(DockerGroup.Volumes);
-        _local.Handler = line => line.EndsWith("-a -f")
+        _local.OnRun = r => r.Arguments.Contains("-a")
             ? new ProcessResult(125, "", "unknown shorthand flag: 'a' in -a")
             : new ProcessResult(0, "", "");
 
         await Run(cleanup, Node.LocalWindows("pc"), "windows");
 
-        _local.Lines.Should().Equal("docker.exe volume prune -a -f", "docker.exe volume prune -f");
+        _local.Requests.Select(r => $"{r.Executable} {string.Join(' ', r.Arguments)}").Should().Equal("docker.exe volume prune -a -f", "docker.exe volume prune -f");
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.Backend;
 using Towertail.WinUI.Cloud;
 using Towertail.WinUI.State;
@@ -8,15 +9,12 @@ namespace Towertail.Tests;
 
 public sealed class RulesDiffTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-diff-{Guid.NewGuid():N}.json");
+    private readonly TempFile _path = new();
     private readonly ServerSettings _settings;
 
     public RulesDiffTests() => _settings = new ServerSettings(_path);
 
-    public void Dispose()
-    {
-        if (File.Exists(_path)) File.Delete(_path);
-    }
+    public void Dispose() => _path.Dispose();
 
     private static Node CloudHost(string name = "web")
         => new() { DisplayName = name, Kind = NodeKind.Ssh, SshUser = "u", SshHost = name, Cloud = new CloudLink(DateTime.UtcNow) };

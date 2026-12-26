@@ -7,7 +7,7 @@ namespace Towertail.Tests;
 
 public sealed class DiskScanStoreTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-disk-scans-{Guid.NewGuid():N}.sqlite");
+    private readonly TempFile _path = new();
     private readonly DiskScanStore _store;
 
     public DiskScanStoreTests() { _store = new DiskScanStore(_path); }
@@ -15,7 +15,7 @@ public sealed class DiskScanStoreTests : IDisposable
     public void Dispose()
     {
         _store.Dispose();
-        foreach (var f in new[] { _path, _path + "-wal", _path + "-shm" }) File.Delete(f);
+        _path.Dispose();
     }
 
     [Fact]

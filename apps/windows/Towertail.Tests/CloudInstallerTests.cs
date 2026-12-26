@@ -17,8 +17,8 @@ public sealed class CloudInstallerTests : IAsyncLifetime
     private ViewLeaseController _lease = null!;
     private readonly List<LiveView> _views = [];
     private readonly Dictionary<Guid, FakeSamplerSession> _sessions = [];
-    private readonly string _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-    private readonly string _binary = Path.Combine(Path.GetTempPath(), $"tt-bin-{Guid.NewGuid():N}");
+    private readonly TempFile _settingsPath = new();
+    private readonly TempFile _binary = new();
     private Func<Guid, DateTime, string?> _firstSample = (_, _) => "1.0+abc";
     private CloudBilling? _billing;
     private Func<FakeSamplerSession, FakeSamplerSession> _tune = s => s;
@@ -46,8 +46,8 @@ public sealed class CloudInstallerTests : IAsyncLifetime
     {
         await _server.DisposeAsync();
         if (_client is not null) await _client.DisposeAsync();
-        foreach (var p in new[] { _settingsPath, _binary })
-            if (File.Exists(p)) File.Delete(p);
+        _settingsPath.Dispose();
+        _binary.Dispose();
     }
 
     private CloudInstaller Installer(Func<TimeSpan, CancellationToken, Task>? delay = null, bool signedIn = true) => new(

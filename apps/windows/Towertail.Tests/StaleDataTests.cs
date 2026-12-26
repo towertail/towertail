@@ -9,41 +9,26 @@ using Xunit;
 namespace Towertail.Tests;
 
 // The same cases as the stale-data tests of the Mac app (TOWERTAIL-106).
-public sealed class StaleDataTests : IAsyncLifetime
+public sealed class StaleDataTests : IAsyncDisposable
 {
     // After the VM creation time, which is the first stale baseline.
     private static readonly DateTime T0 = DateTime.UtcNow.AddHours(1);
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
-    private string _settingsPath = "";
-    private string _historyPath = "";
-    private HistoryStore _history = null!;
-    private NodeStore _nodes = null!;
-    private ServerSettings _settings = null!;
-    private ServerStore _servers = null!;
+    private readonly TestStores _stores = new();
+    private readonly NodeStore _nodes;
+    private readonly ServerSettings _settings;
+    private readonly ServerStore _servers;
 
-    public ValueTask InitializeAsync()
+    public StaleDataTests()
     {
-        _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        _historyPath = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
-        _history = new HistoryStore(_historyPath);
-        _nodes = new NodeStore(_settingsPath);
-        _settings = new ServerSettings(_settingsPath)
-        {
-            NotificationsEnabled = true,
-            NotifyCritical = true,
-            NotifyDebounceSeconds = 0,
-        };
-        _servers = new ServerStore(_nodes, _settings, _history);
-        return ValueTask.CompletedTask;
+        (_nodes, _settings, _servers) = (_stores.Nodes, _stores.Settings, _stores.Servers);
+        _settings.NotificationsEnabled = true;
+        _settings.NotifyCritical = true;
+        _settings.NotifyDebounceSeconds = 0;
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await _history.DisposeAsync();
-        if (File.Exists(_settingsPath)) File.Delete(_settingsPath);
-        if (File.Exists(_historyPath)) File.Delete(_historyPath);
-    }
+    public ValueTask DisposeAsync() => _stores.DisposeAsync();
 
     [Fact]
     public void NeverConnectedHostIsNotFlagged()

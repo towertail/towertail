@@ -14,10 +14,8 @@ namespace Towertail.Tests;
 public sealed class CloudFeedTests : IAsyncLifetime
 {
     private LocalTestHttpServer _server = null!;
-    private string _settingsPath = "";
-    private string _historyPath = "";
-    private string _prefsPath = "";
-    private HistoryStore _history = null!;
+    private readonly TempFile _prefsPath = new();
+    private readonly TestStores _stores = new();
     private NodeStore _nodes = null!;
     private ServerStore _servers = null!;
     private CloudPrefs _prefs = null!;
@@ -37,12 +35,8 @@ public sealed class CloudFeedTests : IAsyncLifetime
         _server.Handlers["GET /v1/stream"] = _server.AcceptWebSocketAsync;
         _server.Handlers["GET /v1/nodes"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 200, JsonSerializer.Serialize(_remote));
         _server.Handlers["GET /v1/alerts"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 200, _alerts);
-        _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        _historyPath = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
-        _prefsPath = Path.Combine(Path.GetTempPath(), $"tt-c-{Guid.NewGuid():N}.json");
-        _history = new HistoryStore(_historyPath);
-        _nodes = new NodeStore(_settingsPath);
-        _servers = new ServerStore(_nodes, new ServerSettings(_settingsPath), _history);
+        _nodes = _stores.Nodes;
+        _servers = _stores.Servers;
         _prefs = new CloudPrefs(_prefsPath);
         _released = new ReleasedHosts(_prefs);
         _client = new RemoteClient(new Uri(_server.BaseUrl), _server.ExpectedToken);
@@ -57,9 +51,8 @@ public sealed class CloudFeedTests : IAsyncLifetime
         await _feed.StopAsync();
         await _client.DisposeAsync();
         await _server.DisposeAsync();
-        await _history.DisposeAsync();
-        foreach (var p in new[] { _settingsPath, _historyPath, _prefsPath })
-            if (File.Exists(p)) File.Delete(p);
+        await _stores.DisposeAsync();
+        _prefsPath.Dispose();
     }
 
     private static RemoteNode Remote(Guid id, string name, bool enabled = true)

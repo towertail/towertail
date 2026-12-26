@@ -66,51 +66,43 @@ public sealed class AlertRulesTests
     [Fact]
     public void SettingsRoundTripAlertsAndCustomAlertsWithoutLegacyKeys()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var custom = Immediate with { Tolerance = 1.0 };
-            var p = PersistedSettings.Defaults();
-            p.Thresholds.Alerts = AlertRules.Defaults with { Cpu = new AlertRule(600, AlertNotify.All) };
-            p.Nodes = new() { new Node { DisplayName = "n", Kind = NodeKind.Ssh, CustomAlerts = custom } };
-            SettingsPersistence.Save(p, path).Should().BeTrue();
+        using var path = new TempFile();
+        var custom = Immediate with { Tolerance = 1.0 };
+        var p = PersistedSettings.Defaults();
+        p.Thresholds.Alerts = AlertRules.Defaults with { Cpu = new AlertRule(600, AlertNotify.All) };
+        p.Nodes = new() { new Node { DisplayName = "n", Kind = NodeKind.Ssh, CustomAlerts = custom } };
+        SettingsPersistence.Save(p, path).Should().BeTrue();
 
-            var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-            root["thresholds"]!["alerts"]!["cpu"]!["sustainSeconds"]!.GetValue<int>().Should().Be(600);
-            root["thresholds"]!.AsObject().ContainsKey("cpuSustainSamples").Should().BeFalse();
-            root["nodes"]![0]!["customAlerts"]!["tolerance"]!.GetValue<double>().Should().Be(1.0);
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        root["thresholds"]!["alerts"]!["cpu"]!["sustainSeconds"]!.GetValue<int>().Should().Be(600);
+        root["thresholds"]!.AsObject().ContainsKey("cpuSustainSamples").Should().BeFalse();
+        root["nodes"]![0]!["customAlerts"]!["tolerance"]!.GetValue<double>().Should().Be(1.0);
 
-            var back = SettingsPersistence.Load(path);
-            back.Thresholds.Alerts!.Cpu.Should().Be(new AlertRule(600, AlertNotify.All));
-            back.Nodes[0].CustomAlerts.Should().Be(custom);
-        }
-        finally { File.Delete(path); }
+        var back = SettingsPersistence.Load(path);
+        back.Thresholds.Alerts!.Cpu.Should().Be(new AlertRule(600, AlertNotify.All));
+        back.Nodes[0].CustomAlerts.Should().Be(custom);
     }
 
     [Fact]
     public void LegacySampleCountsMigrateToSeconds()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, """
-            {"nodes":[{"id":"6f1c0d1e-0000-4000-8000-000000000001","displayName":"n","kind":"ssh",
-              "customThresholds":{"cpuWarn":0.5,"cpuCritical":0.6,"memWarn":0.5,"memCritical":0.6,"diskWarn":0.5,"diskCritical":0.6,"cpuSustainSamples":1}}],
-             "thresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,"diskWarn":0.85,"diskCritical":0.95,
-               "cpuSustainSamples":6,"memSustainSamples":1,"diskSustainSamples":3},
-             "sshPollingIntervalSeconds":15}
-            """);
-            var settings = new ServerSettings(path);
-            settings.Alerts.Cpu.Should().Be(new AlertRule(90, AlertNotify.Critical));
-            settings.Alerts.Mem.Should().Be(AlertRules.DefaultMem);
-            settings.Alerts.Disk.Should().Be(new AlertRule(45, AlertNotify.All));
+        using var path = new TempFile();
+        File.WriteAllText(path, """
+        {"nodes":[{"id":"6f1c0d1e-0000-4000-8000-000000000001","displayName":"n","kind":"ssh",
+          "customThresholds":{"cpuWarn":0.5,"cpuCritical":0.6,"memWarn":0.5,"memCritical":0.6,"diskWarn":0.5,"diskCritical":0.6,"cpuSustainSamples":1}}],
+         "thresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,"diskWarn":0.85,"diskCritical":0.95,
+           "cpuSustainSamples":6,"memSustainSamples":1,"diskSustainSamples":3},
+         "sshPollingIntervalSeconds":15}
+        """);
+        var settings = new ServerSettings(path);
+        settings.Alerts.Cpu.Should().Be(new AlertRule(90, AlertNotify.Critical));
+        settings.Alerts.Mem.Should().Be(AlertRules.DefaultMem);
+        settings.Alerts.Disk.Should().Be(new AlertRule(45, AlertNotify.All));
 
-            var node = SettingsPersistence.Load(path).Nodes[0];
-            node.ThresholdOverrides!.Cpu.Should().Be(new ThresholdPair(0.5, 0.6));
-            node.CustomAlerts.Should().BeNull();
-            node.EffectiveAlerts(settings.Alerts).Should().Be(settings.Alerts);
-        }
-        finally { File.Delete(path); }
+        var node = SettingsPersistence.Load(path).Nodes[0];
+        node.ThresholdOverrides!.Cpu.Should().Be(new ThresholdPair(0.5, 0.6));
+        node.CustomAlerts.Should().BeNull();
+        node.EffectiveAlerts(settings.Alerts).Should().Be(settings.Alerts);
     }
 
     [Fact]
@@ -274,30 +266,26 @@ public sealed class AlertRulesTests
     [Fact]
     public void NotifierRespectsRuleAndFiresOnSustainedEscalation()
     {
-        var path = Path.GetTempFileName();
-        try
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path)
         {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path)
-            {
-                NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
-            };
-            var notifier = new ThresholdNotifier(settings, nodes);
-            var raised = new List<ThresholdNotifier.NotifyPayload>();
-            notifier.Raised += (_, p) => raised.Add(p);
-            var node = new Node { DisplayName = "n" };
-            nodes.Add(node);
-            var vm = Vm(AlertRules.Defaults with { Cpu = new AlertRule(60, AlertNotify.Critical) }, node);
+            NotificationsEnabled = true, NotifyWarn = true, NotifyCritical = true, NotifyDebounceSeconds = 0,
+        };
+        var notifier = new ThresholdNotifier(settings, nodes);
+        var raised = new List<ThresholdNotifier.NotifyPayload>();
+        notifier.Raised += (_, p) => raised.Add(p);
+        var node = new Node { DisplayName = "n" };
+        nodes.Add(node);
+        var vm = Vm(AlertRules.Defaults with { Cpu = new AlertRule(60, AlertNotify.Critical) }, node);
 
-            // Warn sustained: CPU notifies on critical only.
-            for (int s = 0; s <= 60; s += 10) { vm.Ingest(SampleFixture.Make(T0.AddSeconds(s), cpu: 80)); notifier.Evaluate(vm); }
-            vm.AlertLevel(AlertMetric.Cpu).Should().Be(HealthLevel.Warn);
-            raised.Should().BeEmpty();
+        // Warn sustained: CPU notifies on critical only.
+        for (int s = 0; s <= 60; s += 10) { vm.Ingest(SampleFixture.Make(T0.AddSeconds(s), cpu: 80)); notifier.Evaluate(vm); }
+        vm.AlertLevel(AlertMetric.Cpu).Should().Be(HealthLevel.Warn);
+        raised.Should().BeEmpty();
 
-            for (int s = 70; s <= 130; s += 10) { vm.Ingest(SampleFixture.Make(T0.AddSeconds(s), cpu: 95)); notifier.Evaluate(vm); }
-            raised.Should().ContainSingle().Which.Severity.Should().Be(ThresholdNotifier.Severity.Critical);
-        }
-        finally { File.Delete(path); }
+        for (int s = 70; s <= 130; s += 10) { vm.Ingest(SampleFixture.Make(T0.AddSeconds(s), cpu: 95)); notifier.Evaluate(vm); }
+        raised.Should().ContainSingle().Which.Severity.Should().Be(ThresholdNotifier.Severity.Critical);
     }
 
     private static ServerViewModel Vm(AlertRules rules, Node? node = null)

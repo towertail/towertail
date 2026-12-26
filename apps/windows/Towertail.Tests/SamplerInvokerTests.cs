@@ -7,23 +7,10 @@ namespace Towertail.Tests;
 
 public sealed class SamplerInvokerTests
 {
-    private sealed class FakeRunner : IProcessRunner
-    {
-        public List<ProcessRequest> Requests { get; } = new();
-        public Func<ProcessRequest, ProcessResult>? OnRun;
-        public Task<ProcessResult> RunAsync(ProcessRequest r, CancellationToken ct = default)
-        {
-            Requests.Add(r);
-            return Task.FromResult(OnRun?.Invoke(r) ?? new ProcessResult(0, "", ""));
-        }
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest r, CancellationToken ct = default)
-            => Task.FromResult<IStreamingProcess>(null!);
-    }
-
     [Fact]
     public async Task OnceArgShape()
     {
-        var runner = new FakeRunner
+        var runner = new FakeProcessRunner
         {
             OnRun = _ => new ProcessResult(0, ReleaseFixture.ReadSampleV1(), "")
         };

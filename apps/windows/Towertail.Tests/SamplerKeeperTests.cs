@@ -10,8 +10,8 @@ namespace Towertail.Tests;
 
 public sealed class SamplerKeeperTests : IDisposable
 {
-    private readonly string _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-    private readonly string _binary = Path.Combine(Path.GetTempPath(), $"tt-bin-{Guid.NewGuid():N}");
+    private readonly TempFile _settingsPath = new();
+    private readonly TempFile _binary = new();
     private readonly NodeStore _nodes;
     private readonly List<FakeSamplerSession> _sessions = [];
     private DateTime _now = new(2026, 5, 1, 10, 0, 0, DateTimeKind.Utc);
@@ -26,8 +26,8 @@ public sealed class SamplerKeeperTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var p in new[] { _settingsPath, _binary })
-            if (File.Exists(p)) File.Delete(p);
+        _settingsPath.Dispose();
+        _binary.Dispose();
     }
 
     private SamplerKeeper Keeper => new(_nodes, _manifest, node =>

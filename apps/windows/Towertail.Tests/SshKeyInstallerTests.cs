@@ -21,22 +21,19 @@ public sealed class SshKeyInstallerTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     /// <summary>A fake <c>ssh-keygen</c>. It writes the public key file.</summary>
-    private sealed class FakeKeygen(Action? onRun = null) : IProcessRunner
+    private static FakeProcessRunner Keygen(Action? onRun = null) => new()
     {
-        public Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken ct = default)
+        OnRun = request =>
         {
             onRun?.Invoke();
             var key = request.Arguments[^1];
             File.WriteAllText(key, "private");
             File.WriteAllText(key + ".pub", Line + "\n");
-            return Task.FromResult(new ProcessResult(0, "", ""));
-        }
+            return new ProcessResult(0, "", "");
+        },
+    };
 
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest request, CancellationToken ct = default)
-            => throw new NotSupportedException();
-    }
-
-    private SshKeyInstaller Installer(IProcessRunner? local = null) => new(local ?? new FakeKeygen(), (node, password) =>
+    private SshKeyInstaller Installer(IProcessRunner? local = null) => new(local ?? Keygen(), (node, password) =>
     {
         _opened.Add((node.AuthMethod, password));
         return _session;
@@ -77,7 +74,7 @@ public sealed class SshKeyInstallerTests : IDisposable
     {
         File.WriteAllText(Path.Combine(_dir, "id_ed25519.pub"), "ssh-ed25519 AAAAother");
 
-        var run = () => Installer(new FakeKeygen(() => Assert.Fail("ssh-keygen ran"))).EnsureKeyAsync();
+        var run = () => Installer(Keygen(() => Assert.Fail("ssh-keygen ran"))).EnsureKeyAsync();
 
         (await run.Should().ThrowAsync<HostActionException>()).Which.Fix.Should().Be(HostActionFix.UsePassword);
     }
@@ -85,7 +82,7 @@ public sealed class SshKeyInstallerTests : IDisposable
     [Fact]
     public async Task APcWithNoOpenSshGetsThePasswordChoice()
     {
-        var run = () => Installer(new FakeKeygen(() => throw new Win32Exception(2))).EnsureKeyAsync();
+        var run = () => Installer(Keygen(() => throw new Win32Exception(2))).EnsureKeyAsync();
 
         (await run.Should().ThrowAsync<HostActionException>().WithMessage("This PC has no OpenSSH client"))
             .Which.Fix.Should().Be(HostActionFix.UsePassword);

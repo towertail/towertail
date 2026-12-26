@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.Cloud;
 using Xunit;
 
@@ -6,12 +7,9 @@ namespace Towertail.Tests;
 
 public sealed class CloudPrefsTests : IDisposable
 {
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"tt-cloud-{Guid.NewGuid():N}.json");
+    private readonly TempFile _path = new();
 
-    public void Dispose()
-    {
-        if (File.Exists(_path)) File.Delete(_path);
-    }
+    public void Dispose() => _path.Dispose();
 
     [Fact]
     public void DefaultsWithoutFile()

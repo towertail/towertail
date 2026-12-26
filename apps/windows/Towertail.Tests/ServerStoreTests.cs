@@ -7,30 +7,15 @@ using Xunit;
 
 namespace Towertail.Tests;
 
-public sealed class ServerStoreTests : IAsyncLifetime
+public sealed class ServerStoreTests : IAsyncDisposable
 {
-    private string _settings = "";
-    private string _history = "";
-    private HistoryStore _store = null!;
-    private NodeStore _nodes = null!;
-    private ServerStore _servers = null!;
+    private readonly TestStores _stores = new();
+    private readonly NodeStore _nodes;
+    private readonly ServerStore _servers;
 
-    public ValueTask InitializeAsync()
-    {
-        _settings = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        _history = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
-        _store = new HistoryStore(_history);
-        _nodes = new NodeStore(_settings);
-        _servers = new ServerStore(_nodes, new ServerSettings(_settings), _store);
-        return ValueTask.CompletedTask;
-    }
+    public ServerStoreTests() => (_nodes, _servers) = (_stores.Nodes, _stores.Servers);
 
-    public async ValueTask DisposeAsync()
-    {
-        await _store.DisposeAsync();
-        if (File.Exists(_settings)) File.Delete(_settings);
-        if (File.Exists(_history)) File.Delete(_history);
-    }
+    public ValueTask DisposeAsync() => _stores.DisposeAsync();
 
     // Disk has no sustain by default, so one sample sets the alert level.
     [Fact]
@@ -78,11 +63,11 @@ public sealed class ServerStoreTests : IAsyncLifetime
     [Fact]
     public void EffectiveThresholdsKeepOrgCpuWhenHostSetsMemOnly()
     {
-        var settings = new ServerSettings(_settings)
+        var settings = new ServerSettings(_stores.SettingsPath)
         {
             Thresholds = MetricThresholds.Defaults with { CpuWarn = 0.3, CpuCritical = 0.4 },
         };
-        var servers = new ServerStore(_nodes, settings, _store);
+        var servers = new ServerStore(_nodes, settings, _stores.History);
         var n = _nodes.Nodes[0] with { ThresholdOverrides = new ThresholdOverrides(Mem: new ThresholdPair(0.2, 0.3), MemPressure: new ThresholdPair(50, 60)) };
         _nodes.Update(n);
 
@@ -98,11 +83,11 @@ public sealed class ServerStoreTests : IAsyncLifetime
     {
         var n = _nodes.Nodes[0];
         _servers.Ingest(n.Id, SampleFixture.Make(diskPct: 10));
-        _store.LoadRecent(n.Id).Should().HaveCount(1);
+        _stores.History.LoadRecent(n.Id).Should().HaveCount(1);
 
         _nodes.Remove(n.Id);
 
-        _store.LoadRecent(n.Id).Should().BeEmpty();
+        _stores.History.LoadRecent(n.Id).Should().BeEmpty();
     }
 
     private static LiveSummary Summary(double cpu) => new(DateTime.UtcNow, cpu, 0.1, 0.1, 0, 0, 0);
@@ -159,7 +144,7 @@ public sealed class ServerStoreTests : IAsyncLifetime
     [Fact]
     public void CloudNodeSampleDoesNotNotify()
     {
-        var settings = new ServerSettings(_settings) { NotificationsEnabled = true, NotifyCritical = true, NotifyDebounceSeconds = 0 };
+        var settings = new ServerSettings(_stores.SettingsPath) { NotificationsEnabled = true, NotifyCritical = true, NotifyDebounceSeconds = 0 };
         var notifier = new ThresholdNotifier(settings, _nodes);
         var raised = 0;
         notifier.Raised += (_, _) => raised++;

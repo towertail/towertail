@@ -11,14 +11,12 @@ public sealed class CloudSessionTests : IAsyncLifetime
     private LocalTestHttpServer _server = null!;
     private FakeTokenVault _vault = null!;
     private CloudPrefs _prefs = null!;
-    private HistoryStore _history = null!;
+    private readonly TestStores _stores = new();
     private NodeStore _nodes = null!;
     private CloudSession _session = null!;
     private readonly FailurePoster _poster = new();
     private static readonly DateTimeOffset Now = new(2026, 5, 1, 10, 0, 0, TimeSpan.Zero);
-    private string _prefsPath = "";
-    private string _settingsPath = "";
-    private string _historyPath = "";
+    private readonly TempFile _prefsPath = new();
 
     public ValueTask InitializeAsync()
     {
@@ -35,16 +33,11 @@ public sealed class CloudSessionTests : IAsyncLifetime
         _server.Handlers["GET /v1/alerts"] = ctx => LocalTestHttpServer.ReplyAsync(ctx, 200, """{"alerts":[]}""");
 
         _vault = new FakeTokenVault();
-        _prefsPath = Path.Combine(Path.GetTempPath(), $"tt-cloud-{Guid.NewGuid():N}.json");
-        _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        _historyPath = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
         var endpoint = new Uri(_server.BaseUrl);
         _prefs = new CloudPrefs(_prefsPath) { Endpoint = endpoint };
-        _history = new HistoryStore(_historyPath);
-        _nodes = new NodeStore(_settingsPath);
-        var servers = new ServerStore(_nodes, new ServerSettings(_settingsPath), _history);
+        _nodes = _stores.Nodes;
         var account = new CloudAccount(endpoint, _vault, new CloudAuthClient(endpoint), _prefs);
-        _session = new CloudSession(account, _nodes, servers, _prefs, null, null, _poster, () => Now);
+        _session = new CloudSession(account, _nodes, _stores.Servers, _prefs, null, null, _poster, () => Now);
         return ValueTask.CompletedTask;
     }
 
@@ -52,9 +45,8 @@ public sealed class CloudSessionTests : IAsyncLifetime
     {
         await _session.StopFeedAsync();
         await _server.DisposeAsync();
-        await _history.DisposeAsync();
-        foreach (var p in new[] { _prefsPath, _settingsPath, _historyPath })
-            if (File.Exists(p)) File.Delete(p);
+        await _stores.DisposeAsync();
+        _prefsPath.Dispose();
     }
 
     private string TokenKey => $"127.0.0.1:{_server.Port}";

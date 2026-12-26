@@ -12,22 +12,8 @@ public sealed class CleanupRunTests
     private const string Password = "pw-se'cret $x";
 
     private readonly FakeSamplerSession _session = new();
-    private readonly FakeRunner _local = new();
+    private readonly FakeProcessRunner _local = new();
     private static readonly Node Web = new() { DisplayName = "web-1", Kind = NodeKind.Ssh, SshUser = "ubuntu", SshHost = "web-1" };
-
-    private sealed class FakeRunner : IProcessRunner
-    {
-        public ProcessRequest? Request { get; private set; }
-
-        public Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken ct = default)
-        {
-            Request = request;
-            return Task.FromResult(new ProcessResult(0, "", ""));
-        }
-
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest request, CancellationToken ct = default)
-            => throw new NotSupportedException();
-    }
 
     private sealed class Steps : IProgress<string>
     {
@@ -69,9 +55,10 @@ public sealed class CleanupRunTests
 
         await Run(plan, password: null);
 
-        _local.Request!.Executable.Should().Be("powershell");
-        _local.Request.Arguments.Should().Equal(CleanupRunPlan.LocalArguments);
-        _local.Request.Stdin.Should().Be(plan.Script.Text);
+        var request = _local.Requests.Single();
+        request.Executable.Should().Be("powershell");
+        request.Arguments.Should().Equal(CleanupRunPlan.LocalArguments);
+        request.Stdin.Should().Be(plan.Script.Text);
         _session.Commands.Should().BeEmpty();
     }
 

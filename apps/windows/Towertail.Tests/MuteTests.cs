@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.State;
 using Towertail.WinUI.SystemServices;
 using Xunit;
@@ -74,81 +75,65 @@ public sealed class MuteTests
     [Fact]
     public void NotifierSkipsMutedMetricAndListsOnlyUnmutedReasons()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var nodes = new NodeStore(path);
-            var settings = new ServerSettings(path) { NotificationsEnabled = true, NotifyDebounceSeconds = 0 };
-            var notifier = new ThresholdNotifier(settings, nodes);
-            var bodies = new List<string>();
-            notifier.Raised += (_, p) => bodies.Add(p.Body ?? "");
-            var node = new Node { DisplayName = "n" };
-            nodes.Add(node);
-            var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
+        using var path = new TempFile();
+        var nodes = new NodeStore(path);
+        var settings = new ServerSettings(path) { NotificationsEnabled = true, NotifyDebounceSeconds = 0 };
+        var notifier = new ThresholdNotifier(settings, nodes);
+        var bodies = new List<string>();
+        notifier.Raised += (_, p) => bodies.Add(p.Body ?? "");
+        var node = new Node { DisplayName = "n" };
+        nodes.Add(node);
+        var vm = new ServerViewModel(node) { AlertRules = AlertRulesTests.Immediate };
 
-            vm.Muted = M(AlertSignal.Cpu);
-            vm.Ingest(Make(cpu: 97, pct: 50));
-            notifier.Evaluate(vm);
-            bodies.Should().BeEmpty();
+        vm.Muted = M(AlertSignal.Cpu);
+        vm.Ingest(Make(cpu: 97, pct: 50));
+        notifier.Evaluate(vm);
+        bodies.Should().BeEmpty();
 
-            vm.Muted = M(AlertSignal.Cpu, AlertSignal.MemPressure);
-            vm.Ingest(Make(cpu: 97, pct: 95, procs: 6000));
-            notifier.Evaluate(vm);
-            bodies.Should().Equal("6,000 processes");
-        }
-        finally { File.Delete(path); }
+        vm.Muted = M(AlertSignal.Cpu, AlertSignal.MemPressure);
+        vm.Ingest(Make(cpu: 97, pct: 95, procs: 6000));
+        notifier.Evaluate(vm);
+        bodies.Should().Equal("6,000 processes");
     }
 
     [Fact]
     public void NodeMutedSignalsRoundTripAndOldFileDecodesEmpty()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var store = new NodeStore(path);
-            var n = new Node { DisplayName = "db", MutedSignals = M(AlertSignal.MemPressure) };
-            store.Add(n);
-            new NodeStore(path).ById(n.Id)!.MutedSignals.Should().Be(M(AlertSignal.MemPressure));
+        using var path = new TempFile();
+        var store = new NodeStore(path);
+        var n = new Node { DisplayName = "db", MutedSignals = M(AlertSignal.MemPressure) };
+        store.Add(n);
+        new NodeStore(path).ById(n.Id)!.MutedSignals.Should().Be(M(AlertSignal.MemPressure));
 
-            var old = JsonSerializer.Deserialize<Node>("""{"displayName":"x"}""", SettingsPersistence.JsonOptions)!;
-            old.MutedSignals.Should().Be(MutedSignals.None);
-        }
-        finally { File.Delete(path); }
+        var old = JsonSerializer.Deserialize<Node>("""{"displayName":"x"}""", SettingsPersistence.JsonOptions)!;
+        old.MutedSignals.Should().Be(MutedSignals.None);
     }
 
     [Fact]
     public void BadMutedValueKeepsSettings()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllText(path, """{"thresholds":{"cpuWarn":0.5,"muted":{"x":1}},"nodes":[{"displayName":"db","mutedSignals":7}]}""");
-            var p = SettingsPersistence.Load(path);
-            p.Thresholds.CpuWarn.Should().Be(0.5);
-            p.Thresholds.Muted.Should().Be(MutedSignals.None);
-            p.Nodes.Single().DisplayName.Should().Be("db");
-        }
-        finally { File.Delete(path); }
+        using var path = new TempFile();
+        File.WriteAllText(path, """{"thresholds":{"cpuWarn":0.5,"muted":{"x":1}},"nodes":[{"displayName":"db","mutedSignals":7}]}""");
+        var p = SettingsPersistence.Load(path);
+        p.Thresholds.CpuWarn.Should().Be(0.5);
+        p.Thresholds.Muted.Should().Be(MutedSignals.None);
+        p.Nodes.Single().DisplayName.Should().Be("db");
     }
 
     [Fact]
     public void MacExportMutesImportOnWindows()
     {
-        var path = Path.GetTempFileName();
-        try
-        {
-            var id = Guid.NewGuid();
-            var export = SettingsTransfer.Decode("""
-                {"version":1,"sourcePlatform":"darwin",
-                 "globalThresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,"diskWarn":0.85,"diskCritical":0.95,
-                   "muted":["zombies"],"health":{"macMemPressure":{"warn":80,"critical":90}}},
-                 "nodes":[{"id":"ID","displayName":"mba","kind":"ssh","mutedSignals":["memPressure"]}]}
-                """.Replace("ID", id.ToString()));
-            SettingsTransfer.Apply(export, new SettingsImportOptions(false, true, false, true, true), path);
-            var p = SettingsPersistence.Load(path);
-            p.Thresholds.Muted.Should().Be(M(AlertSignal.Zombies));
-            p.Nodes.Single(n => n.Id == id).MutedSignals.Should().Be(M(AlertSignal.MemPressure));
-        }
-        finally { File.Delete(path); }
+        using var path = new TempFile();
+        var id = Guid.NewGuid();
+        var export = SettingsTransfer.Decode("""
+            {"version":1,"sourcePlatform":"darwin",
+             "globalThresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,"diskWarn":0.85,"diskCritical":0.95,
+               "muted":["zombies"],"health":{"macMemPressure":{"warn":80,"critical":90}}},
+             "nodes":[{"id":"ID","displayName":"mba","kind":"ssh","mutedSignals":["memPressure"]}]}
+            """.Replace("ID", id.ToString()));
+        SettingsTransfer.Apply(export, new SettingsImportOptions(false, true, false, true, true), path);
+        var p = SettingsPersistence.Load(path);
+        p.Thresholds.Muted.Should().Be(M(AlertSignal.Zombies));
+        p.Nodes.Single(n => n.Id == id).MutedSignals.Should().Be(M(AlertSignal.MemPressure));
     }
 }

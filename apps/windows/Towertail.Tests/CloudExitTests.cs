@@ -13,16 +13,11 @@ public sealed class CloudExitTests : IAsyncLifetime
     private LocalTestHttpServer _server = null!;
     private FakeTokenVault _vault = null!;
     private NodeStore _nodes = null!;
-    private HistoryStore _history = null!;
+    private readonly TestStores _stores = new();
     private CloudSession _session = null!;
     private CloudExit _exit = null!;
     private readonly Dictionary<Guid, FakeSamplerSession> _sessions = [];
-    private readonly string[] _paths =
-    [
-        Path.Combine(Path.GetTempPath(), $"tt-cloud-{Guid.NewGuid():N}.json"),
-        Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json"),
-        Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite"),
-    ];
+    private readonly TempFile _prefsPath = new();
 
     private string TokenKey => $"127.0.0.1:{_server.Port}";
 
@@ -44,12 +39,10 @@ public sealed class CloudExitTests : IAsyncLifetime
 
         _vault = new FakeTokenVault();
         var endpoint = new Uri(_server.BaseUrl);
-        var prefs = new CloudPrefs(_paths[0]) { Endpoint = endpoint };
-        _history = new HistoryStore(_paths[2]);
-        _nodes = new NodeStore(_paths[1]);
-        var servers = new ServerStore(_nodes, new ServerSettings(_paths[1]), _history);
+        var prefs = new CloudPrefs(_prefsPath) { Endpoint = endpoint };
+        _nodes = _stores.Nodes;
         var account = new CloudAccount(endpoint, _vault, new CloudAuthClient(endpoint), prefs);
-        _session = new CloudSession(account, _nodes, servers, prefs, null, null);
+        _session = new CloudSession(account, _nodes, _stores.Servers, prefs, null, null);
         _vault.Tokens[TokenKey] = "tok-1";
         await _session.StartAsync();
 
@@ -63,9 +56,8 @@ public sealed class CloudExitTests : IAsyncLifetime
     {
         await _session.StopFeedAsync();
         await _server.DisposeAsync();
-        await _history.DisposeAsync();
-        foreach (var p in _paths)
-            if (File.Exists(p)) File.Delete(p);
+        await _stores.DisposeAsync();
+        _prefsPath.Dispose();
     }
 
     private Node Linked(string name)

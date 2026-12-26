@@ -52,19 +52,6 @@ public sealed class LocalDiskScannerTests
         }
     }
 
-    private sealed class FakeRunner : IProcessRunner
-    {
-        public FakeScanProcess Process { get; } = new();
-        public ProcessRequest? Request { get; private set; }
-        public Exception? StartError { get; set; }
-        public Task<ProcessResult> RunAsync(ProcessRequest r, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<IStreamingProcess> StartStreamingAsync(ProcessRequest r, CancellationToken ct = default)
-        {
-            Request = r;
-            return StartError is null ? Task.FromResult<IStreamingProcess>(Process) : Task.FromException<IStreamingProcess>(StartError);
-        }
-    }
-
     private static readonly Node Local = Node.LocalWindows("pc");
 
     private static async Task<List<DiskScanEvent>> Collect(IAsyncEnumerable<DiskScanEvent> events)
@@ -78,71 +65,76 @@ public sealed class LocalDiskScannerTests
     public async Task StreamsTheFixtureInOrder()
     {
         var lines = ScanFixture.Lines("windows");
-        var runner = new FakeRunner();
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
         var scanner = new LocalDiskScanner(runner, explicitPath: "sampler.exe");
         var task = Collect(scanner.ScanAsync(Local, new DiskScanRequest("~"), TestContext.Current.CancellationToken));
         _ = Task.Run(() =>
         {
-            runner.Process.Write("garbage line");
-            foreach (var l in lines) runner.Process.Write(l);
-            runner.Process.Exit(0);
+            process.Write("garbage line");
+            foreach (var l in lines) process.Write(l);
+            process.Exit(0);
         });
 
         var events = await task;
-        runner.Request!.Executable.Should().Be("sampler.exe");
-        runner.Request.Arguments.Should().Equal("scan", "--root", "~");
+        runner.Requests.Single().Executable.Should().Be("sampler.exe");
+        runner.Requests[0].Arguments.Should().Equal("scan", "--root", "~");
         events.Should().HaveCount(lines.Length);
         events[^1].Should().BeOfType<DiskScanEvent.Result>();
-        runner.Process.Disposed.Should().BeTrue();
+        process.Disposed.Should().BeTrue();
     }
 
     [Fact]
     public async Task CancelClosesStdInAndEndsCancelled()
     {
-        var runner = new FakeRunner();
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
         var scanner = new LocalDiskScanner(runner, explicitPath: "sampler.exe");
         using var cts = new CancellationTokenSource();
         var events = new List<DiskScanEvent>();
-        runner.Process.Write(ScanFixture.Lines("linux")[0]);
+        process.Write(ScanFixture.Lines("linux")[0]);
         await foreach (var e in scanner.ScanAsync(Local, new DiskScanRequest(), cts.Token))
         {
             events.Add(e);
             if (e is DiskScanEvent.Progress) cts.Cancel();
         }
-        runner.Process.StdInClosed.Should().BeTrue();
+        process.StdInClosed.Should().BeTrue();
         events[^1].Should().BeOfType<DiskScanEvent.Cancelled>();
     }
 
     [Fact]
     public async Task CancelEndsAfterGraceWhenSamplerStaysSilent()
     {
-        var runner = new FakeRunner();
-        runner.Process.OnStdInClosed = null;
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
+        process.OnStdInClosed = null;
         var scanner = new LocalDiskScanner(runner, explicitPath: "s", cancelGrace: TimeSpan.FromMilliseconds(200));
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
         var events = await Collect(scanner.ScanAsync(Local, new DiskScanRequest(), cts.Token));
         events.Should().ContainSingle().Which.Should().BeOfType<DiskScanEvent.Cancelled>();
-        runner.Process.StdInClosed.Should().BeTrue();
+        process.StdInClosed.Should().BeTrue();
     }
 
     [Fact]
     public async Task WatchdogStopsASilentScan()
     {
-        var runner = new FakeRunner();
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
         var scanner = new LocalDiskScanner(runner, explicitPath: "s", watchdog: TimeSpan.FromMilliseconds(200));
         var events = await Collect(scanner.ScanAsync(Local, new DiskScanRequest(), TestContext.Current.CancellationToken));
         events.Should().ContainSingle().Which.Should().BeOfType<DiskScanEvent.Error>()
             .Which.Message.Should().Contain("no output");
-        runner.Process.StdInClosed.Should().BeTrue();
+        process.StdInClosed.Should().BeTrue();
     }
 
     [Fact]
     public async Task ExitWithoutResultIsAnErrorWithStderr()
     {
-        var runner = new FakeRunner();
-        runner.Process.StdErrText = "unknown command \"scan\"\n";
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
+        process.StdErrText = "unknown command \"scan\"\n";
         var scanner = new LocalDiskScanner(runner, explicitPath: "s");
-        _ = Task.Run(() => runner.Process.Exit(2));
+        _ = Task.Run(() => process.Exit(2));
         var events = await Collect(scanner.ScanAsync(Local, new DiskScanRequest(), TestContext.Current.CancellationToken));
         events.Should().ContainSingle().Which.Should().BeOfType<DiskScanEvent.Error>()
             .Which.Message.Should().Be("The scan ended without a result (exit 2: unknown command \"scan\").");
@@ -151,8 +143,9 @@ public sealed class LocalDiskScannerTests
     [Fact]
     public async Task SamplerErrorLineEndsTheScan()
     {
-        var runner = new FakeRunner();
-        runner.Process.Write("""{"t":"error","v":1,"message":"root not found: /nope"}""");
+        var process = new FakeScanProcess();
+        var runner = new FakeProcessRunner { OnStream = () => process };
+        process.Write("""{"t":"error","v":1,"message":"root not found: /nope"}""");
         var scanner = new LocalDiskScanner(runner, explicitPath: "s");
         var events = await Collect(scanner.ScanAsync(Local, new DiskScanRequest("/nope"), TestContext.Current.CancellationToken));
         events.Should().ContainSingle().Which.Should().Be(new DiskScanEvent.Error("root not found: /nope"));
@@ -161,7 +154,7 @@ public sealed class LocalDiskScannerTests
     [Fact]
     public async Task StartFailureIsAnError()
     {
-        var runner = new FakeRunner { StartError = new FileNotFoundException("no sampler") };
+        var runner = new FakeProcessRunner { OnStream = () => throw new FileNotFoundException("no sampler") };
         var scanner = new LocalDiskScanner(runner, explicitPath: "s");
         var events = await Collect(scanner.ScanAsync(Local, new DiskScanRequest(), TestContext.Current.CancellationToken));
         events.Should().ContainSingle().Which.Should().Be(new DiskScanEvent.Error("Could not start the sampler: no sampler"));

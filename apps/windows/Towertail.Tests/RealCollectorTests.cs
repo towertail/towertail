@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Towertail.Tests.Helpers;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 using Towertail.WinUI.SystemServices;
@@ -6,36 +7,23 @@ using Xunit;
 
 namespace Towertail.Tests;
 
-public sealed class RealCollectorTests : IAsyncLifetime
+public sealed class RealCollectorTests : IAsyncDisposable
 {
-    private string _settingsPath = "";
-    private string _historyPath = "";
-    private HistoryStore _history = null!;
-    private NodeStore _nodes = null!;
-    private ServerStore _servers = null!;
-    private ServerSettings _settings = null!;
-    private FakeFactory _factory = null!;
-    private RealCollector _collector = null!;
+    private readonly TestStores _stores = new();
+    private readonly NodeStore _nodes;
+    private readonly FakeFactory _factory = new();
+    private readonly RealCollector _collector;
 
-    public ValueTask InitializeAsync()
+    public RealCollectorTests()
     {
-        _settingsPath = Path.Combine(Path.GetTempPath(), $"tt-s-{Guid.NewGuid():N}.json");
-        _historyPath = Path.Combine(Path.GetTempPath(), $"tt-h-{Guid.NewGuid():N}.sqlite");
-        _history = new HistoryStore(_historyPath);
-        _nodes = new NodeStore(_settingsPath);
-        _settings = new ServerSettings(_settingsPath);
-        _servers = new ServerStore(_nodes, _settings, _history);
-        _factory = new FakeFactory();
-        _collector = new RealCollector(_nodes, _servers, _settings, _factory, Logger.Create());
-        return ValueTask.CompletedTask;
+        _nodes = _stores.Nodes;
+        _collector = new RealCollector(_nodes, _stores.Servers, _stores.Settings, _factory, Logger.Create());
     }
 
     public async ValueTask DisposeAsync()
     {
         await _collector.DisposeAsync();
-        await _history.DisposeAsync();
-        if (File.Exists(_settingsPath)) File.Delete(_settingsPath);
-        if (File.Exists(_historyPath)) File.Delete(_historyPath);
+        await _stores.DisposeAsync();
     }
 
     private static async Task Within(Task task)
@@ -117,6 +105,5 @@ public sealed class RealCollectorTests : IAsyncLifetime
             catch (OperationCanceledException) { Cancelled.TrySetResult(); throw; }
             throw new InvalidOperationException();
         }
-
     }
 }
