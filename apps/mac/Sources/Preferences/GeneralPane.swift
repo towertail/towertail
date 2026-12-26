@@ -87,14 +87,6 @@ struct GeneralPane: View {
             }
 
             Section("Appearance") {
-                Picker("Card density", selection: Binding(
-                    get: { clientSettings.cardDensity },
-                    set: { clientSettings.cardDensity = $0; clientSettings.persist() }
-                )) {
-                    Text("Dense").tag(CardDensity.a)
-                    Text("Relaxed").tag(CardDensity.b)
-                }
-                .pickerStyle(.segmented)
                 Picker("Menu-bar icon", selection: Binding(
                     get: { clientSettings.menuBarIconStyle },
                     set: { clientSettings.menuBarIconStyle = $0; clientSettings.persist() }
