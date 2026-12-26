@@ -150,7 +150,6 @@ Base path `/v1`. Authed unless otherwise marked.
 | POST | `/v1/channels/{id}/test` | — | `ChannelTestResponse` (200, also when the send fails) | admin |
 | POST | `/v1/sampler/enroll` | `EnrollRequest` | `EnrollResponse` (see §3.0.1) | admin |
 | POST | `/v1/sampler/join-tokens` | `JoinTokenRequest` | `JoinTokenResponse` (201). 402 when the plan is full | admin |
-| GET | `/v1/sampler/versions` | — | `{ "linux-amd64": "sha256:…", … }` | viewer |
 | GET | `/v1/sampler/tokens` | — | `[SamplerToken]`: the sampler tokens of the org, with no secret | admin |
 | DELETE | `/v1/sampler/tokens/{id}` | — | 204. The node stays. Its sampler cannot send again until it enrolls again | admin |
 | POST | `/v1/nodes/{id}/disk-scans` | `DiskScanRequest` | `DiskScanJob` (202) | member |
@@ -175,8 +174,8 @@ Base path `/v1`. Authed unless otherwise marked.
 | POST | `/v1/cleanup-orders/{order}/approve` | `CleanupApproval` | `CleanupOrder` | admin, session |
 | GET | `/v1/cleanup-orders/{order}` | — | `CleanupOrder` | viewer |
 | GET | `/v1/nodes/{id}/cleanup-policy` | — | `CleanupPolicy` | viewer |
-| GET | `/v1/nodes/{id}/daily-scan` | — | `DailyScan` (see §3.1, "Daily scan"). 503 when the server has no disk scans | viewer |
-| PUT | `/v1/nodes/{id}/daily-scan` | `DailyScanPut` | `DailyScan`. 400 for an hour out of 0 to 23, 402 `plan_limit` and 409 (see §3.1) | admin |
+| GET | `/v1/nodes/{id}/daily-scan` | — | `DailyScan` (see §3.1, "Daily scan") | viewer |
+| PUT | `/v1/nodes/{id}/daily-scan` | `{ "on", "hour_utc" }` | `DailyScan`. 400 for an hour out of 0 to 23, 402 `plan_limit` and 409 (see §3.1) | admin |
 | POST | `/v1/nodes/{id}/daily-scan/hint` | `{ "action": "later" \| "never" }` | 204. Hides the low-disk suggestion of the host (see §3.1). 400 for another action | member |
 | POST | `/v1/nodes/{id}/agents/detail?pid=&start_ts=` | — | `AgentDetailJob` (202). 400 for a bad `pid` or `start_ts`, 404 for an unknown node, 409 `sampler_too_old` (see §3.4) | member |
 | GET | `/v1/agents/details/{job}` | — | `AgentDetailJob`. 404 for an unknown job or a job of another org | viewer |
@@ -401,7 +400,7 @@ The sampler can post the `error` or `cancelled` line, or PUT the result, before 
 - The server checks a host at most each 5 min, when a sample comes in. When a full job of the host (any origin, no `refresh_of`, not `cancelled`) was created after the slot minus 12 h, the slot has its scan. Else the server requests a scan. So a host that was offline at the slot gets its scan at its first sample after the slot. A host that turns the daily scan on gets its first scan at its next sample.
 - The scan has `mode: incremental` when the sampler can do it, else `mode: full`. The root, `max_depth` and `min_bytes` come from the newest `done` job with no `refresh_of`. With no such job, the sampler defaults apply. A host with an active job gets no daily scan for that check.
 - The job has `origin: "daily"`. A job that a user requests has `origin: "user"`. An old job has no `origin` (user). The job events go out as for each scan.
-- `PUT /v1/nodes/{id}/daily-scan` with `DailyScanPut` `{ "on": true | false | null, "hour_utc": 0..23 }` sets the host setting. A key that is not there keeps its value. `on: null` follows the org again. `on: true` gives 402 `plan_limit` (`daily scans need a paid plan`) when the plan does not permit DiskCare, and 409 (`disk scans are off for this node`) when the node has no `allowDiskScan`, and 409 `sampler_scan_off` when the sampler refuses scans (see §3.0.2). `on: false` always works. The audit log has `daily_scan_set`. The org default is the `dailyScan` key of `PUT /v1/settings` (`true`, `false` or `null`).
+- `PUT /v1/nodes/{id}/daily-scan` with `{ "on": true | false | null, "hour_utc": 0..23 }` sets the host setting. A key that is not there keeps its value. `on: null` follows the org again. `on: true` gives 402 `plan_limit` (`daily scans need a paid plan`) when the plan does not permit DiskCare, and 409 (`disk scans are off for this node`) when the node has no `allowDiskScan`, and 409 `sampler_scan_off` when the sampler refuses scans (see §3.0.2). `on: false` always works. The audit log has `daily_scan_set`. The org default is the `dailyScan` key of `PUT /v1/settings` (`true`, `false` or `null`).
 - `PUT /v1/nodes/{id}` and `POST /v1/nodes` never change `Node.dailyScan`. Only the daily scan routes change it.
 
 `DailyScan`:
@@ -531,7 +530,7 @@ A cleanup plan is a list of items to delete on one host. It comes from the recs 
 
 **States.** `draft` (not stored), `pending`, `ordered`, `done`, `dismissed` and `expired`. Only `pending` comes from this section; `ordered` and `done` come from the signed orders of §3.6. A pending plan expires 7 days after `created_ts` (`expires_ts`). A member dismisses a pending plan (`dismissed_by`). A plan that is not pending gives 409 `conflict`. The server deletes a plan 30 days after it ended. It checks expiry each 10 min.
 
-**Plan and errors.** The plan of the org must permit DiskCare (Solo or Team in the cloud), else 402 `plan_limit` on all routes of this section. A self-hosted server allows it. A server with no cleanup store gives 503 `cleanup_unavailable`. A plan or a node of another org gives 404.
+**Plan and errors.** The plan of the org must permit DiskCare (Solo or Team in the cloud), else 402 `plan_limit` on all routes of this section. A self-hosted server allows it. A plan or a node of another org gives 404.
 
 `CleanupPlan` is `{ id?, node_id, job_id, state, source?, requested_by?, client?, note?, digest, total_bytes, items, skipped, scan_finished_ts, created_ts?, expires_ts?, updated_ts?, dismissed_by?, order_id? }`. `source` is `user`, `ai` or `rules`. `requested_by` is the user, else the token. A draft has no `id`, `created_ts`, `expires_ts` and `updated_ts`.
 
@@ -594,7 +593,7 @@ A stop order stops one process, or one process tree, of one host. An admin signs
 
 `StopOrder` is `{ id, node_id, state, reason?, order, approved_by?, report?, created_ts, updated_ts }`. `order` is the exact signed object (`v`, `id`, `node_id`, `machine_id`, `pid`, `start_ts`, `tree`, `issued_ts`, `expires_ts`, `nonce`; times of the order in Unix seconds).
 
-**Plan and errors.** The plan of the org must permit DiskCare, else 402 `plan_limit`. A self-hosted server allows it. A server with no RP ID or no cleanup store gives 503, as in §3.6.
+**Plan and errors.** The plan of the org must permit DiskCare, else 402 `plan_limit`. A self-hosted server allows it. A server with no RP ID gives 503, as in §3.6.
 
 Each create and approve writes an audit line. The server sends `stop_order_updated` (§4) on each change of an order.
 

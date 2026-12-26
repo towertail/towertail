@@ -208,10 +208,3 @@ func (s *Server) handleRevokeSamplerToken(c echo.Context) error {
 	s.audit(c, "revoke", "sampler_token", id)
 	return c.NoContent(http.StatusNoContent)
 }
-
-// handleSamplerVersions returns the expected sampler SHA per triple.
-// Stub until the bundled manifest is hooked in (out of scope for the
-// self-hosted path v1 but kept on the surface for RemoteBackend).
-func (s *Server) handleSamplerVersions(c echo.Context) error {
-	return c.JSONBlob(http.StatusOK, []byte("{}"))
-}

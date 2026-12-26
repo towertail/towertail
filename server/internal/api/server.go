@@ -361,7 +361,6 @@ func (s *Server) registerRoutes() {
 	read.GET("/alerts", s.handleListAlerts)
 	read.GET("/alerts/recent", s.handleRecentAlerts)
 	read.GET("/alerts/:id", s.handleGetAlert)
-	read.GET("/sampler/versions", s.handleSamplerVersions)
 	read.GET("/nodes/:id/disk-scans", s.handleListDiskScans)
 	read.GET("/nodes/:id/disk-scans/diff", s.handleDiskScanDiff)
 	read.GET("/nodes/:id/daily-scan", s.handleGetDailyScan)

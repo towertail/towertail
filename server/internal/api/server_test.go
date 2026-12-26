@@ -162,7 +162,6 @@ func TestRouteRoles(t *testing.T) {
 		{"GET", "/v1/nodes/" + id + "/rules", store.RoleViewer},
 		{"GET", "/v1/alerts", store.RoleViewer},
 		{"GET", "/v1/alerts/recent", store.RoleViewer},
-		{"GET", "/v1/sampler/versions", store.RoleViewer},
 		{"GET", "/v1/nodes/" + id + "/disk-scans", store.RoleViewer},
 		{"GET", "/v1/nodes/" + id + "/disk-scans/diff", store.RoleViewer},
 		{"GET", "/v1/nodes/" + id + "/daily-scan", store.RoleViewer},

@@ -391,7 +391,6 @@ Base path: `/v1`. All requests authenticated via `Authorization: Bearer <token>`
 | GET  | `/v1/alerts?state=active` | Active alerts | Snooze/ack UI |
 | POST | `/v1/alerts/{id}/ack` | Ack | Shared account state |
 | POST | `/v1/alerts/{id}/snooze?until=…` | Snooze | Shared account state |
-| GET  | `/v1/sampler/versions` | Current expected sampler sha per triple | `SamplerUpdateCoordinator` display |
 | POST | `/v1/sampler/enroll` | Sampler → server: register host, get sampler-token + server URL pin | Used by `sampler service install` |
 | POST | `/v1/ingest/samples` | NDJSON push | From sampler push mode |
 | GET  | `/v1/control/next?node_id=…` | Sampler long-poll for control messages | Kill-process back-channel |

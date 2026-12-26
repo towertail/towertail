@@ -1,5 +1,5 @@
 // Package wire contains the REST and WebSocket message shapes shared
-// by the server and its clients (Mac app RemoteBackend, sampler).
+// by the server and its clients (the apps and the sampler).
 // Types here are authoritative; clients must match these exactly.
 //
 // Metric shapes (Sample, Disk, Net, …) and push protocol shapes (join,
