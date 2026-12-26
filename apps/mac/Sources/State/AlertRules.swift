@@ -85,17 +85,6 @@ struct AlertRules: Codable, Sendable, Equatable {
         )
     }
 
-    /// Builds rules from the old sample-count sustain settings. A count of 1
-    /// was the old "immediate" default, so it takes the new default instead.
-    static func migrated(cpuSamples: Int, memSamples: Int, diskSamples: Int, pollSeconds: Int) -> AlertRules {
-        var r = defaults
-        let poll = max(1, pollSeconds)
-        if cpuSamples > 1 { r.cpu.sustainSeconds = min(cpuSamples * poll, AlertRule.maxSustainSeconds) }
-        if memSamples > 1 { r.mem.sustainSeconds = min(memSamples * poll, AlertRule.maxSustainSeconds) }
-        if diskSamples > 1 { r.disk.sustainSeconds = min(diskSamples * poll, AlertRule.maxSustainSeconds) }
-        return r
-    }
-
     subscript(metric: Metric) -> AlertRule {
         get {
             switch metric {

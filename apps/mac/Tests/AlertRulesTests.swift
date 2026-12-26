@@ -223,25 +223,6 @@ final class AlertRulesTests: XCTestCase {
         XCTAssertEqual(r.tolerance, 1.0)
     }
 
-    func testMigratesLegacySampleCounts() throws {
-        let json = """
-        {"nodes":[],"cardDensity":"a","notificationsEnabled":true,"notifyWarn":true,
-         "notifyCritical":true,"notifyDebounceSeconds":60,"sshPollingIntervalSeconds":15,
-         "thresholds":{"cpuWarn":0.75,"cpuCritical":0.9,"memWarn":0.75,"memCritical":0.9,
-           "diskWarn":0.85,"diskCritical":0.95,"cpuSustainSamples":4,"memSustainSamples":1,
-           "diskSustainSamples":2}}
-        """
-        let p = try JSONDecoder().decode(PersistedSettings.self, from: Data(json.utf8))
-        XCTAssertEqual(p.thresholds.alerts.cpu.sustainSeconds, 60)
-        XCTAssertEqual(p.thresholds.alerts.mem.sustainSeconds, 120)
-        XCTAssertEqual(p.thresholds.alerts.disk.sustainSeconds, 30)
-        XCTAssertNil(p.thresholds.legacySustain)
-
-        let out = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)
-        XCTAssertTrue(out.contains("\"alerts\""))
-        XCTAssertFalse(out.contains("SustainSamples"))
-    }
-
     func testAlertsRoundTrip() throws {
         var p = PersistedSettings.defaults
         p.thresholds.alerts.cpu = AlertRule(sustainSeconds: 900, notify: .off)

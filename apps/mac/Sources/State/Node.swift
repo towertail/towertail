@@ -181,11 +181,6 @@ struct Node: Codable, Identifiable, Equatable, Sendable {
         case customThresholds
         case lastSuccessfulConnect
         case cloud
-        // Legacy single-toggle flag from the first pass. If present it
-        // seeds both iconOnWarn and iconOnCritical so users who already
-        // disabled menu-bar icon for a noisy host keep that behavior after
-        // the per-level split.
-        case contributesToMenuBarIcon
     }
 
     func encode(to encoder: Encoder) throws {
@@ -232,12 +227,8 @@ struct Node: Codable, Identifiable, Equatable, Sendable {
         self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
 
-        // Back-compat: prefer the new per-level fields; fall back to the
-        // legacy single toggle; finally default to true so upgrades match
-        // the pre-feature "everything lights up the icon" behavior.
-        let legacy = try c.decodeIfPresent(Bool.self, forKey: .contributesToMenuBarIcon)
-        self.iconOnWarn = try c.decodeIfPresent(Bool.self, forKey: .iconOnWarn) ?? legacy ?? true
-        self.iconOnCritical = try c.decodeIfPresent(Bool.self, forKey: .iconOnCritical) ?? legacy ?? true
+        self.iconOnWarn = try c.decodeIfPresent(Bool.self, forKey: .iconOnWarn) ?? true
+        self.iconOnCritical = try c.decodeIfPresent(Bool.self, forKey: .iconOnCritical) ?? true
         self.notifyOnWarn = try c.decodeIfPresent(Bool.self, forKey: .notifyOnWarn) ?? true
         self.notifyOnCritical = try c.decodeIfPresent(Bool.self, forKey: .notifyOnCritical) ?? true
         if let o = try c.decodeIfPresent(ThresholdOverrides.self, forKey: .thresholdOverrides) {

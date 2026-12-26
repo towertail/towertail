@@ -233,54 +233,6 @@ final class HistoryStoreTests: XCTestCase {
 }
 
 final class SettingsMigrationTests: XCTestCase {
-    func testLegacyPollingFieldMigratesToBothKinds() throws {
-        let legacyJSON = """
-        {
-            "nodes": [],
-            "thresholds": {
-                "cpuWarn": 0.75, "cpuCritical": 0.9,
-                "memWarn": 0.75, "memCritical": 0.9,
-                "diskWarn": 0.85, "diskCritical": 0.95
-            },
-            "pollingIntervalSeconds": 7,
-            "cardDensity": "a",
-            "notificationsEnabled": false,
-            "notifyWarn": true,
-            "notifyCritical": true,
-            "notifyDebounceSeconds": 60,
-            "launchAtLogin": false
-        }
-        """.data(using: .utf8)!
-        let decoded = try JSONDecoder().decode(PersistedSettings.self, from: legacyJSON)
-        XCTAssertEqual(decoded.localPollingIntervalSeconds, 7)
-        XCTAssertEqual(decoded.sshPollingIntervalSeconds, 7)
-    }
-
-    func testNewFieldsTakePrecedenceOverLegacy() throws {
-        let json = """
-        {
-            "nodes": [],
-            "thresholds": {
-                "cpuWarn": 0.75, "cpuCritical": 0.9,
-                "memWarn": 0.75, "memCritical": 0.9,
-                "diskWarn": 0.85, "diskCritical": 0.95
-            },
-            "pollingIntervalSeconds": 7,
-            "localPollingIntervalSeconds": 2,
-            "sshPollingIntervalSeconds": 10,
-            "cardDensity": "a",
-            "notificationsEnabled": false,
-            "notifyWarn": true,
-            "notifyCritical": true,
-            "notifyDebounceSeconds": 60,
-            "launchAtLogin": false
-        }
-        """.data(using: .utf8)!
-        let decoded = try JSONDecoder().decode(PersistedSettings.self, from: json)
-        XCTAssertEqual(decoded.localPollingIntervalSeconds, 2)
-        XCTAssertEqual(decoded.sshPollingIntervalSeconds, 10)
-    }
-
     private func autoUpdateFile(_ extra: String) -> Data {
         """
         {

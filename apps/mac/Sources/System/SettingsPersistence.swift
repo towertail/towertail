@@ -57,14 +57,11 @@ struct PersistedSettings: Codable, Equatable {
         case localPollingIntervalSeconds, sshPollingIntervalSeconds
         case cardDensity
         case notificationsEnabled, notifyWarn, notifyCritical, notifyDebounceSeconds
-        case launchAtLogin
         case autoUpdateSamplersEnabled, autoUpdateSamplersChosen
-        case defaultTerminalApp
         case postWakeGraceSeconds
         case popoverLayout
         case longProc
         case aiSessions
-        case pollingIntervalSeconds // legacy single-value field
         case platform              // new envelope { darwin: {...}, windows: {...} }
         case schemaVersion
     }
@@ -87,13 +84,8 @@ struct PersistedSettings: Codable, Equatable {
         try c.encode(popoverLayout, forKey: .popoverLayout)
         try c.encode(longProc, forKey: .longProc)
         try c.encode(aiSessions, forKey: .aiSessions)
-        // Legacy flat fields are still emitted so older Mac binaries keep
-        // working if the user downgrades. They duplicate platform.darwin; the
-        // loader prefers platform.darwin when both are present.
-        try c.encode(launchAtLogin, forKey: .launchAtLogin)
-        try c.encode(defaultTerminalApp, forKey: .defaultTerminalApp)
 
-        // Normalized platform envelope.
+        // Platform envelope.
         var envelope: [String: DarwinOrForeignBlock] = [:]
         envelope["darwin"] = .darwin(
             DarwinSettingsBlock(
@@ -138,56 +130,21 @@ extension PersistedSettings {
             self.popoverLayout = PopoverLayout.standard.rawValue
         }
 
-        if let local = try c.decodeIfPresent(Int.self, forKey: .localPollingIntervalSeconds) {
-            self.localPollingIntervalSeconds = local
-        } else if let legacy = try c.decodeIfPresent(Int.self, forKey: .pollingIntervalSeconds) {
-            self.localPollingIntervalSeconds = legacy
-        } else {
-            self.localPollingIntervalSeconds = PersistedSettings.defaults.localPollingIntervalSeconds
-        }
-        if let ssh = try c.decodeIfPresent(Int.self, forKey: .sshPollingIntervalSeconds) {
-            self.sshPollingIntervalSeconds = ssh
-        } else if let legacy = try c.decodeIfPresent(Int.self, forKey: .pollingIntervalSeconds) {
-            self.sshPollingIntervalSeconds = legacy
-        } else {
-            self.sshPollingIntervalSeconds = PersistedSettings.defaults.sshPollingIntervalSeconds
-        }
-        // Old sample counts become seconds at this file's SSH poll interval.
-        if let legacy = thresholds.legacySustain {
-            thresholds.alerts = legacy.alerts(pollSeconds: sshPollingIntervalSeconds)
-            thresholds.legacySustain = nil
-        }
+        self.localPollingIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .localPollingIntervalSeconds)
+            ?? PersistedSettings.defaults.localPollingIntervalSeconds
+        self.sshPollingIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .sshPollingIntervalSeconds)
+            ?? PersistedSettings.defaults.sshPollingIntervalSeconds
 
-        // Platform envelope ------------------------------------------------
-        // New shape: top-level "platform" object keyed by OS ("darwin" /
-        // "windows" / "linux"), each carrying that OS's private settings.
-        // Legacy shape: launchAtLogin/defaultTerminalApp at the root (pre-Windows
-        // port). Read either; preserve unknown OS keys verbatim on save.
-        var platform = PlatformBlocks(foreign: [:])
-
-        let envelope = try c.decodeIfPresent([String: DarwinOrForeignBlock].self, forKey: .platform)
-
-        if let envelope, let darwin = envelope["darwin"]?.asDarwin() {
-            self.launchAtLogin = darwin.launchAtLogin ?? PersistedSettings.defaults.launchAtLogin
-            self.defaultTerminalApp = darwin.defaultTerminalApp ?? PersistedSettings.defaults.defaultTerminalApp
-            self.menuBarIconStyle = darwin.menuBarIconStyle ?? PersistedSettings.defaults.menuBarIconStyle
-            self.welcomeDone = darwin.welcomeDone ?? PersistedSettings.defaults.welcomeDone
-        } else {
-            // Legacy flat form — migrate into the envelope on next save.
-            self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin)
-                ?? PersistedSettings.defaults.launchAtLogin
-            self.defaultTerminalApp = try c.decodeIfPresent(String.self, forKey: .defaultTerminalApp)
-                ?? PersistedSettings.defaults.defaultTerminalApp
-            self.menuBarIconStyle = PersistedSettings.defaults.menuBarIconStyle
-            self.welcomeDone = PersistedSettings.defaults.welcomeDone
-        }
-
-        if let envelope {
-            for (key, block) in envelope where key != "darwin" {
-                platform.foreign[key] = block.raw
-            }
-        }
-        self.platformBlocks = platform
+        // Top-level "platform" object keyed by OS ("darwin" / "windows" /
+        // "linux"), each with the private settings of that OS. Unknown OS keys
+        // stay as they are on save.
+        let envelope = try c.decodeIfPresent([String: DarwinOrForeignBlock].self, forKey: .platform) ?? [:]
+        let darwin = envelope["darwin"]?.asDarwin()
+        self.launchAtLogin = darwin?.launchAtLogin ?? PersistedSettings.defaults.launchAtLogin
+        self.defaultTerminalApp = darwin?.defaultTerminalApp ?? PersistedSettings.defaults.defaultTerminalApp
+        self.menuBarIconStyle = darwin?.menuBarIconStyle ?? PersistedSettings.defaults.menuBarIconStyle
+        self.welcomeDone = darwin?.welcomeDone ?? PersistedSettings.defaults.welcomeDone
+        self.platformBlocks = PlatformBlocks(foreign: envelope.filter { $0.key != "darwin" }.mapValues(\.raw))
     }
 }
 
@@ -309,19 +266,6 @@ struct PersistedThresholds: Codable, Equatable {
     var alerts: AlertRules
     /// Global mutes. Nil when the file has no `muted` key.
     var muted: MutedSignals?
-    /// Old `*SustainSamples` values, set only when the file has no `alerts`.
-    /// Read for migration, never written.
-    var legacySustain: LegacySustain?
-
-    struct LegacySustain: Equatable {
-        var cpu: Int
-        var mem: Int
-        var disk: Int
-
-        func alerts(pollSeconds: Int) -> AlertRules {
-            .migrated(cpuSamples: cpu, memSamples: mem, diskSamples: disk, pollSeconds: pollSeconds)
-        }
-    }
 
     static let defaults = PersistedThresholds(
         cpuWarn: 0.75, cpuCritical: 0.90,
@@ -334,7 +278,6 @@ struct PersistedThresholds: Codable, Equatable {
         case procsWarn, procsCritical, zombiesWarn, zombiesCritical
         case health
         case alerts, muted
-        case cpuSustainSamples, memSustainSamples, diskSustainSamples
     }
 
     init(
@@ -391,20 +334,10 @@ struct PersistedThresholds: Codable, Equatable {
             zombiesWarn: try c.decodeIfPresent(Int.self, forKey: .zombiesWarn) ?? MetricThresholds.defaultZombiesWarn,
             zombiesCritical: try c.decodeIfPresent(Int.self, forKey: .zombiesCritical) ?? MetricThresholds.defaultZombiesCritical,
             health: try c.decodeIfPresent(HealthLimits.self, forKey: .health) ?? .defaults,
+            alerts: try c.decodeIfPresent(AlertRules.self, forKey: .alerts) ?? .defaults,
             // A bad value must not drop all settings.
             muted: try? c.decodeIfPresent(MutedSignals.self, forKey: .muted)
         )
-        if let alerts = try c.decodeIfPresent(AlertRules.self, forKey: .alerts) {
-            self.alerts = alerts
-        } else {
-            let legacy = LegacySustain(
-                cpu: try c.decodeIfPresent(Int.self, forKey: .cpuSustainSamples) ?? 1,
-                mem: try c.decodeIfPresent(Int.self, forKey: .memSustainSamples) ?? 1,
-                disk: try c.decodeIfPresent(Int.self, forKey: .diskSustainSamples) ?? 1
-            )
-            self.legacySustain = legacy
-            self.alerts = legacy.alerts(pollSeconds: PersistedSettings.defaults.sshPollingIntervalSeconds)
-        }
     }
 
     func encode(to encoder: Encoder) throws {

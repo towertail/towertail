@@ -226,16 +226,10 @@ enum SettingsTransfer {
         }
 
         if selection.globalThresholds {
-            let currentAlerts = out.thresholds.alerts
             let currentMuted = out.thresholds.muted
             out.thresholds = imported.globalThresholds
             // An export from before mutes keeps the current mutes.
             if imported.globalThresholds.muted == nil { out.thresholds.muted = currentMuted }
-            // An export from before alert rules keeps the current rules.
-            if imported.globalThresholds.legacySustain != nil {
-                out.thresholds.alerts = currentAlerts
-                out.thresholds.legacySustain = nil
-            }
             if let rule = imported.longProc { out.longProc = rule }
             if let rule = imported.aiSessions { out.aiSessions = rule }
             report.globalThresholdsApplied = true

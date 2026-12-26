@@ -7,7 +7,7 @@ final class ServerStore {
     private(set) var serverVMs: [ServerViewModel] = []
     private let history: HistoryStore?
     /// Looks up the node config for a given VM id. Needed so aggregateState
-    /// can respect per-node `contributesToMenuBarIcon`. Optional because
+    /// can respect the icon switches of each node. Optional because
     /// tests and previews construct stores without a NodeStore.
     private let nodeLookup: (@MainActor (UUID) -> Node?)?
     var notifier: ThresholdNotifier?
