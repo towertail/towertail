@@ -19,9 +19,6 @@ enum CleanupOrderState: String, Codable, Sendable {
         case .unknown: return "Unknown"
         }
     }
-
-    /// The order can still change.
-    var isOpen: Bool { self == .awaitingSignature || self == .approved }
 }
 
 /// One approval of an order.

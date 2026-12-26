@@ -227,9 +227,10 @@ final class MetricHoverCardTests: XCTestCase {
         XCTAssertNil(state.shown)
     }
 
-    func testExitOfOtherTargetKeepsCard() {
-        let state = MetricHoverState()
-        state.show(target)
+    func testExitOfOtherTargetKeepsCard() async throws {
+        let state = MetricHoverState(delay: .zero)
+        state.enter(target)
+        try await waitFor { state.shown == self.target }
         state.exit(MetricHoverTarget(hostId: target.hostId, metric: .mem, anchor: .zero))
         state.exit(MetricHoverTarget(hostId: UUID(), metric: .cpu, anchor: .zero))
         XCTAssertEqual(state.shown, target)
@@ -238,16 +239,18 @@ final class MetricHoverCardTests: XCTestCase {
     func testEnterOfNextTargetBeforeExitOfPreviousStillShows() async throws {
         let state = MetricHoverState(delay: .milliseconds(10))
         let next = MetricHoverTarget(hostId: UUID(), metric: .cpu, anchor: .zero)
-        state.show(target)
+        state.enter(target)
+        try await waitFor { state.shown == self.target }
         state.enter(next)
         state.exit(target)
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(state.shown, next)
     }
 
-    func testDismissClears() {
-        let state = MetricHoverState()
-        state.show(target)
+    func testDismissClears() async throws {
+        let state = MetricHoverState(delay: .zero)
+        state.enter(target)
+        try await waitFor { state.shown == self.target }
         state.dismiss()
         XCTAssertNil(state.shown)
     }

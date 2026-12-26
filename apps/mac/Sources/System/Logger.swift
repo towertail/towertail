@@ -75,8 +75,6 @@ final class Logger {
         qos: .utility
     )
     @ObservationIgnored
-    private var currentDayKey: String = ""
-    @ObservationIgnored
     private lazy var iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

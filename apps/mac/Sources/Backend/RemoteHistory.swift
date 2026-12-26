@@ -20,11 +20,6 @@ struct RemoteHistorySeries: Decodable, Sendable {
         case series
     }
 
-    init(nodeID: UUID, series: [String: [RemoteHistoryPoint]]) {
-        self.nodeID = nodeID
-        self.series = series
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         nodeID = try c.decode(UUID.self, forKey: .nodeID)
@@ -76,21 +71,6 @@ struct RemoteHistorySeries: Decodable, Sendable {
         }
     }
 
-    /// `disk_read` and `disk_write` as rows of the device total.
-    func diskIORows() -> [HistoryStore.DiskIORow] {
-        var read: [Date: Double] = [:]
-        var write: [Date: Double] = [:]
-        for p in series["disk_read"] ?? [] { read[p.ts] = p.value }
-        for p in series["disk_write"] ?? [] { write[p.ts] = p.value }
-        return Set(read.keys).union(write.keys).sorted().map { t in
-            HistoryStore.DiskIORow(
-                t: t, device: "",
-                readMBps: Self.mbps(read[t] ?? 0),
-                writeMBps: Self.mbps(write[t] ?? 0)
-            )
-        }
-    }
-
     private static func mbps(_ bytesPerSec: Double) -> Double {
         max(bytesPerSec, 0) / 1_048_576.0
     }
@@ -118,14 +98,6 @@ struct RemoteHistoryResponse: Decodable, Sendable {
         to = try c.decode(Date.self, forKey: .to)
         resolution = try c.decode(String.self, forKey: .resolution)
         clamped = try c.decodeIfPresent(Bool.self, forKey: .clamped)
-    }
-
-    func historyPoints() -> [HistoryPoint] {
-        RemoteHistorySeries(nodeID: nodeID, series: series).historyPoints()
-    }
-
-    func diskIORows() -> [HistoryStore.DiskIORow] {
-        RemoteHistorySeries(nodeID: nodeID, series: series).diskIORows()
     }
 }
 
@@ -446,19 +418,6 @@ struct RemoteDiskHistory: Decodable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mounts = try c.decodeIfPresent([Mount].self, forKey: .mounts) ?? []
-    }
-
-    /// Rows of the used fraction of each mount, oldest first.
-    func capacityRows() -> [HistoryStore.DiskCapacityRow] {
-        mounts.flatMap { m in
-            m.points.map { p in
-                HistoryStore.DiskCapacityRow(
-                    t: p.ts, mount: m.mount,
-                    frac: p.total > 0 ? Double(p.used) / Double(p.total) : 0
-                )
-            }
-        }
-        .sorted { ($0.t, $0.mount) < ($1.t, $1.mount) }
     }
 }
 

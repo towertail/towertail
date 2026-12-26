@@ -368,7 +368,7 @@ final class ServerViewModelTests: XCTestCase {
     func testApplyDetailProcessesFillsProcSeries() throws {
         let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
         let d = try detail(#""procs":{"root":true,"top_n":1,"total":1,"visible":1,"items":[{"pid":1,"name":"init","cpu_pct":1.5,"rss":1024}]}"#)
-        vm.apply(detail: d, tab: .processes)
+        vm.apply(detail: d)
         XCTAssertTrue(vm.procsAvailable)
         XCTAssertTrue(vm.procsRoot)
         XCTAssertEqual(vm.procs.count, 1)
@@ -378,10 +378,10 @@ final class ServerViewModelTests: XCTestCase {
     func testApplyDetailPortsAndDisks() throws {
         let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
         let ports = try detail(#""ports":{"root":false,"collected_ts":"2026-10-17T12:00:00Z","max_conn":10,"truncated":false,"total":0,"items":[]}"#)
-        vm.apply(detail: ports, tab: .ports)
+        vm.apply(detail: ports)
         XCTAssertTrue(vm.portsAvailable)
         let disks = try detail(#""disks":[{"mount":"/","fs":"ext4","used":50,"total":100}],"disk_io":{"read_bps":5,"write_bps":6,"read_cum":0,"write_cum":0}"#)
-        vm.apply(detail: disks, tab: .disks)
+        vm.apply(detail: disks)
         XCTAssertFalse(vm.disksPerMount.mounts.isEmpty)
         XCTAssertEqual(vm.latestDisks.count, 1)
     }
@@ -389,7 +389,7 @@ final class ServerViewModelTests: XCTestCase {
     func testApplyDetailHealthKeepsZombieParents() throws {
         let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
         let d = try detail(#""health":{"procs":10,"zombies":500,"zombie_parents":[{"pid":7,"name":"bad","count":500}]}"#)
-        vm.apply(detail: d, tab: .health)
+        vm.apply(detail: d)
         XCTAssertEqual(vm.health.info?.zombieParents?.first?.name, "bad")
         XCTAssertTrue(vm.health.reasons.contains { $0.signal == .zombies })
     }
@@ -479,7 +479,7 @@ final class ServerViewModelTests: XCTestCase {
     func testApplyDetailAppliesAgents() throws {
         let vm = ServerViewModel(hostname: "h", dnsName: "h", osArch: "x")
         let d = try detail("\"agents\":{\"total\":0,\"active\":0,\"cpu_pct\":0,\"rss\":0,\"procs\":0,\"idle\":{\"count\":0,\"cpu_pct\":0,\"rss\":0},\"items\":[]}")
-        vm.apply(detail: d, tab: .agents)
+        vm.apply(detail: d)
         XCTAssertTrue(vm.agentsAvailable)
         XCTAssertEqual(vm.agents.count, 1)
         XCTAssertEqual(vm.agents.latest?.list.items.count, 0)

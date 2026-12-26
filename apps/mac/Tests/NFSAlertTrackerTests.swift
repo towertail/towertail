@@ -96,7 +96,6 @@ final class NFSAlertTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.tint(at: t0.addingTimeInterval(700)), .nominal)
         XCTAssertEqual(tracker.open.count, 1, "the alert stays in the list")
         XCTAssertEqual(tracker.open.first?.isSnoozed(at: t0.addingTimeInterval(700)), true)
-        XCTAssertEqual(tracker.nextExpiry(after: t0.addingTimeInterval(700)), until)
         XCTAssertEqual(tracker.tint(at: until.addingTimeInterval(1)), .critical)
     }
 }

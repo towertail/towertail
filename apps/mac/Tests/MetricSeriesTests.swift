@@ -61,22 +61,6 @@ final class MetricSeriesTests: XCTestCase {
         times.map { MetricPoint(t: Date(timeIntervalSince1970: $0), v: value) }
     }
 
-    func testMergeOlderKeepsLivePoints() {
-        var s = MetricSeries()
-        for p in points([100, 110], value: 9) { s.append(p) }
-        s.merge(older: points(Array(stride(from: 50.0, through: 105.0, by: 5)), value: 1))
-        let snap = s.snapshot()
-        XCTAssertEqual(snap.map { $0.t.timeIntervalSince1970 }, Array(stride(from: 50.0, through: 95.0, by: 5)) + [100, 110])
-        XCTAssertEqual(snap.suffix(2).map(\.v), [9, 9])
-    }
-
-    func testMergeOlderTrimsToCapacity() {
-        var s = MetricSeries()
-        s.merge(older: points((0..<800).map(Double.init)))
-        XCTAssertEqual(s.count, MetricSeries.capacity)
-        XCTAssertEqual(s.latest?.t.timeIntervalSince1970, 799)
-    }
-
     func testMergeHistoryReplacesPointsInRestRange() {
         var s = MetricSeries()
         for p in points([10, 60, 100, 110, 120], value: 9) { s.append(p) }

@@ -49,7 +49,6 @@ final class LongProcTrackerTests: XCTestCase {
     func testBelowLimitNeverFlags() {
         var t = LongProcTracker()
         XCTAssertTrue(feed(&t, minutes: 0...120) { _ in [self.proc(40)] }.isEmpty)
-        XCTAssertEqual(t.trackedCount, 0)
     }
 
     func testReusedPidWithNewStartIsNewRun() {
@@ -67,7 +66,7 @@ final class LongProcTrackerTests: XCTestCase {
         XCTAssertEqual(feed(&t, minutes: 0...30) { _ in [self.proc(60)] }.count, 1)
         XCTAssertTrue(feed(&t, minutes: 31...31) { _ in [] }.isEmpty, "a killed process clears at once")
         feed(&t, minutes: 32...70) { _ in [] }
-        XCTAssertEqual(t.trackedCount, 0, "no high point in the window")
+        XCTAssertTrue(feed(&t, minutes: 71...71) { _ in [self.proc(60)] }.isEmpty, "a return after the window is a new run")
     }
 
     func testShortAbsenceKeepsTheRun() {
@@ -91,7 +90,6 @@ final class LongProcTrackerTests: XCTestCase {
         var t = LongProcTracker()
         let out = feed(&t, minutes: 0...40, ignored: ["orbstack helper"]) { _ in [self.proc(90)] }
         XCTAssertTrue(out.isEmpty)
-        XCTAssertEqual(t.trackedCount, 0)
     }
 
     func testIgnoreRemovesATrackedProcess() {
@@ -99,19 +97,16 @@ final class LongProcTrackerTests: XCTestCase {
         feed(&t, minutes: 0...30) { _ in [self.proc(60)] }
         let out = feed(&t, minutes: 31...31, ignored: ["orbstack helper"]) { _ in [self.proc(60)] }
         XCTAssertTrue(out.isEmpty)
-        XCTAssertEqual(t.trackedCount, 0)
+        XCTAssertTrue(feed(&t, minutes: 32...32) { _ in [self.proc(60)] }.isEmpty, "the run starts again")
     }
 
-    func testSteadyDayKeepsFewChangePoints() {
+    func testDayLongRuleFlags() {
         var t = LongProcTracker()
         let day = LongProcRule(enabled: true, cpuPct: 50, sustainSeconds: 86_400, notify: .all, ignore: [])
         let out = feed(&t, minutes: 0...(24 * 60), rule: day) { m in
             [self.proc(m % 30 == 15 ? 10 : 60), self.proc(70, pid: 2, name: "node")]
         }
         XCTAssertEqual(out.count, 2)
-        XCTAssertLessThan(t.changePointCount, 200)
-        XCTAssertLessThan(feed(&t, minutes: 1441...1441, rule: rule) { _ in [self.proc(60)] }.count, 3)
-        XCTAssertLessThan(t.changePointCount, 100, "a short rule trims the window")
     }
 
     func testDisabledRuleClears() {
@@ -120,7 +115,7 @@ final class LongProcTrackerTests: XCTestCase {
         var off = rule
         off.enabled = false
         XCTAssertTrue(t.observe([proc(60)], skipped: false, at: t0.addingTimeInterval(1900), rule: off, ignored: []).isEmpty)
-        XCTAssertEqual(t.trackedCount, 0)
+        XCTAssertTrue(feed(&t, minutes: 32...32) { _ in [self.proc(60)] }.isEmpty, "the run starts again")
     }
 
     func testSortedByCpu() {

@@ -23,14 +23,6 @@ struct LogsPane: View {
         case all
         case app
         case host(String)
-
-        var label: String {
-            switch self {
-            case .all: return "All hosts"
-            case .app: return "App only"
-            case .host(let name): return name
-            }
-        }
     }
 
     /// Precomputed row type so SwiftUI's `Table` + `KeyPathComparator`

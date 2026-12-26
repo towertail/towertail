@@ -36,14 +36,6 @@ struct MetricSeries: Sendable {
         buffer.append(p)
     }
 
-    /// Puts `points` (oldest first) before the live points. Drops the
-    /// points at or after the oldest live point. Trims to `capacity`.
-    mutating func merge(older points: [MetricPoint]) {
-        let live = buffer.snapshot()
-        let older = live.first.map { first in points.filter { $0.t < first.t } } ?? points
-        buffer.replace(with: older + live)
-    }
-
     /// Takes REST history. It replaces the points in the range of `points`.
     /// Older points (for example SSH data before a move to Cloud) and newer
     /// live points stay.

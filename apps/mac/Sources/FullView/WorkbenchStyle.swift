@@ -38,8 +38,6 @@ enum WB {
     static let read = Color(light: 0x0e8a8a, dark: 0x40c8c8)
     static let write = Color(light: 0xc0397a, dark: 0xff5ca8)
     static let health = Color(light: 0x0b7fb0, dark: 0x64d2ff)
-
-    static let mono = Font.system(size: 11, weight: .medium, design: .monospaced)
 }
 
 extension ThresholdTint {

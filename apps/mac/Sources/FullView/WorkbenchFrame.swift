@@ -1,18 +1,6 @@
 import SwiftUI
 
 extension RailMetric {
-    var color: Color {
-        switch self {
-        case .cpu: return WB.cpu
-        case .mem: return WB.mem
-        case .load: return WB.load
-        case .disk: return WB.disk
-        case .net: return WB.netIn
-        case .io: return WB.read
-        case .health: return WB.health
-        }
-    }
-
     /// The chart scale. Nil scales to the data.
     var yDomain: ClosedRange<Double>? {
         switch self {

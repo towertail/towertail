@@ -199,7 +199,7 @@ struct BulkImportWizard: View {
         case .fetch:
             fetchView
         case .review:
-            ReviewGrid(rows: $rows, nodeStore: nodeStore)
+            ReviewGrid(rows: $rows)
         case .deploy:
             DeployProgress(
                 rows: $rows,

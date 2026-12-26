@@ -59,16 +59,6 @@ struct RemoteAlertOverrides: Codable, Sendable, Equatable {
 
     var isEmpty: Bool { self == RemoteAlertOverrides() }
 
-    func applied(to global: AlertRules) -> AlertRules {
-        var r = global
-        if let cpu { r.cpu = cpu }
-        if let mem { r.mem = mem }
-        if let disk { r.disk = disk }
-        if let health { r.health = health }
-        if let tolerance { r = AlertRules(cpu: r.cpu, mem: r.mem, disk: r.disk, health: r.health, tolerance: tolerance) }
-        return r
-    }
-
     /// Only the rules of `host` that differ from `global`.
     static func diff(_ host: AlertRules, from global: AlertRules) -> RemoteAlertOverrides {
         RemoteAlertOverrides(
@@ -214,9 +204,6 @@ struct RemoteEffectiveRules: Codable, Sendable, Equatable {
             sources: try c.decodeIfPresent(Sources.self, forKey: .sources) ?? Sources()
         )
     }
-
-    /// True when the host sets this metric itself.
-    func isHostPair(_ metric: ThresholdMetric) -> Bool { sources.thresholds[metric.rawValue] == "host" }
 }
 
 /// `GET /v1/rules`: the org rules and the rules of each host.
@@ -249,25 +236,4 @@ struct RemoteRulesImportResult: Decodable, Sendable, Equatable {
     var backupId: UUID
     var hosts: Int
     var org: Bool
-}
-
-/// `GET /v1/rules/backups`: the rules that an import or a restore replaced.
-struct RemoteRulesBackup: Decodable, Sendable, Equatable, Identifiable {
-    var id: UUID
-    var at: Date?
-    var origin: RemoteRulesOrigin?
-    var org: RemoteOrgRules?
-    var hosts: [UUID: RemoteHostRules]
-
-    enum CodingKeys: String, CodingKey { case id, at, origin, org, hosts }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(UUID.self, forKey: .id)
-        at = (try? c.decodeIfPresent(String.self, forKey: .at)).flatMap { $0 }.flatMap(SampleCodec.parseRFC3339UTC)
-        origin = try? c.decodeIfPresent(RemoteRulesOrigin.self, forKey: .origin)
-        org = try? c.decodeIfPresent(RemoteOrgRules.self, forKey: .org)
-        let raw = (try? c.decodeIfPresent([String: RemoteHostRules].self, forKey: .hosts)) ?? [:]
-        hosts = Dictionary(raw.compactMap { k, v in UUID(uuidString: k).map { ($0, v) } }, uniquingKeysWith: { _, last in last })
-    }
 }

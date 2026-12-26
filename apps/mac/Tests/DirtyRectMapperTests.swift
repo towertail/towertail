@@ -72,7 +72,7 @@ final class DirtyRectMapperTests: XCTestCase {
         XCTAssertEqual(a.framesChanged, 30)
         XCTAssertEqual(a.fps(duration: t.duration), 15, accuracy: 0.001)
         XCTAssertEqual(a.changedPct(frames: a.framesChanged), 50, accuracy: 0.001)
-        XCTAssertEqual(a.pointsPerSec(duration: t.duration), 30 * 12_800 / 2, accuracy: 0.001)
+        XCTAssertEqual(a.changedPoints / t.duration, 30 * 12_800 / 2, accuracy: 0.001)
         XCTAssertEqual(t.frameCount, 60)
         XCTAssertEqual(t.changedFrames, 30)
         XCTAssertEqual(t.framesPerSec, 15, accuracy: 0.001)

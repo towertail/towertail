@@ -433,7 +433,7 @@ final class ServerViewModel: Identifiable {
     }
 
     /// Takes the parts of one tab from a `detail` frame.
-    func apply(detail d: LiveDetail, tab: DetailTab) {
+    func apply(detail d: LiveDetail) {
         if let ps = d.procs { applyProcs(ps, at: d.ts) }
         if let a = d.agents { applyAgents(a, at: d.ts) }
         if let pl = d.ports {
@@ -689,11 +689,6 @@ final class ServerViewModel: Identifiable {
         load.merge(history: series(\.load))
         nfsMounts.merge(history: series(\.nfsMounts))
         nfsResets.merge(history: series(\.nfsResets))
-    }
-
-    func mergeDisk(capacity: [HistoryStore.DiskCapacityRow], io: [HistoryStore.DiskIORow]) {
-        disksPerMount.merge(rows: capacity)
-        diskIO.merge(rows: io)
     }
 
     func markOffline(reason: String, at t: Date) {

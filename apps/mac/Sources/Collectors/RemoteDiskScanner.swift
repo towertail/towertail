@@ -69,7 +69,7 @@ struct RemoteDiskScanner: DiskScanner {
     }
 
     /// Events of an existing job, as `scan` sends them. For example a job that another device started.
-    func follow(node: Node, job: DiskScanJob) -> AsyncThrowingStream<DiskScanEvent, Error> {
+    func follow(job: DiskScanJob) -> AsyncThrowingStream<DiskScanEvent, Error> {
         stream { job }
     }
 

@@ -139,7 +139,7 @@ struct WindowServerBreakdownSection: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(a.name), \(Self.percent(a.share))")
                         .accessibilityHint(isOpen ? "Hides the windows" : "Shows the windows")
-                    if isOpen { appDetail(a, colors) }
+                    if isOpen { appDetail(a) }
                 }
             }
         }
@@ -180,7 +180,7 @@ struct WindowServerBreakdownSection: View {
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(ThresholdTint.warn.color, lineWidth: 1))
     }
 
-    private func appDetail(_ a: AppShare, _ colors: Colors) -> some View {
+    private func appDetail(_ a: AppShare) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(a.windows.prefix(6)) { w in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

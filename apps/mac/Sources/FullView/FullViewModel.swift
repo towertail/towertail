@@ -362,8 +362,6 @@ final class FullViewModel {
         return s < e ? s...e : e...s
     }
 
-    var canResetZoom: Bool { zoomRange != nil }
-
     func beginSelection(at t: Date) {
         selectionStart = t
         selectionEnd = t
@@ -389,11 +387,6 @@ final class FullViewModel {
     func resetZoom() {
         zoomRange = nil
         clearSelection()
-    }
-
-    var isLive: Bool {
-        if case .live = mode { return true }
-        return false
     }
 
     func effectiveTimestamp(latest: Date?) -> Date? {

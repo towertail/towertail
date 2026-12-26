@@ -98,11 +98,6 @@ struct NFSAlertTracker: Sendable {
         opens.values.filter { !$0.isSnoozed(at: now) }.map(\.tint).max { $0.rank < $1.rank } ?? .nominal
     }
 
-    /// The first snooze end after `now`. The tint changes then.
-    func nextExpiry(after now: Date) -> Date? {
-        opens.values.compactMap { $0.snoozedUntil.flatMap { $0 > now ? $0 : nil } }.min()
-    }
-
     mutating func reset() {
         windows.removeAll()
         opens.removeAll()

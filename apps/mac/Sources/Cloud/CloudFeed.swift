@@ -135,9 +135,9 @@ final class CloudFeed {
         case .summary(let id, let summary):
             guard nodes.node(withId: id)?.isCloud == true else { return }
             servers.ingest(summary: summary, for: id)
-        case .detail(let id, let tab, let detail):
+        case .detail(let id, _, let detail):
             guard nodes.node(withId: id)?.isCloud == true else { return }
-            servers.apply(detail: detail, tab: tab, for: id)
+            servers.apply(detail: detail, for: id)
         case .event(let event):
             postIfNotify(event)
             alertFeed?.publish(.event(event), node: event.nodeId)

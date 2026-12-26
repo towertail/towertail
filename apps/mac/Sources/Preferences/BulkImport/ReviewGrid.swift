@@ -5,7 +5,6 @@ import SwiftUI
 /// and run a per-row Test before committing to Deploy.
 struct ReviewGrid: View {
     @Binding var rows: [ImportRow]
-    let nodeStore: NodeStore
 
     @State private var bulkUser: String = NSUserName()
     @State private var applyScope: ApplyScope = .emptyOnly

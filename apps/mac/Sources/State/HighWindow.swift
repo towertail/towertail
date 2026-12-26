@@ -16,7 +16,6 @@ struct HighWindow: Sendable {
 
     init(lastAt: Date) { self.lastAt = lastAt }
 
-    var changeCount: Int { points.count }
     var hasHigh: Bool { points.contains(where: \.high) }
 
     mutating func record(high: Bool, at t: Date, sustain: TimeInterval) {

@@ -14,9 +14,10 @@ final class AgentTreeTests: XCTestCase {
     }
 
     private func tree(
-        _ g: AgentGrouping = .driver, offenders: [AgentKey: AgentOver] = [:], host: Double? = nil, cores: Int? = nil
+        _ g: AgentGrouping = .driver, offenders: [AgentKey: AgentOver] = [:], host: Double? = nil, cores: Int? = nil,
+        details: [AgentKey: AgentDetail] = [:]
     ) -> AgentTree {
-        AgentTree(list: list, procs: procs, grouping: g, offenders: offenders, hostCPUPct: host, cores: cores)
+        AgentTree(list: list, procs: procs, grouping: g, offenders: offenders, hostCPUPct: host, cores: cores, details: details)
     }
 
     /// The chain bash > swift-test > helper under the agent 62092.
@@ -76,8 +77,8 @@ final class AgentTreeTests: XCTestCase {
         XCTAssertTrue(session.children.contains { $0.pid == 69924 })
     }
 
-    func testReplacingWithDetailAddsFullChain() throws {
-        let t = tree().replacing(processesOf: alpha.key, with: detail())
+    func testDetailAddsFullChain() throws {
+        let t = tree(details: [alpha.key: detail()])
         XCTAssertNotNil(t.node(.process(pid: 62098, start: alpha.startTS)))
         let path = t.path(to: .process(pid: 69924, start: alpha.startTS))
         XCTAssertEqual(path.map(\.title), ["Orca", "Synthetic session alpha", "bash", "swift-test", "swiftpm-testing-helper"])
@@ -85,7 +86,7 @@ final class AgentTreeTests: XCTestCase {
     }
 
     func testFilterKeepsAncestors() {
-        let t = tree().replacing(processesOf: alpha.key, with: detail()).filtered("swiftpm")
+        let t = tree(details: [alpha.key: detail()]).filtered("swiftpm")
         let rows = t.visibleRows(expanded: [], filterActive: true)
         XCTAssertEqual(rows.map(\.node.title), ["Orca", "Synthetic session alpha", "bash", "swift-test", "swiftpm-testing-helper"])
         XCTAssertEqual(rows.map(\.depth), [0, 1, 2, 3, 4])
@@ -108,7 +109,7 @@ final class AgentTreeTests: XCTestCase {
     }
 
     func testTraceText() {
-        let t = tree().replacing(processesOf: alpha.key, with: detail())
+        let t = tree(details: [alpha.key: detail()])
         XCTAssertEqual(
             t.traceText(to: .process(pid: 69924, start: alpha.startTS)),
             #"Orca (demo-workspace) > Claude Code 62092 "Synthetic session alpha" 484% > bash 62098 0.0% > swift-test 62337 0.2% > swiftpm-testing-helper 69924 481%"#

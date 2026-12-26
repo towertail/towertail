@@ -8,7 +8,6 @@ final class RemoteClient {
     struct Config {
         var endpoint: URL
         var token: String
-        var insecure: Bool = false
     }
 
     enum RemoteError: Error, LocalizedError {
@@ -107,17 +106,6 @@ final class RemoteClient {
 
     func importRules(_ body: RemoteRulesImport) async throws -> RemoteRulesImportResult {
         let data = try await rulesCall("POST", "/v1/rules/import", body: try encoder.encode(body))
-        return try decode(RemoteRulesImportResult.self, data)
-    }
-
-    /// The backups of the last 30 days, newest first. Needs the admin role.
-    func rulesBackups() async throws -> [RemoteRulesBackup] {
-        try await get("/v1/rules/backups", decoder: SampleCodec.decoder())
-    }
-
-    func restoreRules(backupID: UUID, device: String) async throws -> RemoteRulesImportResult {
-        struct Body: Encodable { let client = "mac"; let device: String }
-        let data = try await rulesCall("POST", "/v1/rules/backups/\(backupID.uuidString)/restore", body: try encoder.encode(Body(device: device)))
         return try decode(RemoteRulesImportResult.self, data)
     }
 
@@ -398,11 +386,6 @@ final class RemoteClient {
         struct List: Decodable { let plans: [CleanupPlan]? }
         let data = try await cleanupCall("GET", "/v1/nodes/\(nodeID.uuidString)/cleanup-plans", body: nil)
         return try decode(List.self, data, using: SampleCodec.decoder()).plans ?? []
-    }
-
-    func cleanupPlan(id: UUID) async throws -> CleanupPlan {
-        let data = try await cleanupCall("GET", "/v1/cleanup-plans/\(id.uuidString)", body: nil)
-        return try decode(CleanupPlan.self, data, using: SampleCodec.decoder())
     }
 
     func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan {

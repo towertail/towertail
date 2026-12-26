@@ -455,12 +455,6 @@ struct DiskScanResult: Codable, Sendable, Equatable {
     /// Start time of the scan, parsed from `started_ts`.
     var startedAt: Date? { SampleCodec.parseRFC3339UTC(startedTs) }
 
-    /// End time of the scan. Falls back to `now` when `started_ts` is bad.
-    func finishedAt(fallback now: Date = Date()) -> Date {
-        guard let s = startedAt else { return now }
-        return s.addingTimeInterval(Double(durationMs) / 1000)
-    }
-
     /// Commands of a recommendation for the shell of the host OS.
     func commands(for rec: DiskRec) -> [String] {
         isWindows ? rec.cmd.pwsh : rec.cmd.sh

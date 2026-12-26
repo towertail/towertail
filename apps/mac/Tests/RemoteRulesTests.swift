@@ -29,8 +29,8 @@ final class RemoteRulesTests: XCTestCase {
         XCTAssertEqual(a.effective.thresholds.memWarn, 0.85)
         XCTAssertEqual(a.effective.alerts.cpu.sustainSeconds, 60)
         XCTAssertTrue(a.effective.muted.long)
-        XCTAssertTrue(a.effective.isHostPair(.mem))
-        XCTAssertFalse(a.effective.isHostPair(.cpu))
+        XCTAssertTrue(a.effective.sources.thresholds["mem"] == "host")
+        XCTAssertFalse(a.effective.sources.thresholds["cpu"] == "host")
         XCTAssertEqual(a.effective.sources.alerts["cpu"], "host")
         XCTAssertEqual(a.effective.ignore, [], "a null ignore list is empty")
 
@@ -83,14 +83,6 @@ final class RemoteRulesTests: XCTestCase {
         XCTAssertTrue(back.long)
         let names = try JSONDecoder().decode([String].self, from: JSONEncoder().encode(m))
         XCTAssertEqual(names, ["cpu", "long"])
-    }
-
-    func testAlertOverridesApplied() {
-        let o = RemoteAlertOverrides(cpu: AlertRule(sustainSeconds: 10, notify: .off), tolerance: 0.5)
-        let r = o.applied(to: .defaults)
-        XCTAssertEqual(r.cpu, AlertRule(sustainSeconds: 10, notify: .off))
-        XCTAssertEqual(r.mem, AlertRules.defaults.mem)
-        XCTAssertEqual(r.tolerance, 0.5)
     }
 
     func testAlertOverridesDiffSkipsEqualRules() {

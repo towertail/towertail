@@ -8,7 +8,6 @@ final class AISessionRuleTests: XCTestCase {
         XCTAssertEqual(d.sessionHostShare, AISessionLimit(enabled: true, pct: 50, sustainSeconds: 120, critical: true))
         XCTAssertEqual(d.sessionMemory, AISessionLimit(enabled: true, pct: 25, sustainSeconds: 120, critical: false))
         XCTAssertEqual(d.allAI, AISessionLimit(enabled: true, pct: 80, sustainSeconds: 300, critical: false))
-        XCTAssertEqual(AISessionRule.tolerance, 0.8)
 
         let empty = try JSONDecoder().decode(AISessionRule.self, from: Data("{}".utf8))
         XCTAssertEqual(empty, d)

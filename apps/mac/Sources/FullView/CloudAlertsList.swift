@@ -119,7 +119,7 @@ struct CloudAlertsList: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             valueText(a, state: state).frame(width: Col.value, alignment: .leading)
-            Text(sinceText(a, state: state, now: now))
+            Text(sinceText(a, now: now))
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(WB.muted)
                 .frame(width: Col.since, alignment: .leading)
             stateChip(a, state: state, now: now).frame(width: Col.state, alignment: .leading)
@@ -148,7 +148,7 @@ struct CloudAlertsList: View {
         .font(.system(size: 12, design: .monospaced)).lineLimit(1)
     }
 
-    private func sinceText(_ a: CloudAlert, state: CloudAlertState, now: Date) -> String {
+    private func sinceText(_ a: CloudAlert, now: Date) -> String {
         guard let start = a.startDate else { return "–" }
         if let end = a.end { return ShortDuration.long(end.timeIntervalSince(start)) }
         return ShortDuration.long(now.timeIntervalSince(start)) + " ago"

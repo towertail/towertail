@@ -9,10 +9,8 @@ final class RemoteHistoryTests: XCTestCase {
         try SampleCodec.decoder().decode(T.self, from: Data(json.utf8))
     }
 
-    private func response(_ series: String) throws -> RemoteHistoryResponse {
-        try decode(RemoteHistoryResponse.self, """
-        {"node_id":"\(node)","series":{\(series)},"from":"2026-04-20T11:00:00Z","to":"2026-04-20T12:00:00Z","resolution":"raw"}
-        """)
+    private func response(_ series: String) throws -> RemoteHistorySeries {
+        try decode(RemoteHistorySeries.self, #"{"node_id":"\#(node)","series":{\#(series)}}"#)
     }
 
     func testHistoryPointsJoinSeriesByTimestamp() throws {
@@ -49,28 +47,6 @@ final class RemoteHistoryTests: XCTestCase {
         XCTAssertNil(points[0].procs)
         XCTAssertNil(points[0].mem)
         XCTAssertNil(points[0].net)
-    }
-
-    func testDiskCapacityRowsFromMounts() throws {
-        let d = try decode(RemoteDiskHistory.self, """
-        {"mounts":[{"mount":"/","fs":"ext4","points":[{"ts":"2026-04-20T12:00:00Z","used":50,"total":100}]}]}
-        """)
-        let rows = d.capacityRows()
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].mount, "/")
-        XCTAssertEqual(rows[0].frac, 0.5)
-    }
-
-    func testDiskIORowsAreTotalsInMBps() throws {
-        let r = try response("""
-        "disk_read":[{"ts":"2026-04-20T12:00:00Z","value":2097152}],
-        "disk_write":[{"ts":"2026-04-20T12:00:00Z","value":1048576}]
-        """)
-        let rows = r.diskIORows()
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].device, "")
-        XCTAssertEqual(rows[0].readMBps, 2.0)
-        XCTAssertEqual(rows[0].writeMBps, 1.0)
     }
 
     func testServerViewModelMergeKeepsNewerLivePoints() throws {

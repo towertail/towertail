@@ -144,22 +144,4 @@ final class CloudRulesMoveTests: XCTestCase {
         guard case .failed = move.phase else { return XCTFail("expected a failure, got \(move.phase)") }
         XCTAssertTrue(move.rows.isEmpty)
     }
-
-    func testRulesBackupsAndRestore() async throws {
-        let id = "22222222-2222-2222-2222-222222222222"
-        server.on("GET", "/v1/rules/backups") { _ in
-            .json(200, Data(#"[{"id":"\#(id)","at":"2026-11-25T10:00:00.250Z","origin":{"client":"mac","device":"m1"},"org":{},"hosts":{"33333333-3333-3333-3333-333333333333":{"muted":[]}}}]"#.utf8))
-        }
-        server.on("POST", "/v1/rules/backups/\(id)/restore") { _ in
-            .json(200, Data(#"{"backupId":"44444444-4444-4444-4444-444444444444","hosts":1,"org":true}"#.utf8))
-        }
-        let list = try await client.rulesBackups()
-        XCTAssertEqual(list.count, 1)
-        XCTAssertEqual(list[0].origin?.source, "m1")
-        XCTAssertNotNil(list[0].at)
-        XCTAssertEqual(list[0].hosts.count, 1)
-        let result = try await client.restoreRules(backupID: list[0].id, device: "test-mac")
-        XCTAssertEqual(result.hosts, 1)
-        XCTAssertTrue(result.org)
-    }
 }

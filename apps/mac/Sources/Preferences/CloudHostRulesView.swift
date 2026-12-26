@@ -39,7 +39,6 @@ struct CloudHostRulesForm: View {
     private var canMute: Bool { me?.canMute == true }
     private var host: RemoteHostRules { draft ?? rules.host(nodeID) ?? RemoteHostRules() }
     private var org: RemoteOrgRules { rules.org ?? RemoteOrgRules() }
-    private var effective: RemoteEffectiveRules { rules.effective(for: nodeID) ?? RemoteEffectiveRules() }
 
     var body: some View {
         Group {

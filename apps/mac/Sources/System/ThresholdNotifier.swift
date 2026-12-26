@@ -213,7 +213,7 @@ final class ThresholdNotifier: CloudAlertPoster {
     func evaluateNFS(vm: ServerViewModel, node: Node, now: Date = Date()) {
         let changes = vm.takeNFSChanges()
         for c in changes where c.kind != .closed {
-            guard !c.alert.isSnoozed(at: now), canNotify(vm: vm, node: node, critical: c.alert.tint == .critical) else { continue }
+            guard !c.alert.isSnoozed(at: now), canNotify(node: node, critical: c.alert.tint == .critical) else { continue }
             post(
                 host: vm, kind: "nfs", metric: .health, critical: c.alert.tint == .critical,
                 title: "\(vm.hostname): NFS server drops connections (\(c.alert.source))",
@@ -232,7 +232,7 @@ final class ThresholdNotifier: CloudAlertPoster {
         seen.formUnion(fresh.map(\.id))
         defaults.set(Array(seen.sorted().suffix(200)), forKey: Self.panicsSeenKey)
         let critical = vm.health.tint(of: .kernelPanics) == .critical
-        guard !vm.mutedSignals.contains(.kernelPanics), canNotify(vm: vm, node: node, critical: critical) else { return }
+        guard !vm.mutedSignals.contains(.kernelPanics), canNotify(node: node, critical: critical) else { return }
         for p in fresh.reversed() {
             if let date = p.date, now.timeIntervalSince(date) > Self.panicFreshness { continue }
             post(
@@ -244,7 +244,7 @@ final class ThresholdNotifier: CloudAlertPoster {
     }
 
     /// The global switch, the node switch, the reachability and the node snooze.
-    private func canNotify(vm: ServerViewModel, node: Node, critical: Bool) -> Bool {
+    private func canNotify(node: Node, critical: Bool) -> Bool {
         guard settings.notificationsEnabled else { return false }
         guard critical ? settings.notifyCritical && node.notifyOnCritical : settings.notifyWarn && node.notifyOnWarn else { return false }
         if let r = reachability, !r.availability.notificationsAllowed { return false }

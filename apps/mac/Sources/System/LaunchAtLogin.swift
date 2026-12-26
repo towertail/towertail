@@ -9,13 +9,6 @@ final class LaunchAtLogin {
 
     private init() {}
 
-    var isEnabled: Bool {
-        if #available(macOS 13.0, *) {
-            return SMAppService.mainApp.status == .enabled
-        }
-        return false
-    }
-
     @discardableResult
     func setEnabled(_ enabled: Bool) -> Bool {
         if #available(macOS 13.0, *) {

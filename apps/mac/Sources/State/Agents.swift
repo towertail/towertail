@@ -46,10 +46,6 @@ struct AgentList: Codable, Sendable, Equatable {
         self.items = items
         self.over = over
     }
-
-    func over(for key: AgentKey) -> AgentOver? {
-        over?.first { $0.pid == key.pid && $0.startTS == key.start }
-    }
 }
 
 struct AgentIdle: Codable, Sendable, Equatable {
@@ -162,8 +158,6 @@ struct AgentItem: Codable, Sendable, Equatable, Identifiable {
         self.procs = procs
         self.top = top
     }
-
-    var isSubAgent: Bool { (parentPid ?? 0) != 0 }
 
     var primaryDriver: AgentDriver? {
         drivers?.first { $0.primary == true } ?? drivers?.first

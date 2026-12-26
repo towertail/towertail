@@ -86,7 +86,7 @@ final class FullViewModelTests: XCTestCase {
         XCTAssertFalse(m.handleEscape())
         m.pin(at: t0)
         XCTAssertTrue(m.handleEscape())
-        XCTAssertTrue(m.isLive)
+        XCTAssertEqual(m.mode, .live)
     }
 
     func testEscapeClosesProcessBeforeUnpin() {
@@ -95,16 +95,16 @@ final class FullViewModelTests: XCTestCase {
         m.openProcess = ProcessRef(key: "k", pid: 1, name: "n", cmd: "")
         XCTAssertTrue(m.handleEscape())
         XCTAssertNil(m.openProcess)
-        XCTAssertFalse(m.isLive)
+        XCTAssertNotEqual(m.mode, .live)
         XCTAssertTrue(m.handleEscape())
-        XCTAssertTrue(m.isLive)
+        XCTAssertEqual(m.mode, .live)
     }
 
     func testEscapeClosesThePanelBeforeThePin() {
         let m = model()
         m.pin(at: t0)
         m.openProcess = ProcessRef(key: "k", pid: 1, name: "n", cmd: "")
-        XCTAssertFalse(m.isLive)
+        XCTAssertNotEqual(m.mode, .live)
     }
 
     func testCompareOpensProcessesTab() {
@@ -120,7 +120,7 @@ final class FullViewModelTests: XCTestCase {
         m.pinLatest(t0)
         XCTAssertEqual(m.mode, .pinned(t0))
         m.pinLatest(t0)
-        XCTAssertTrue(m.isLive)
+        XCTAssertEqual(m.mode, .live)
     }
 
     func testStepPinClampsToWindowAndNow() {
@@ -149,7 +149,7 @@ final class FullViewModelTests: XCTestCase {
         m.range = .h6
         XCTAssertNil(m.zoomRange)
         XCTAssertNil(m.hoverAt)
-        XCTAssertTrue(m.isLive)
+        XCTAssertEqual(m.mode, .live)
     }
 
     func testRailChangeClearsSortOverride() {

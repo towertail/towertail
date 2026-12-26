@@ -43,11 +43,6 @@ final class MetricHoverState {
         if shown?.isSameSlot(as: target) == true { shown = nil }
     }
 
-    func show(_ target: MetricHoverTarget) {
-        cancelPending()
-        shown = target
-    }
-
     func dismiss() {
         cancelPending()
         shown = nil

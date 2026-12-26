@@ -29,11 +29,6 @@ final class FakeCleanupPlanAPI: CleanupPlanAPI {
         return plans
     }
 
-    func cleanupPlan(id: UUID) async throws -> CleanupPlan {
-        guard let p = plans.first(where: { $0.id == id }) else { throw CleanupPlanError.server("not found") }
-        return p
-    }
-
     func setAllowCleanup(nodeID: UUID, allow: Bool) async throws {
         policy?.allowCleanup = allow
     }

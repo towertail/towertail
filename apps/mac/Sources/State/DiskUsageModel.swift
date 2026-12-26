@@ -197,13 +197,13 @@ final class DiskUsageModel {
             // A refresh from another device: merge it when it is done.
             guard j.state == .done, j.scope == scope, let done = j.finishedTs, done > lastChange,
                   let names = result?.names(of: j.root), !names.isEmpty else { return }
-            runRefresh(follower.follow(node: node, job: j), names: names)
+            runRefresh(follower.follow(job: j), names: names)
         } else if !j.state.isFinal {
             setScope(j.scope)
-            run(follower.follow(node: node, job: j), progress: j.progress, startedAt: j.createdTs ?? now())
+            run(follower.follow(job: j), progress: j.progress, startedAt: j.createdTs ?? now())
         } else if j.state == .done, j.scope == scope,
                   let done = j.finishedTs, done > (record?.finishedAt ?? .distantPast) {
-            run(follower.follow(node: node, job: j), progress: nil, startedAt: j.createdTs ?? now())
+            run(follower.follow(job: j), progress: nil, startedAt: j.createdTs ?? now())
         }
     }
 
@@ -279,15 +279,6 @@ final class DiskUsageModel {
                 }
             }
         }
-    }
-
-    /// Stops a refresh. The shown result stays.
-    func cancelRefresh() {
-        guard refreshing != nil else { return }
-        refreshTask?.cancel()
-        refreshTask = nil
-        refreshing = nil
-        refreshQueue = []
     }
 
     /// Refreshes the folders one after the other. A failed refresh does not stop the next one.

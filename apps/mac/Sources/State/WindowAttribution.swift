@@ -51,10 +51,6 @@ struct WindowActivity: Sendable, Equatable {
         guard frames > 0, area > 0 else { return 0 }
         return min(100, changedPoints / Double(frames) / area * 100)
     }
-
-    func pointsPerSec(duration: TimeInterval) -> Double {
-        duration > 0 ? changedPoints / duration : 0
-    }
 }
 
 struct WindowTally: Sendable, Equatable {

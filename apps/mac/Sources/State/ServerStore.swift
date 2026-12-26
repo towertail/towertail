@@ -147,13 +147,8 @@ final class ServerStore {
         serverVMs.first(where: { $0.id == id })?.merge(history: points)
     }
 
-    func merge(diskCapacity capacity: [HistoryStore.DiskCapacityRow],
-               diskIO io: [HistoryStore.DiskIORow], for id: UUID) {
-        serverVMs.first(where: { $0.id == id })?.mergeDisk(capacity: capacity, io: io)
-    }
-
-    func apply(detail: LiveDetail, tab: DetailTab, for id: UUID) {
-        serverVMs.first(where: { $0.id == id })?.apply(detail: detail, tab: tab)
+    func apply(detail: LiveDetail, for id: UUID) {
+        serverVMs.first(where: { $0.id == id })?.apply(detail: detail)
     }
 
     func markReachable(id: UUID, at t: Date = Date()) {

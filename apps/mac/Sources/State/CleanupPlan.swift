@@ -328,7 +328,6 @@ enum CleanupPlanError: Error, LocalizedError, Equatable {
 protocol CleanupPlanAPI: AnyObject {
     /// Newest first.
     func cleanupPlans(nodeID: UUID) async throws -> [CleanupPlan]
-    func cleanupPlan(id: UUID) async throws -> CleanupPlan
     /// A draft from the newest finished full scan. The server stores nothing.
     func cleanupDraft(nodeID: UUID, jobID: UUID?, itemIDs: [String]?, review: Bool) async throws -> CleanupPlan
     func requestCleanupPlan(nodeID: UUID, jobID: UUID, itemIDs: [String], digest: String) async throws -> CleanupPlanReply

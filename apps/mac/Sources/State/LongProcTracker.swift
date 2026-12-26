@@ -61,9 +61,6 @@ struct LongProcTracker: Sendable {
 
     private var entries: [LongProcKey: Entry] = [:]
 
-    var trackedCount: Int { entries.count }
-    var changePointCount: Int { entries.values.reduce(0) { $0 + $1.window.changeCount } }
-
     mutating func reset() { entries.removeAll() }
 
     /// Feeds one sample. `items == nil` or `skipped` records nothing, so

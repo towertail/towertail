@@ -109,7 +109,6 @@ struct AgentTree: Sendable, Equatable {
     let summary: AgentSummary
     private let index: [AgentRowID: AgentNode]
     private let parents: [AgentRowID: AgentRowID]
-    fileprivate let source: Source
 
     fileprivate struct Source: Sendable {
         let list: AgentList
@@ -127,20 +126,16 @@ struct AgentTree: Sendable, Equatable {
         offenders: [AgentKey: AgentOver] = [:], hostCPUPct: Double? = nil, cores: Int? = nil,
         details: [AgentKey: AgentDetail] = [:]
     ) {
-        self.init(source: Source(
+        let source = Source(
             list: list, procs: procs, grouping: grouping, offenders: offenders,
             hostCPUPct: hostCPUPct, cores: cores, details: details
-        ))
-    }
-
-    private init(source: Source) {
+        )
         let roots = Builder(source).roots()
-        self.init(roots: roots, source: source, summary: Self.summary(of: roots, source: source))
+        self.init(roots: roots, summary: Self.summary(of: roots, source: source))
     }
 
-    private init(roots: [AgentNode], source: Source, summary: AgentSummary) {
+    private init(roots: [AgentNode], summary: AgentSummary) {
         self.roots = roots
-        self.source = source
         self.summary = summary
         var index: [AgentRowID: AgentNode] = [:]
         var parents: [AgentRowID: AgentRowID] = [:]
@@ -214,16 +209,6 @@ struct AgentTree: Sendable, Equatable {
 
     // MARK: Changes
 
-    /// Puts the rows of `detail.tree` under the session row, also an idle one.
-    func replacing(processesOf key: AgentKey, with detail: AgentDetail) -> AgentTree {
-        var details = source.details
-        details[key] = detail
-        return AgentTree(source: Source(
-            list: source.list, procs: source.procs, grouping: source.grouping, offenders: source.offenders,
-            hostCPUPct: source.hostCPUPct, cores: source.cores, details: details
-        ))
-    }
-
     /// Keeps the nodes that match and their ancestors. Sums stay as they are.
     func filtered(_ text: String) -> AgentTree {
         let q = text.trimmingCharacters(in: .whitespaces).lowercased()
@@ -235,7 +220,7 @@ struct AgentTree: Sendable, Equatable {
             copy.children = kids
             return copy
         }
-        return AgentTree(roots: roots.compactMap(prune), source: source, summary: summary)
+        return AgentTree(roots: roots.compactMap(prune), summary: summary)
     }
 
     // MARK: Text

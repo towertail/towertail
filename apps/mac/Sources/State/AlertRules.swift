@@ -151,8 +151,6 @@ struct SustainWindow: Sendable {
         while points.count > 1, points[1].t <= cutoff { points.removeFirst() }
     }
 
-    mutating func reset() { points.removeAll() }
-
     /// Sustained level over the last `seconds`. Nominal until the window
     /// has full history.
     func level(sustain seconds: Int, tolerance: Double) -> ThresholdTint {
@@ -280,9 +278,6 @@ struct AISessionRule: Codable, Sendable, Equatable {
     /// Which levels notify. The level of each limit is in the limit.
     var notify: AlertNotify
 
-    /// The same fraction as the long-process rule and the server.
-    static let tolerance = LongProcRule.tolerance
-
     static let defaults = AISessionRule(
         enabled: true,
         sessionCPU: AISessionLimit(enabled: true, pct: 100, sustainSeconds: 300, critical: false),
@@ -376,8 +371,6 @@ struct MutedSignals: Codable, Sendable, Equatable {
     mutating func set(_ metric: ThresholdMetric, muted: Bool) {
         if muted { metrics.insert(metric) } else { metrics.remove(metric) }
     }
-
-    mutating func setLong(_ muted: Bool) { long = muted }
 
     static func effective(global: MutedSignals, node: MutedSignals) -> MutedSignals {
         MutedSignals(global.metrics.union(node.metrics), long: global.long || node.long)
