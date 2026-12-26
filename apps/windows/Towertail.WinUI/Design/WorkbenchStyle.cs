@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Towertail.WinUI.State;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.UI;
 
 namespace Towertail.WinUI.Design;
@@ -61,6 +62,14 @@ public static class WB
             VerticalAlignment = VerticalAlignment.Center,
         };
 
+    /// <summary>A small title in capitals above a block.</summary>
+    public static TextBlock SectionLabel(string text)
+    {
+        var t = Text(text.ToUpperInvariant(), 11, true, Muted);
+        t.CharacterSpacing = 80;
+        return t;
+    }
+
     public static Border Card(UIElement child, double radius = 12, Thickness? padding = null) => new()
     {
         Background = Surface,
@@ -70,6 +79,20 @@ public static class WB
         Padding = padding ?? new Thickness(0),
         Child = child,
     };
+
+    public static GridLength Star => new(1, GridUnitType.Star);
+
+    public static void Columns(this Grid grid, params GridLength[] widths)
+    {
+        foreach (var w in widths) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+    }
+
+    public static void Copy(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+    }
 
     /// <summary>"12 s ago" style age for the live badge.</summary>
     public static string Ago(DateTime? t)

@@ -38,8 +38,7 @@ public sealed class MetricRail : UserControl
         var stack = new StackPanel { Spacing = 6, Width = TileWidth };
         foreach (var m in Enum.GetValues<RailMetric>())
         {
-            var label = WB.Text(m.Title().ToUpperInvariant(), 11, true, WB.Muted);
-            label.CharacterSpacing = 80;
+            var label = WB.SectionLabel(m.Title());
             var value = WB.Text("—", 15, true, null, true);
             var value2 = WB.Text("", 15, true, null, true);
             var values = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
@@ -51,8 +50,7 @@ public sealed class MetricRail : UserControl
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Columns(WB.Star, GridLength.Auto);
             Grid.SetColumn(values, 1);
             Grid.SetRow(sub, 1);
             Grid.SetColumnSpan(sub, 2);

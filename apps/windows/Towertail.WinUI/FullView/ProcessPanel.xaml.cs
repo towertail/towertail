@@ -93,8 +93,7 @@ public sealed partial class ProcessPanel : UserControl
     {
         if (string.IsNullOrEmpty(value)) return;
         var g = new Grid { ColumnSpacing = 8 };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.Columns(new(64), WB.Star);
         g.Children.Add(WB.Text(label, 12, false, WB.Muted));
         var v = WB.Text(value, 12, true);
         v.TextWrapping = TextWrapping.Wrap;

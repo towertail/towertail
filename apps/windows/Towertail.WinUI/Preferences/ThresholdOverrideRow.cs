@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
 
 namespace Towertail.WinUI.Preferences;
@@ -21,10 +22,7 @@ public sealed class ThresholdOverrideRow : UserControl
     {
         Metric = metric;
         var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+        grid.Columns(new(120), WB.Star, WB.Star, new(112));
 
         var label = new TextBlock { Text = title ?? metric.Title(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         _warn = NewBox();

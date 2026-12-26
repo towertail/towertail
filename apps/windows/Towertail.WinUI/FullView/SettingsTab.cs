@@ -31,10 +31,7 @@ public sealed class SettingsTab : UserControl
         panel.Children.Add(WB.Text("Thresholds", 14, false, null, true));
         panel.Children.Add(WB.Text("Turn off Use global to set a value for this server only.", 12, false, WB.Muted));
         var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+        header.Columns(new(120), WB.Star, WB.Star, new(112));
         var warn = WB.Text("Warn", 12, false, WB.Muted);
         var crit = WB.Text("Critical", 12, false, WB.Muted);
         Grid.SetColumn(warn, 1);

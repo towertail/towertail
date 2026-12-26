@@ -48,8 +48,7 @@ public sealed class HealthTab : UserControl
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var topRow = new Grid { ColumnSpacing = 12 };
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topRow.Columns(GridLength.Auto, WB.Star);
         var chartCard = WB.Card(chartBox);
         Grid.SetColumn(chartCard, 1);
         topRow.Children.Add(WB.Card(ringCard));
@@ -70,8 +69,7 @@ public sealed class HealthTab : UserControl
     private static UIElement Section(string title, UIElement body)
     {
         var s = new StackPanel();
-        var h = WB.Text(title.ToUpperInvariant(), 11, true, WB.Muted);
-        h.CharacterSpacing = 80;
+        var h = WB.SectionLabel(title);
         h.Margin = new Thickness(16, 12, 16, 6);
         s.Children.Add(h);
         s.Children.Add(body);
@@ -359,22 +357,13 @@ public sealed class HealthTab : UserControl
         Child = WB.Text(text, 11, false, new SolidColorBrush(Microsoft.UI.Colors.White), true),
     };
 
-    private static void CopyText(string text)
-    {
-        var pkg = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
-        pkg.SetText(text);
-        global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-    }
-
     /// <summary>A card with a title, a note at the right, a column header and the rows.</summary>
     private static UIElement Card(string title, UIElement? note, (string Text, double Width, bool Right)[] columns, IEnumerable<UIElement> rows, UIElement? foot, UIElement? lead = null)
     {
         var body = new StackPanel { Spacing = 8, Padding = new Thickness(16, 4, 16, 12) };
         var head = new Grid { Margin = new Thickness(16, 12, 16, 6), ColumnSpacing = 12 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var h = WB.Text(title.ToUpperInvariant(), 11, true, WB.Muted);
-        h.CharacterSpacing = 80;
+        head.Columns(GridLength.Auto, WB.Star);
+        var h = WB.SectionLabel(title);
         head.Children.Add(h);
         if (note is FrameworkElement n)
         {
@@ -511,8 +500,7 @@ public sealed class HealthTab : UserControl
         var free = new Button { Content = "Free up space", Style = HostActionDialog.Accent };
         free.Click += async (_, _) => await DockerCleanupDialog.ShowAsync(XamlRoot, node, hostOs, r);
         var foot = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 4, 0, 0) };
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        foot.Columns(WB.Star, GridLength.Auto);
         var total = WB.Text($"{HealthStatus.Gigabytes(r.Total)} is not in use", 13,
             false, spaceTint == HealthLevel.Nominal ? null : WB.Brush(WB.Level(spaceTint, dark)), true);
         total.VerticalAlignment = VerticalAlignment.Center;
@@ -651,7 +639,7 @@ public sealed class HealthTab : UserControl
             if (cr.Panics7d > 1) rows.Add(Line("In 7 days", $"{N(cr.Panics7d)} panics"));
             var copy = new Button { Content = "Copy summary", Padding = new Thickness(10, 3, 10, 3), HorizontalAlignment = HorizontalAlignment.Left };
             var summary = $"Kernel panic at {when}: {p.Message}" + (p.Kext is { Length: > 0 } k ? $" (kext {k})" : "");
-            copy.Click += (_, _) => CopyText(summary);
+            copy.Click += (_, _) => WB.Copy(summary);
             rows.Add(copy);
         }
         return Card("Crashes", note, Array.Empty<(string, double, bool)>(), rows, null);
@@ -701,8 +689,7 @@ public sealed class HealthTab : UserControl
     {
         var dark = WB.IsDark(this);
         var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Columns(new(180), WB.Star);
         grid.Children.Add(WB.Text(label, 13, false, WB.Muted));
         var v = WB.Text(value, 12, true, level == HealthLevel.Nominal ? null : WB.Brush(WB.Level(level, dark)), level != HealthLevel.Nominal);
         v.TextWrapping = TextWrapping.Wrap;
@@ -724,8 +711,7 @@ public sealed class HealthTab : UserControl
         foreach (var lp in _vm.LongProcs)
         {
             var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Columns(WB.Star, GridLength.Auto);
             var text = WB.Text($"{lp.ShortName}  pid {lp.Pid}  ·  {lp.CpuPct:0}% CPU  ·  high for {ShortDuration.Text(lp.HighFor(now))}", 12, true);
             var ignore = new Button { Content = "Ignore on this host", Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
             var name = lp.Name;

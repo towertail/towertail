@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Towertail.WinUI.Design;
 using Towertail.WinUI.Cloud;
 
 namespace Towertail.WinUI.Preferences;
@@ -140,8 +141,7 @@ public static class DeleteCloudAccountDialog
                 Child = new TextBlock { Text = AccountText.DeleteBadge(org), FontSize = 11, Foreground = tint },
             };
             var row = new Grid { Padding = new Thickness(12, 8, 12, 8), ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Columns(WB.Star, GridLength.Auto);
             row.Children.Add(text);
             Grid.SetColumn(badge, 1);
             row.Children.Add(badge);

@@ -59,9 +59,7 @@ public sealed class AlertsTab : UserControl
         {
             _count++;
             var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Columns(GridLength.Auto, new(160), WB.Star);
             var dot = new Ellipse { Width = 10, Height = 10, Fill = WB.Brush(WB.Level(level, dark)), VerticalAlignment = VerticalAlignment.Center };
             var t = WB.Text(title, 13, false, null, true);
             var d = WB.Text(text, 12, true, WB.Muted);
@@ -103,9 +101,7 @@ public sealed class AlertsTab : UserControl
         var vm = _vm!;
         var box = new StackPanel { Spacing = 4 };
         var head = new Grid { ColumnSpacing = 12 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Columns(GridLength.Auto, WB.Star, GridLength.Auto);
         var dot = new Ellipse { Width = 10, Height = 10, Fill = WB.Brush(WB.Level(o.Level, dark)), VerticalAlignment = VerticalAlignment.Center };
         var title = WB.Text(o.Key is null ? "AI sessions over limit" : $"AI session over limit · {o.Title}", 13, false, null, true);
         title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -113,12 +109,7 @@ public sealed class AlertsTab : UserControl
         var open = new HyperlinkButton { Content = "Open in Agents", Padding = new Thickness(6, 2, 6, 2) };
         open.Click += (_, _) => _openAgents?.Invoke(o.Key);
         var copy = new HyperlinkButton { Content = "Copy trace", Padding = new Thickness(6, 2, 6, 2) };
-        copy.Click += (_, _) =>
-        {
-            var pkg = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
-            pkg.SetText(o.TraceText ?? ThresholdNotifier.AgentBody(o, DateTime.UtcNow));
-            global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-        };
+        copy.Click += (_, _) => WB.Copy(o.TraceText ?? ThresholdNotifier.AgentBody(o, DateTime.UtcNow));
         actions.Children.Add(open);
         actions.Children.Add(copy);
         Grid.SetColumn(title, 1);

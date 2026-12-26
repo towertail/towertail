@@ -26,8 +26,7 @@ public sealed class OverviewTab : UserControl
     public OverviewTab()
     {
         var statsRow = new Grid { Padding = new Thickness(16, 12, 16, 0), ColumnSpacing = 12 };
-        statsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        statsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statsRow.Columns(WB.Star, GridLength.Auto);
         _stats.VerticalAlignment = VerticalAlignment.Top;
         _stats.Margin = new Thickness(0, 6, 0, 0);
         var big = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -65,8 +64,7 @@ public sealed class OverviewTab : UserControl
         right.Children.Add(_table);
 
         var root = new Grid { ColumnSpacing = 12 };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.Columns(GridLength.Auto, WB.Star);
         Grid.SetColumn(right, 1);
         root.Children.Add(_rail);
         root.Children.Add(right);

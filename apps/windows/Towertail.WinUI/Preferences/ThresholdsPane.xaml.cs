@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Towertail.WinUI.Design;
 using Towertail.WinUI.Backend;
 using Towertail.WinUI.Bootstrap;
 using Towertail.WinUI.State;
@@ -121,8 +122,7 @@ public sealed partial class ThresholdsPane : UserControl
     private static Grid SummaryRow(string name, string value)
     {
         var grid = new Grid { ColumnSpacing = 16 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.Columns(new(150), WB.Star);
         grid.Children.Add(new TextBlock { Text = name });
         grid.Children.Add(Placed(new TextBlock { Text = value, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] }, 1));
         return grid;
@@ -191,8 +191,7 @@ public sealed partial class ThresholdsPane : UserControl
         }
         _aiNotify.ItemsSource = new[] { AlertNotify.All, AlertNotify.Critical, AlertNotify.Off }.Select(AlertText.Notify).ToList();
         var notify = new Grid { Style = (Style)Resources["SettingsRowGrid"], ColumnSpacing = 12 };
-        notify.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        notify.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        notify.Columns(WB.Star, GridLength.Auto);
         notify.Children.Add(new TextBlock { Text = "Notify", VerticalAlignment = VerticalAlignment.Center, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         notify.Children.Add(Placed(_aiNotify, 1));
         AiRows.Children.Add(new Border { Style = (Style)Resources["SettingsRowBorder"], Child = notify });

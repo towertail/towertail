@@ -68,13 +68,6 @@ public sealed class AgentContextPanel : UserControl
         return t;
     }
 
-    private static TextBlock Label(string text)
-    {
-        var t = WB.Text(text.ToUpperInvariant(), 11, true, WB.Muted);
-        t.CharacterSpacing = 80;
-        return t;
-    }
-
     // Driver
 
     private void Driver(StackPanel body, AgentNode n)
@@ -267,7 +260,7 @@ public sealed class AgentContextPanel : UserControl
     private static UIElement Head(string kind, string title, string? sub, bool mono = false)
     {
         var s = new StackPanel { Spacing = 4 };
-        s.Children.Add(Label(kind));
+        s.Children.Add(WB.SectionLabel(kind));
         var t = WB.Text(title, mono ? 14 : 15, mono, null, true);
         t.TextWrapping = TextWrapping.Wrap;
         t.IsTextSelectionEnabled = true;
@@ -284,7 +277,7 @@ public sealed class AgentContextPanel : UserControl
     private static UIElement Block(string title, UIElement content)
     {
         var s = new StackPanel { Spacing = 6 };
-        s.Children.Add(Label(title));
+        s.Children.Add(WB.SectionLabel(title));
         s.Children.Add(content);
         return s;
     }
@@ -292,8 +285,7 @@ public sealed class AgentContextPanel : UserControl
     private UIElement Dl(IReadOnlyList<Field> fields)
     {
         var g = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.Columns(GridLength.Auto, WB.Star);
         for (var i = 0; i < fields.Count; i++)
         {
             var f = fields[i];

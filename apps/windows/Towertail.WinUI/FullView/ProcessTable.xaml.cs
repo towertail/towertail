@@ -6,7 +6,6 @@ using Towertail.WinUI.Backend;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace Towertail.WinUI.FullView;
 
@@ -208,18 +207,11 @@ public sealed partial class ProcessTable : UserControl
         Add("Ignore on this host", () => Ignore(row.Name, _vm.Node.Id));
         Add("Ignore on all hosts", () => Ignore(row.Name, null));
         menu.Items.Add(new MenuFlyoutSeparator());
-        if (row.HasPid) Add("Copy PID", () => Copy(row.Pid.ToString()));
-        Add("Copy command", () => Copy(string.IsNullOrEmpty(row.Cmd) ? row.Name : row.Cmd));
+        if (row.HasPid) Add("Copy PID", () => WB.Copy(row.Pid.ToString()));
+        Add("Copy command", () => WB.Copy(string.IsNullOrEmpty(row.Cmd) ? row.Name : row.Cmd));
         menu.Items.Add(new MenuFlyoutSeparator());
         if (row.CanKill) Add("Kill…", () => _ = KillAsync(row.Pid, row.Start, row.Name));
         menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));
-    }
-
-    private static void Copy(string text)
-    {
-        var pkg = new DataPackage();
-        pkg.SetText(text);
-        Clipboard.SetContent(pkg);
     }
 
     private static void Ignore(string name, Guid? hostId)

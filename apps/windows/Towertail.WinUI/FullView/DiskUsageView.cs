@@ -6,12 +6,12 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Towertail.WinUI.Design;
 using Towertail.WinUI.Bootstrap;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.State;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Windows.ApplicationModel.DataTransfer;
 using VirtualKey = Windows.System.VirtualKey;
 using Windows.UI;
 using Windows.UI.Core;
@@ -194,8 +194,7 @@ public sealed class DiskUsageView : UserControl
         title.Children.Add(new TextBlock { Text = "Click a folder to open it. Right-click for more.", Opacity = 0.7 });
         explorer.Children.Add(title);
         var crumbRow = new Grid();
-        crumbRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        crumbRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        crumbRow.Columns(WB.Star, GridLength.Auto);
         crumbRow.Children.Add(_crumbs);
         var mapTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         mapTools.Children.Add(_refreshedAt);
@@ -442,9 +441,7 @@ public sealed class DiskUsageView : UserControl
         foreach (var t in top.Take(6))
         {
             var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+            row.Columns(new(2, GridUnitType.Star), new(3, GridUnitType.Star), new(70));
             row.Children.Add(new TextBlock { Text = t.Path, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 });
             var track = new ProgressBar { Minimum = 0, Maximum = max, Value = t.B, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(track, 1);
@@ -697,12 +694,7 @@ public sealed class DiskUsageView : UserControl
         if (_vm.Node.Kind == NodeKind.Local)
             menu.Items.Add(Item("Show in Explorer", () =>
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true })));
-        menu.Items.Add(Item("Copy path", () =>
-        {
-            var package = new DataPackage();
-            package.SetText(path);
-            Clipboard.SetContent(package);
-        }));
+        menu.Items.Add(Item("Copy path", () => WB.Copy(path)));
         return menu;
     }
 
@@ -874,10 +866,7 @@ public sealed class DiskUsageView : UserControl
     private static Grid Row(string label, string path, long bytes, bool on, Action toggle, string? badge, bool hidden, UIElement trailing)
     {
         var row = new Grid { ColumnSpacing = 8, Opacity = hidden ? 0.55 : 1 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Columns(GridLength.Auto, WB.Star, GridLength.Auto, GridLength.Auto);
 
         var box = new CheckBox { IsChecked = on, MinWidth = 0, IsEnabled = !hidden, VerticalAlignment = VerticalAlignment.Top };
         box.Click += (_, _) => toggle();
@@ -1046,8 +1035,7 @@ public sealed class DiskUsageView : UserControl
     private static Grid ItemRow(string label, long bytes, bool admin)
     {
         var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Columns(WB.Star, GridLength.Auto);
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         name.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis });
         if (admin) name.Children.Add(Chip("admin", ReviewBack, ReviewText));
@@ -1058,13 +1046,5 @@ public sealed class DiskUsageView : UserControl
         return row;
     }
 
-    private static Border Card(UIElement child) => new()
-    {
-        Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-        BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(14, 12, 14, 12),
-        Child = child,
-    };
+    private static Border Card(UIElement child) => WB.Card(child, 8, new Thickness(14, 12, 14, 12));
 }

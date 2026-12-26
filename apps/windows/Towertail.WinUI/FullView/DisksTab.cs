@@ -37,8 +37,7 @@ public sealed class DisksTab : UserControl
         _overview.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var mountCard = WB.Card(new ScrollViewer { Content = _mounts, MaxHeight = 200, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var charts = new Grid { ColumnSpacing = 12 };
-        charts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        charts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        charts.Columns(WB.Star, WB.Star);
         var capCard = ChartCard("DISK USE", _capacity);
         var ioCard = ChartCard("DISK I/O", _io);
         Grid.SetColumn(ioCard, 1);

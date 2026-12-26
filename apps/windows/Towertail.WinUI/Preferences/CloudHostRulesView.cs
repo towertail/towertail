@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Towertail.WinUI.Design;
 using Towertail.WinUI.Cloud;
 using Towertail.WinUI.State;
 using Towertail.WinUI.Backend;
@@ -82,15 +83,7 @@ public sealed class CloudHostRulesView : UserControl
     private void Foot(string text)
         => _root.Children.Add(new TextBlock { Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Res("TextFillColorSecondaryBrush") });
 
-    private static Border Card(UIElement child) => new()
-    {
-        Child = child,
-        Padding = new Thickness(14, 4, 14, 4),
-        CornerRadius = new CornerRadius(6),
-        BorderThickness = new Thickness(1),
-        Background = Res("CardBackgroundFillColorDefaultBrush"),
-        BorderBrush = Res("CardStrokeColorDefaultBrush"),
-    };
+    private static Border Card(UIElement child) => WB.Card(child, 6, new Thickness(14, 4, 14, 4));
 
     private static TextBlock Text(string text, bool secondary = false, double size = 14, string? brush = null) => new()
     {
@@ -105,10 +98,7 @@ public sealed class CloudHostRulesView : UserControl
     private static Grid Row(string name, bool dim, UIElement source, UIElement content, UIElement? trailing)
     {
         var grid = new Grid { ColumnSpacing = 12, MinHeight = 48, Padding = new Thickness(0, 6, 0, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Columns(new(168), new(92), WB.Star, GridLength.Auto);
         var label = Text(name, secondary: dim);
         label.TextWrapping = TextWrapping.Wrap;
         Grid.SetColumn((FrameworkElement)source, 1);

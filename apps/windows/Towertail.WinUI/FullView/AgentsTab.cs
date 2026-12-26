@@ -5,7 +5,6 @@ using Towertail.WinUI.Backend;
 using Towertail.WinUI.Collectors;
 using Towertail.WinUI.Design;
 using Towertail.WinUI.State;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 
 namespace Towertail.WinUI.FullView;
@@ -69,9 +68,7 @@ public sealed class AgentsTab : UserControl
         _panel.StopRequested += id => _ = ConfirmStopAsync(id);
         _panel.CopyText += (text, notice) =>
         {
-            var pkg = new DataPackage();
-            pkg.SetText(text);
-            Clipboard.SetContent(pkg);
+            WB.Copy(text);
             _model.SetNotice(notice);
         };
         _toastTimer.Tick += (_, _) =>
@@ -125,11 +122,10 @@ public sealed class AgentsTab : UserControl
     private void BuildLayout()
     {
         var header = new Grid { Padding = new Thickness(16, 14, 16, 10), ColumnSpacing = 16 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
+        header.Columns(WB.Star, new(340));
 
         var left = new StackPanel { Spacing = 6 };
-        left.Children.Add(SectionLabel("AI sessions"));
+        left.Children.Add(WB.SectionLabel("AI sessions"));
         var bigRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         bigRow.Children.Add(_big);
         bigRow.Children.Add(_bigText);
@@ -149,7 +145,7 @@ public sealed class AgentsTab : UserControl
         header.Children.Add(left);
 
         var chartBox = new StackPanel { Spacing = 2 };
-        chartBox.Children.Add(SectionLabel("AI CPU · last 10 min"));
+        chartBox.Children.Add(WB.SectionLabel("AI CPU · last 10 min"));
         var chartHost = new Grid { Height = 84 };
         chartHost.Children.Add(_chart);
         chartBox.Children.Add(chartHost);
@@ -157,20 +153,18 @@ public sealed class AgentsTab : UserControl
         header.Children.Add(chartBox);
 
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        tools.Children.Add(SectionLabel("Group"));
+        tools.Children.Add(WB.SectionLabel("Group"));
         tools.Children.Add(_group);
         tools.Children.Add(ToolButton("Expand all", () => _model.ExpandAll(_full ?? _model.Tree(_vm, PinnedAt))));
         tools.Children.Add(ToolButton("Collapse all", () => _model.CollapseAll()));
         var toolRow = new Grid { Padding = new Thickness(16, 8, 16, 8) };
-        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        toolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolRow.Columns(WB.Star, GridLength.Auto);
         toolRow.Children.Add(tools);
         Grid.SetColumn(_filter, 1);
         toolRow.Children.Add(_filter);
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.Columns(WB.Star, GridLength.Auto);
         var rule = new Border { Width = 1, Background = WB.Divider, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(_panel, 1);
         body.Children.Add(_tree);
@@ -211,13 +205,6 @@ public sealed class AgentsTab : UserControl
         host.Children.Add(_message);
         host.Children.Add(_toast);
         Content = WB.Card(host);
-    }
-
-    private static TextBlock SectionLabel(string text)
-    {
-        var t = WB.Text(text.ToUpperInvariant(), 11, true, WB.Muted);
-        t.CharacterSpacing = 80;
-        return t;
     }
 
     private static Button ToolButton(string text, Action click)

@@ -1,3 +1,4 @@
+using Towertail.WinUI.Design;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -111,12 +112,7 @@ public sealed class PidCell : UserControl
             BorderBrush = new SolidColorBrush(Colors.Transparent),
         };
         ToolTipService.SetToolTip(_copyButton, "Copy PID");
-        _copyButton.Click += (_, _) =>
-        {
-            var pkg = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
-            pkg.SetText(Pid.ToString());
-            global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
-        };
+        _copyButton.Click += (_, _) => WB.Copy(Pid.ToString());
 
         stack.Children.Add(_pidText);
         stack.Children.Add(_copyButton);

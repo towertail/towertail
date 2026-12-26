@@ -38,9 +38,7 @@ public sealed class ProcessesTab : UserControl
     public ProcessesTab()
     {
         var header = new Grid { Padding = new Thickness(16, 10, 16, 10), ColumnSpacing = 10 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Columns(GridLength.Auto, WB.Star, GridLength.Auto);
         Grid.SetColumn(_title, 1);
         Grid.SetColumn(_sortBar, 2);
         header.Children.Add(_mode);

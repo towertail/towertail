@@ -46,8 +46,7 @@ internal static class DockerCleanupDialog
             box.Unchecked += (_, _) => { cleanup.Groups.Remove(group); Sum(); };
 
             var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Columns(WB.Star, GridLength.Auto);
             row.Children.Add(box);
             var size = WB.Text(HealthStatus.Gigabytes(cleanup.SizeOf(group)), 12, true);
             size.VerticalAlignment = VerticalAlignment.Center;

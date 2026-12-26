@@ -218,11 +218,7 @@ internal sealed class AgentRowView : Grid
         _chevron.Content = _glyph;
         _chevron.Click += (_, _) => Toggled?.Invoke(_id);
 
-        _name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _name.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _name.Columns(GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto);
         _subtitle.Margin = new Thickness(2, 0, 0, 0);
         _over.Margin = new Thickness(2, 0, 0, 0);
         Grid.SetColumn(_chevron, 1);

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI;
 using Towertail.WinUI.Bootstrap;
 using Towertail.WinUI.Cloud;
+using Towertail.WinUI.Design;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -127,11 +128,7 @@ public sealed partial class MoveRulesToCloudWindow : Window
     /// <summary>The checkbox column is fixed. The others are star columns.</summary>
     private static void Widths(Grid grid)
     {
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
+        grid.Columns(new(32), new(0.9, GridUnitType.Star), new(1.6, GridUnitType.Star), new(1.5, GridUnitType.Star), new(1.5, GridUnitType.Star));
     }
 
     private void Header(params string[] titles)
