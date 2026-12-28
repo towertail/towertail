@@ -17,7 +17,10 @@ struct LocalSamplerInvoker: SamplerInvoker {
         guard let binary = Self.resolveBinary() else {
             throw SamplerInvokeError.binaryMissing
         }
-        let result = try await ProcessRunner.run(executable: binary, arguments: ["--once"] + ProcFolderFlag.onceArguments(for: node))
+        // The sampler can wait 10 s for the system log in one run.
+        let result = try await ProcessRunner.run(
+            executable: binary, arguments: ["--once"] + ProcFolderFlag.onceArguments(for: node),
+            timeout: SSHSamplerInvoker.timeout)
         if result.exitCode != 0 {
             let err = String(data: result.stderr, encoding: .utf8) ?? ""
             throw SamplerInvokeError.sshFailed(stderr: err, exitCode: result.exitCode)
